@@ -1,0 +1,29 @@
+{
+  "name": "lichessreview",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Free, zero-server-cost Chess.com-style Game Review for Lichess (PC + Android) with Elo-Reasonable Coach mode",
+  "workspaces": [
+    "packages/*",
+    "apps/pc-daemon",
+    "apps/pc-extension",
+    "apps/desktop",
+    "apps/android"
+  ],
+  "scripts": {
+    "build:core": "npm --workspace @lichessreview/review-core run build",
+    "test:core": "npm --workspace @lichessreview/review-core test",
+    "build:daemon": "npm --workspace @lichessreview/pc-daemon run build",
+    "dev:daemon": "npm --workspace @lichessreview/pc-daemon run dev",
+    "build:ext": "npm --workspace @lichessreview/pc-extension run build",
+    "build:ext:chrome": "npm --workspace @lichessreview/pc-extension run build:chrome",
+    "build:ext:firefox": "npm --workspace @lichessreview/pc-extension run build:firefox",
+    "build:desktop": "npm --workspace @lichessreview/desktop run build",
+    "package:desktop:linux": "npm --workspace @lichessreview/desktop run package:linux",
+    "package:desktop:win": "npm --workspace @lichessreview/desktop run package:win",
+    "package:android": "node apps/android-apk/scripts/syncAssets.mjs && JAVA_HOME=\"$HOME/.local/share/android-tools/jdk17\" ANDROID_HOME=\"$HOME/Android/Sdk\" PATH=\"$HOME/.local/share/android-tools/jdk17/bin:$HOME/.local/share/android-tools/gradle-8.11.1/bin:$PATH\" gradle -p apps/android-apk assembleRelease --no-daemon && mkdir -p release/android && cp apps/android-apk/app/build/outputs/apk/release/app-release.apk release/android/LichessClient-0.1.0-android.apk",
+    "package:releases": "npm --workspace @lichessreview/desktop run package:all && node apps/pc-extension/scripts/packageRelease.mjs && npm run package:android && node scripts/assembleReleases.mjs",
+    "build": "npm run build:core && npm run build:daemon && npm run build:ext",
+    "test": "npm run test:core"
+  }
+}

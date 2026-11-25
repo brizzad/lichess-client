@@ -1,0 +1,42 @@
+name: Release Lichess Client
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+            cmd: npx --workspace @lichessreview/desktop electron-builder --linux AppImage --publish always
+          - os: windows-latest
+            platform: windows
+            cmd: npx --workspace @lichessreview/desktop electron-builder --win nsis --publish always
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build desktop app
+        run: npm run build:desktop
+
+      - name: Package and publish ${{ matrix.platform }} release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ${{ matrix.cmd }}

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dist-base/
+dist-chrome/
+dist-firefox/
+release/
+releases/
+apps/desktop/app-assets/
+apps/android-apk/local.properties
+apps/android-apk/.gradle/
+apps/android-apk/app/build/
+apps/android-apk/build/
+.expo/
+android/build/
+*.tsbuildinfo
+.DS_Store

@@ -1,0 +1,61 @@
+{
+  "name": "@lichessreview/desktop",
+  "version": "0.1.0",
+  "author": "Lichess Client",
+  "desktopName": "lichess-client.desktop",
+  "description": "Standalone Lichess Client for Linux & Windows with built-in Game Review, Stockfish 19, and automatic updates",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node scripts/buildDesktop.mjs",
+    "start": "electron .",
+    "package:linux": "npm run build && electron-builder --linux AppImage --publish never",
+    "package:win": "npm run build && electron-builder --win portable --publish never",
+    "package:all": "npm run build && electron-builder --linux AppImage --win portable --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.6.2"
+  },
+  "devDependencies": {
+    "electron": "35.7.5",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.2"
+  },
+  "build": {
+    "electronVersion": "35.7.5",
+    "appId": "org.lichessclient.desktop",
+    "productName": "Lichess Client",
+    "executableName": "lichess-client",
+    "directories": {
+      "output": "../../release/desktop"
+    },
+    "files": [
+      "dist/**/*",
+      "app-assets/**/*",
+      "package.json"
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "brizzad",
+        "repo": "lichess-client"
+      }
+    ],
+    "linux": {
+      "target": ["AppImage"],
+      "category": "Game",
+      "syncDesktopName": true,
+      "icon": "app-assets/icon-512.png",
+      "artifactName": "LichessClient-${version}-linux-${arch}.${ext}"
+    },
+    "win": {
+      "target": ["portable"],
+      "signAndEditExecutable": false,
+      "icon": "app-assets/icon-512.png",
+      "artifactName": "LichessClient-${version}-windows-portable.${ext}"
+    },
+    "portable": {
+      "artifactName": "LichessClient-${version}-windows-portable.exe"
+    }
+  }
+}

@@ -1,0 +1,112 @@
+import { fetchRecentUserGames, isGameFinished } from '@lichessreview/review-core';
+import { checkForExtensionUpdate } from './updater';
+
+const POLL_ALARM = 'lichessreview-poll-games';
+const UPDATE_ALARM = 'lichessreview-check-update';
+
+interface StoredWatcherConfig {
+  lichessUsername?: string;
+  lichessToken?: string;
+  lastSeenGameId?: string;
+  autoOpen?: boolean;
+  updateManifestUrl?: string;
+}
+
+const recentOpenedGames = new Map<string, number>();
+const OPEN_DEDUPE_MS = 15_000;
+
+function openReviewTab(gameId: string, dedupe = false): void {
+  const now = Date.now();
+  if (dedupe) {
+    const prev = recentOpenedGames.get(gameId);
+    if (prev && now - prev < OPEN_DEDUPE_MS) return;
+  }
+  recentOpenedGames.set(gameId, now);
+  const url = chrome.runtime.getURL(`review.html?gameId=${encodeURIComponent(gameId)}`);
+  chrome.tabs.create({ url });
+}
+
+async function getStoredLichessToken(): Promise<string | undefined> {
+  const localRes = (await chrome.storage.local.get(['lichessToken'])) as { lichessToken?: string };
+  if (localRes.lichessToken?.trim()) {
+    return localRes.lichessToken.trim();
+  }
+  // One-time migration from legacy sync storage to local-only storage
+  const syncRes = (await chrome.storage.sync.get(['lichessToken'])) as { lichessToken?: string };
+  if (syncRes.lichessToken?.trim()) {
+    const migrated = syncRes.lichessToken.trim();
+    await chrome.storage.local.set({ lichessToken: migrated });
+    await chrome.storage.sync.remove('lichessToken');
+    return migrated;
+  }
+  return undefined;
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.alarms.create(POLL_ALARM, { periodInMinutes: 1 });
+  chrome.alarms.create(UPDATE_ALARM, { periodInMinutes: 720 }); // twice daily
+  checkForExtensionUpdate();
+});
+
+chrome.runtime.onStartup?.addListener(() => {
+  checkForExtensionUpdate();
+});
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === UPDATE_ALARM) {
+    const cfg = (await chrome.storage.sync.get(['updateManifestUrl'])) as StoredWatcherConfig;
+    await checkForExtensionUpdate(cfg.updateManifestUrl);
+    return;
+  }
+
+  if (alarm.name !== POLL_ALARM) return;
+  const cfg = (await chrome.storage.sync.get([
+    'lichessUsername',
+    'lastSeenGameId',
+    'autoOpen',
+  ])) as StoredWatcherConfig;
+
+  const username = cfg.lichessUsername?.trim();
+  if (!username) return;
+
+  try {
+    const token = await getStoredLichessToken();
+    const games = await fetchRecentUserGames(username, {
+      max: 1,
+      token,
+    });
+    const latest = games[0];
+    if (!latest || !isGameFinished(latest)) return;
+
+    if (cfg.lastSeenGameId && cfg.lastSeenGameId !== latest.id) {
+      await chrome.storage.sync.set({ lastSeenGameId: latest.id });
+      if (cfg.autoOpen) {
+        openReviewTab(latest.id, true);
+      } else {
+        chrome.notifications.create(`review:${latest.id}`, {
+          type: 'basic',
+          iconUrl: chrome.runtime.getURL('icon.png'),
+          title: 'Lichess Game Finished — Ready to Review!',
+          message: `${latest.white.name} vs ${latest.black.name} (${latest.status}). Click to open Game Review.`,
+        });
+      }
+    } else if (!cfg.lastSeenGameId) {
+      await chrome.storage.sync.set({ lastSeenGameId: latest.id });
+    }
+  } catch {
+    // silent retry
+  }
+});
+
+chrome.notifications.onClicked.addListener((notifId) => {
+  if (notifId.startsWith('review:')) {
+    const gameId = notifId.slice('review:'.length);
+    openReviewTab(gameId, false);
+  }
+});
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.type === 'OPEN_REVIEW' && typeof msg.gameId === 'string') {
+    openReviewTab(msg.gameId, Boolean(msg.auto));
+  }
+});

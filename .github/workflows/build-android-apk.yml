@@ -1,0 +1,42 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - name: Install dependencies & sync embedded Game Review assets
+        run: |
+          npm ci
+          node apps/android-apk/scripts/syncAssets.mjs
+
+      - name: Assemble standalone Android APK
+        working-directory: apps/android-apk
+        run: gradle assembleRelease
+
+      - name: Upload LichessReview APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LichessReview-0.1.0-android-apk
+          path: apps/android-apk/app/build/outputs/apk/release/app-release.apk
