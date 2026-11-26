@@ -356,31 +356,47 @@ export function detectPositionalMotifs(
   }
 
   // 7. Rook on 7th, Doubled Rooks Battery, Connected Rooks, Open File Seized
-  //    (Only praise offensive/dominance positional themes when not clearly losing)
-  if (movedPiece.type === 'r' && moverWinAfter >= 30) {
+  //    (Only praise offensive/dominance positional themes when not clearly losing and not in an empty-board endgame)
+  const totalPawnsAfter = myPawnsAfter.squares.length + oppPawnsAfter.squares.length;
+  if (movedPiece.type === 'r' && moverWinAfter >= 40 && !afterChess.inCheck()) {
     const rankChar = toSq[1];
-    if ((mover === 'w' && rankChar === '7') || (mover === 'b' && rankChar === '2')) {
+    const fromRankChar = fromSq[1];
+    if (
+      ((mover === 'w' && rankChar === '7' && fromRankChar !== '7') ||
+        (mover === 'b' && rankChar === '2' && fromRankChar !== '2')) &&
+      oppPawnsAfter.squares.length >= 2
+    ) {
       motifs.push({ motif: 'rook_on_seventh', square: toSq, isFundamental: false });
     }
 
     const myRooks = findPieces(afterChess, mover, 'r');
     const otherRook = myRooks.find((r) => r !== toSq);
-    if (otherRook) {
+    if (otherRook && tf !== ff && totalPawnsAfter >= 6) {
       const [orf] = sqToCoords(otherRook);
       if (orf === tf && isPathClearBetween(afterChess, toSq, otherRook)) {
         motifs.push({ motif: 'doubled_rooks_battery', square: toSq, isFundamental: false });
       }
     }
 
-    if (myPawnsAfter.files[tf] === 0) {
+    // Only credit "open file seized" when moving laterally from a closed file onto an open/semi-open file
+    // in a position that still has a real pawn structure (never in a bare endgame or corner retreat!)
+    const isCornerSquare = toSq === 'a1' || toSq === 'h1' || toSq === 'a8' || toSq === 'h8';
+    if (
+      totalPawnsAfter >= 7 &&
+      !isCornerSquare &&
+      tf !== ff &&
+      myPawnsAfter.files[tf] === 0 &&
+      myPawnsBefore.files[ff] > 0
+    ) {
       motifs.push({ motif: 'open_file_seized', square: toSq, isFundamental: false });
     }
   }
 
-  // Connected Rooks (any move that newly connects your two rooks on the back rank!)
+  // Connected Rooks (any move that newly connects your two rooks on the back rank in opening/early middlegame)
   const rooksBefore = findPieces(beforeChess, mover, 'r');
   const rooksAfter = findPieces(afterChess, mover, 'r');
-  if (rooksBefore.length === 2 && rooksAfter.length === 2 && moverWinAfter >= 30) {
+  const fullMoveNum = Number(afterChess.fen().split(' ')[5] || 1);
+  if (rooksBefore.length === 2 && rooksAfter.length === 2 && fullMoveNum <= 18 && npmAfter >= 24 && moverWinAfter >= 35) {
     const backRankIdx = mover === 'w' ? 0 : 7;
     const onBackAfter =
       sqToCoords(rooksAfter[0])[1] === backRankIdx && sqToCoords(rooksAfter[1])[1] === backRankIdx;
@@ -410,8 +426,8 @@ export function detectPositionalMotifs(
     }
   }
 
-  // 9. Fianchetto (bishop placed on g2/b2 for White or g7/b7 for Black)
-  if (movedPiece.type === 'b' && moverWinAfter >= 30) {
+  // 9. Fianchetto (bishop placed on g2/b2 for White or g7/b7 for Black in opening/middlegame)
+  if (movedPiece.type === 'b' && moverWinAfter >= 35 && npmAfter >= 24) {
     const isFianchettoSq =
       (mover === 'w' && (toSq === 'g2' || toSq === 'b2')) ||
       (mover === 'b' && (toSq === 'g7' || toSq === 'b7'));
@@ -489,8 +505,8 @@ export function detectPositionalMotifs(
     motifs.push({ motif: 'simplification_trade', square: toSq, isFundamental: false });
   }
 
-  // 15. Endgame King Activation & King Opposition
-  if (movedPiece.type === 'k' && npmAfter <= 24) {
+  // 15. Endgame King Activation & King Opposition (never praise walking into a mating net)
+  if (movedPiece.type === 'k' && npmAfter <= 24 && moverWinAfter >= 35 && !afterChess.inCheck()) {
     const distBefore = Math.abs(ff - 3.5) + Math.abs(fr - 3.5);
     const distAfter = Math.abs(tf - 3.5) + Math.abs(tr - 3.5);
     const oppKing = findPieces(afterChess, opp, 'k')[0];

@@ -248,16 +248,23 @@ export async function analyzeGame(
       effectiveElo,
     });
 
+    const beforeLine0 = evalBefore.lines[0];
+    const moverMateBefore =
+      typeof beforeLine0?.mate === 'number'
+        ? p.color === 'w'
+          ? beforeLine0.mate
+          : -beforeLine0.mate
+        : null;
     const afterLine0 = evalAfter.lines[0];
     const moverMateAfter =
       typeof afterLine0?.mate === 'number'
         ? p.color === 'w'
           ? afterLine0.mate
           : -afterLine0.mate
-        : undefined;
+        : null;
     const isMateOrForcedMate =
       p.san.includes('#') ||
-      (moverMateAfter !== undefined && moverMateAfter > 0) ||
+      (moverMateAfter !== null && moverMateAfter > 0) ||
       motifs.some((mo) => mo.motif === 'back_rank_mate' || (mo.motif === 'mate_in_1' && mo.mateIn === 1));
     const isOnlyMove = motifs.some((mo) => mo.motif === 'only_move');
 
@@ -270,6 +277,7 @@ export async function analyzeGame(
     const moverName = p.color === 'w' ? game.white.name : game.black.name;
     const opponentName = p.color === 'w' ? game.black.name : game.white.name;
     const isUserMove = userColor ? p.color === userColor : false;
+    const isOpponentUser = Boolean(userColor && p.color !== userColor);
 
     const coach = generateCoachNote({
       san: p.san,
@@ -285,6 +293,7 @@ export async function analyzeGame(
       effectiveElo,
       openingName: game.opening?.name,
       isUserMove,
+      isOpponentUser,
       moverName,
       opponentName,
       fenBefore: p.fenBefore,
@@ -293,6 +302,8 @@ export async function analyzeGame(
       prevMoveUci,
       prevMoveWasCapture,
       winPctBefore,
+      mateBefore: moverMateBefore,
+      mateAfter: moverMateAfter,
       refutationLineSan,
       explanationStyle: settings.explanationStyle,
     });
@@ -407,16 +418,23 @@ export function regradeReport(
       effectiveElo,
     });
 
+    const beforeLine0 = m.evalBefore.lines[0];
+    const moverMateBefore =
+      typeof beforeLine0?.mate === 'number'
+        ? m.color === 'w'
+          ? beforeLine0.mate
+          : -beforeLine0.mate
+        : null;
     const afterLine0 = m.evalAfter.lines[0];
     const moverMateAfter =
       typeof afterLine0?.mate === 'number'
         ? m.color === 'w'
           ? afterLine0.mate
           : -afterLine0.mate
-        : undefined;
+        : null;
     const isMateOrForcedMate =
       m.san.includes('#') ||
-      (moverMateAfter !== undefined && moverMateAfter > 0) ||
+      (moverMateAfter !== null && moverMateAfter > 0) ||
       m.motifs.some((mo) => mo.motif === 'back_rank_mate' || (mo.motif === 'mate_in_1' && mo.mateIn === 1));
     const isOnlyMove = m.motifs.some((mo) => mo.motif === 'only_move');
 
@@ -429,6 +447,7 @@ export function regradeReport(
     const moverName = m.color === 'w' ? report.white.name : report.black.name;
     const opponentName = m.color === 'w' ? report.black.name : report.white.name;
     const isUserMove = userColor ? m.color === userColor : false;
+    const isOpponentUser = Boolean(userColor && m.color !== userColor);
 
     const coach = generateCoachNote({
       san: m.san,
@@ -444,6 +463,7 @@ export function regradeReport(
       effectiveElo,
       openingName: report.opening?.name,
       isUserMove,
+      isOpponentUser,
       moverName,
       opponentName,
       fenBefore: m.fenBefore,
@@ -452,6 +472,8 @@ export function regradeReport(
       prevMoveUci,
       prevMoveWasCapture,
       winPctBefore: m.winPctBefore,
+      mateBefore: moverMateBefore,
+      mateAfter: moverMateAfter,
       refutationLineSan: m.refutationLineSan,
       explanationStyle: settings.explanationStyle,
     });

@@ -175,4 +175,51 @@ describe('Routine Move & Recapture Awareness', () => {
     });
     expect(graded.classificationClassic).toBe('best');
   });
+
+  it('explicitly calls out forced checkmate attacks, missed mates, and allowed mates', () => {
+    const mateAttack = generateCoachNote({
+      san: 'Qh5+',
+      bestMoveSan: 'Qh5+',
+      classificationClassic: 'best',
+      classificationEffective: 'best',
+      wasForgivenByElo: false,
+      motifs: [],
+      mode: 'classic',
+      effectiveElo: 1400,
+      mateBefore: null,
+      mateAfter: 3,
+    });
+    expect(mateAttack.headline).toContain('M3');
+    expect(mateAttack.explanation.toLowerCase()).toContain('mate in 3');
+
+    const missedMate = generateCoachNote({
+      san: 'Rf6',
+      bestMoveSan: 'Qg7#',
+      classificationClassic: 'miss',
+      classificationEffective: 'miss',
+      wasForgivenByElo: false,
+      motifs: [],
+      mode: 'classic',
+      effectiveElo: 1400,
+      mateBefore: 1,
+      mateAfter: null,
+    });
+    expect(missedMate.headline).toBe('Missed Checkmate in 1');
+    expect(missedMate.explanation).toContain('Qg7#');
+
+    const allowedMate = generateCoachNote({
+      san: 'f6',
+      bestMoveSan: 'Bd6',
+      classificationClassic: 'blunder',
+      classificationEffective: 'blunder',
+      wasForgivenByElo: false,
+      motifs: [],
+      mode: 'classic',
+      effectiveElo: 1400,
+      mateBefore: null,
+      mateAfter: -2,
+    });
+    expect(allowedMate.headline).toContain('M2');
+    expect(allowedMate.explanation.toLowerCase()).toContain('checkmate in 2');
+  });
 });

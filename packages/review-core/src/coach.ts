@@ -77,10 +77,34 @@ function describeMoveAction(
       return `It fights for control of the center on ${toSq}.`;
     }
     if (moved.type === 'p') {
-      return `It advances the pawn to ${toSq}, gaining space and shaping the structure.`;
+      const f = toSq[0];
+      const r = parseInt(toSq[1], 10);
+      if (
+        (moved.color === 'w' && (toSq === 'g3' || toSq === 'b3')) ||
+        (moved.color === 'b' && (toSq === 'g6' || toSq === 'b6'))
+      ) {
+        return `It prepares a fianchetto diagonal and reinforces the king's side on ${toSq}.`;
+      }
+      if (
+        (moved.color === 'w' && (toSq === 'h3' || toSq === 'a3')) ||
+        (moved.color === 'b' && (toSq === 'h6' || toSq === 'a6'))
+      ) {
+        return `It pushes the wing pawn to ${toSq}, taking away key squares from enemy pieces.`;
+      }
+      if ((moved.color === 'w' && r >= 6) || (moved.color === 'b' && r <= 3)) {
+        return `It pushes the pawn deep into enemy territory on ${toSq}, creating promotion pressure.`;
+      }
+      if (f === 'd' || f === 'e' || f === 'c' || f === 'f') {
+        return `It advances the pawn to ${toSq}, contesting central squares.`;
+      }
+      return `It advances the pawn to ${toSq} to adjust the pawn structure.`;
     }
     if (moved.type === 'r' || moved.type === 'q') {
-      return `It brings the ${pName} to an active square on ${toSq}.`;
+      const r = parseInt(toSq[1], 10);
+      if ((moved.color === 'w' && r >= 6) || (moved.color === 'b' && r <= 3)) {
+        return `It activates the ${pName} aggressively on ${toSq}.`;
+      }
+      return `It repositions the ${pName} to ${toSq}.`;
     }
     if (moved.type === 'k') {
       return `It moves the king to ${toSq} for better safety and control.`;
@@ -442,6 +466,8 @@ export interface CoachInput {
   openingName?: string;
   /** True when the logged-in user played this move; false when the opponent played it */
   isUserMove?: boolean;
+  /** True when the logged-in user is the opponent (false when spectating a 3rd-party game) */
+  isOpponentUser?: boolean;
   /** Name of the player who made this move (e.g. "brizzad", "cashmob", "White", "Black") */
   moverName?: string;
   /** Name of the other player */
@@ -453,6 +479,9 @@ export interface CoachInput {
   prevMoveUci?: string;
   prevMoveWasCapture?: boolean;
   winPctBefore?: number;
+  /** Forced mate distance from mover's perspective before/after the move (+N = mover mates in N, -N = opponent mates in N) */
+  mateBefore?: number | null;
+  mateAfter?: number | null;
   refutationLineSan?: string[];
   /** 'detailed' (default) or 'simple' (short beginner-friendly Chess.com style) */
   explanationStyle?: ExplanationStyle;
@@ -489,7 +518,12 @@ interface Pronouns {
   kept: string; // "you kept" | "cashmob kept"
 }
 
-function getPronouns(isUserMove: boolean, moverName?: string, opponentName?: string): Pronouns {
+function getPronouns(
+  isUserMove: boolean,
+  moverName?: string,
+  opponentName?: string,
+  isOpponentUser = false
+): Pronouns {
   if (isUserMove) {
     return {
       Subj: 'You',
@@ -502,14 +536,16 @@ function getPronouns(isUserMove: boolean, moverName?: string, opponentName?: str
       kept: 'you kept',
     };
   }
-  const name = moverName || 'Your opponent';
+  const name = moverName || 'The opponent';
+  const opp = isOpponentUser ? 'you' : opponentName || 'the opponent';
+  const oppPoss = isOpponentUser ? 'your' : opponentName ? `${opponentName}'s` : "the opponent's";
   return {
     Subj: name,
     subj: name,
     Poss: `${name}'s`,
     poss: 'their',
-    oppSubj: 'you',
-    oppPoss: 'your',
+    oppSubj: opp,
+    oppPoss,
     has: 'has',
     kept: `${name} kept`,
   };
@@ -595,6 +631,7 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     effectiveElo,
     openingName,
     isUserMove = true,
+    isOpponentUser = false,
     moverName,
     opponentName,
     fenBefore,
@@ -603,6 +640,8 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     prevMoveUci,
     prevMoveWasCapture,
     winPctBefore,
+    mateBefore,
+    mateAfter,
     refutationLineSan,
     explanationStyle = 'detailed',
   } = input;
@@ -621,7 +660,7 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
       : null;
 
   const isSimple = explanationStyle === 'simple';
-  const p = getPronouns(isUserMove, moverName, opponentName);
+  const p = getPronouns(isUserMove, moverName, opponentName, isOpponentUser);
   const headline = HEADLINES[classificationEffective];
   const clockSuffix = buildClockAdviceSuffix(clockInfo, san, speed, p, isUserMove);
   const actionDesc = isSimple ? null : describeMoveAction(fenBefore, fenAfter, uci, san);
@@ -700,6 +739,57 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
       explanation: `${p.Subj} finished the game with checkmate (${san}).`,
     };
   }
+
+  // ===== Priority Forced-Checkmate & Mating-Attack Awareness =====
+  // Always surface forced checkmate attacks, missed mates, and allowed mates BEFORE routine positional motifs!
+  if (typeof mateAfter === 'number' && mateAfter < 0 && (mateBefore == null || mateBefore >= 0)) {
+    const mIn = Math.abs(mateAfter);
+    if (mIn === 1) {
+      return {
+        headline: 'Allows Checkmate in 1!',
+        explanation: `${san} walks straight into checkmate on the next move! ${bestMoveSan} was needed to defend.${clockSuffix}`,
+      };
+    }
+    return {
+      headline: `Allows Forced Mate (M${mIn})`,
+      explanation: `${san} allows ${p.oppSubj} to force checkmate in ${mIn} moves. ${bestMoveSan} held the position together.${clockSuffix}`,
+    };
+  }
+
+  if (typeof mateBefore === 'number' && mateBefore > 0 && (mateAfter == null || mateAfter <= 0)) {
+    return {
+      headline: mateBefore === 1 ? 'Missed Checkmate in 1' : `Missed Forced Mate (M${mateBefore})`,
+      explanation:
+        mateBefore === 1
+          ? `${san} misses checkmate in one move — ${bestMoveSan} won on the spot!${clockSuffix}`
+          : `${san} lets a forced checkmate in ${mateBefore} slip away — ${bestMoveSan} started the winning mating sequence!${clockSuffix}`,
+    };
+  }
+
+  if (typeof mateBefore === 'number' && mateBefore === 1 && typeof mateAfter === 'number' && mateAfter > 1) {
+    return {
+      headline: 'Missed Immediate Mate',
+      explanation: `${san} keeps a winning attack (mate in ${mateAfter}), though ${bestMoveSan} delivered checkmate immediately!${clockSuffix}`,
+    };
+  }
+
+  if (typeof mateAfter === 'number' && mateAfter > 0) {
+    const newlyForced = mateBefore == null || mateBefore <= 0;
+    if (mateAfter === 1) {
+      return {
+        headline: 'Unstoppable Mate in 1!',
+        explanation: newlyForced
+          ? `${san} sets up an unstoppable checkmate on the very next move!${clockSuffix}`
+          : `${san} closes the mating net — checkmate is unstoppable next move!${clockSuffix}`,
+      };
+    }
+    return {
+      headline: newlyForced ? `Forces Checkmate (M${mateAfter})` : `Mating Attack (M${mateAfter})`,
+      explanation: newlyForced
+        ? `${san} launches a decisive checkmate attack, forcing mate in ${mateAfter} moves!${clockSuffix}`
+        : `${san} keeps the king trapped and continues the forced checkmate sequence (mate in ${mateAfter}).${clockSuffix}`,
+    };
+  }
   if (classificationEffective === 'book') {
     return {
       headline,
@@ -747,11 +837,20 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     if (routineCtx.kind === 'recapture') {
       const capLabel = routineCtx.capturedPieceName ?? 'piece';
       const sq = routineCtx.targetSquare ?? '';
+      const variant = (sq.charCodeAt(0) + (sq.charCodeAt(1) || 0)) % 3;
+      const simpleLines = [
+        `${san} is a natural recapture on ${sq}.`,
+        `${san} completes the trade on ${sq}.`,
+        `${san} is a logical recapture on ${sq}.`,
+      ];
+      const detailLines = [
+        `${san} is a straightforward recapture, taking back the ${capLabel} on ${sq} to complete the trade and keep material balanced.`,
+        `${san} cleanly recaptures the ${capLabel} on ${sq}, keeping the material count level.`,
+        `${san} is a natural recapture on ${sq}, finishing the exchange on equal terms.`,
+      ];
       return {
-        headline: 'Natural Recapture',
-        explanation: isSimple
-          ? `${san} is a natural recapture on ${sq}.${clockSuffix}`
-          : `${san} is a straightforward recapture, taking back the ${capLabel} on ${sq} to complete the trade and keep material balanced.${clockSuffix}`,
+        headline: variant === 1 ? 'Clean Recapture' : 'Natural Recapture',
+        explanation: `${isSimple ? simpleLines[variant] : detailLines[variant]}${clockSuffix}`,
       };
     }
     if (routineCtx.kind === 'routine_check_evasion') {
@@ -784,9 +883,15 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     if (routineCtx.kind === 'simple_retreat') {
       const pLabel = routineCtx.pieceName ?? 'piece';
       const sq = routineCtx.targetSquare ?? '';
+      const variant = (sq.charCodeAt(0) + (sq.charCodeAt(1) || 0)) % 3;
+      const lines = [
+        `${san} moves ${p.poss} attacked ${pLabel} out of danger to ${sq}.`,
+        `${san} safely retreats the ${pLabel} to ${sq}, avoiding the threat.`,
+        `${san} tucks the ${pLabel} back to ${sq} where it is safe from attack.`,
+      ];
       return {
-        headline: 'Sensible Retreat',
-        explanation: `${san} moves ${p.poss} attacked ${pLabel} out of danger to ${sq}.${clockSuffix}`,
+        headline: variant === 1 ? 'Safe Retreat' : 'Sensible Retreat',
+        explanation: `${lines[variant]}${clockSuffix}`,
       };
     }
   }
