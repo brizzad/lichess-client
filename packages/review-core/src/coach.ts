@@ -701,6 +701,18 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
   const fork = motifs.find((m) => m.motif === 'fork');
   const pin = motifs.find((m) => m.motif === 'pin');
   const skewer = motifs.find((m) => m.motif === 'skewer');
+  const discCheck = motifs.find((m) => m.motif === 'discovered_check');
+  const discAttack = motifs.find((m) => m.motif === 'discovered_attack');
+  const missedFork = motifs.find((m) => m.motif === 'missed_fork');
+  const missedPin = motifs.find((m) => m.motif === 'missed_pin');
+  const missedSkewer = motifs.find((m) => m.motif === 'missed_skewer');
+  const missedDisc = motifs.find((m) => m.motif === 'missed_discovered_attack');
+  const missedPromo = motifs.find((m) => m.motif === 'missed_promotion');
+  const allowedFork = motifs.find((m) => m.motif === 'allowed_fork');
+  const allowedPin = motifs.find((m) => m.motif === 'allowed_pin');
+  const allowedSkewer = motifs.find((m) => m.motif === 'allowed_skewer');
+  const allowedDisc = motifs.find((m) => m.motif === 'allowed_discovered_attack');
+  const allowedPromo = motifs.find((m) => m.motif === 'allowed_promotion');
   const sac = motifs.find((m) => m.motif === 'sacrifice');
   const promo = motifs.find((m) => m.motif === 'promotion');
   const missedMN = motifs.find((m) => m.motif === 'missed_mate_in_n');
@@ -913,10 +925,85 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
       explanation: `${san} is a miss. ${p.Subj} had checkmate in one move with ${bestMoveSan}!${clockSuffix}`,
     };
   }
+  if (isNegativeMove && allowedFork) {
+    const ref0 = refutationLineSan?.[0];
+    return {
+      headline: `${headline} (Allows Fork!)`,
+      explanation: `${san} is a ${classificationEffective}. It walks into a fork${
+        ref0 ? ` — ${p.oppSubj} can play ${ref0}` : ''
+      }, attacking ${allowedFork.targetPiece} at once! ${bestMoveSan} avoided it.${clockSuffix}`,
+    };
+  }
+  if (isNegativeMove && allowedSkewer) {
+    const ref0 = refutationLineSan?.[0];
+    return {
+      headline: `${headline} (Allows Skewer)`,
+      explanation: `${san} is a ${classificationEffective}. It allows a skewer${
+        ref0 ? ` with ${ref0}` : ''
+      } (${allowedSkewer.targetPiece}). ${bestMoveSan} was much safer.${clockSuffix}`,
+    };
+  }
+  if (isNegativeMove && allowedDisc) {
+    const ref0 = refutationLineSan?.[0];
+    return {
+      headline: `${headline} (Allows Discovered Attack)`,
+      explanation: `${san} is a ${classificationEffective}. It lets ${p.oppSubj} unleash a discovered attack${
+        ref0 ? ` with ${ref0}` : ''
+      } against ${p.poss} ${allowedDisc.targetPiece}. ${bestMoveSan} prevented it.${clockSuffix}`,
+    };
+  }
+  if (isNegativeMove && allowedPin) {
+    const ref0 = refutationLineSan?.[0];
+    return {
+      headline: `${headline} (Allows Pin)`,
+      explanation: `${san} is a ${classificationEffective}. It lets ${p.oppSubj} pin ${allowedPin.targetPiece}${
+        ref0 ? ` with ${ref0}` : ''
+      }. ${bestMoveSan} was better.${clockSuffix}`,
+    };
+  }
+  if (isNegativeMove && allowedPromo) {
+    const ref0 = refutationLineSan?.[0];
+    return {
+      headline: `${headline} (Allows Promotion)`,
+      explanation: `${san} is a ${classificationEffective}. It lets ${p.oppSubj} promote to a ${allowedPromo.piece}${
+        ref0 ? ` (${ref0})` : ''
+      }. ${bestMoveSan} stopped the pawn.${clockSuffix}`,
+    };
+  }
   if (isNegativeMove && hanging) {
     return {
       headline: `${headline} (Hanging Piece)`,
       explanation: `${san} is a ${classificationEffective}. It leaves ${p.poss} ${hanging.piece} on ${hanging.square} undefended and allows ${p.oppSubj} to capture it. A better move was ${bestMoveSan}.${clockSuffix}`,
+    };
+  }
+  if (isNegativeMove && missedFork) {
+    return {
+      headline: `${headline} (Missed Fork!)`,
+      explanation: `${san} is a ${classificationEffective}. ${p.Subj} missed a strong fork with ${bestMoveSan}, attacking ${missedFork.targetPiece} at the same time!${clockSuffix}`,
+    };
+  }
+  if (isNegativeMove && missedSkewer) {
+    return {
+      headline: `${headline} (Missed Skewer)`,
+      explanation: `${san} is a ${classificationEffective}. ${p.Subj} missed a winning skewer with ${bestMoveSan} (${missedSkewer.targetPiece})!${clockSuffix}`,
+    };
+  }
+  if (isNegativeMove && missedDisc) {
+    return {
+      headline: `${headline} (Missed Discovered Attack)`,
+      explanation: `${san} is a ${classificationEffective}. ${p.Subj} missed a discovered attack starting with ${bestMoveSan}, targeting the ${missedDisc.targetPiece}!${clockSuffix}`,
+    };
+  }
+  if (isNegativeMove && missedPin) {
+    return {
+      headline: `${headline} (Missed Pin)`,
+      explanation: `${san} is a ${classificationEffective}. ${p.Subj} missed a strong pin with ${bestMoveSan} (${missedPin.targetPiece}).${clockSuffix}`,
+    };
+  }
+  if (isNegativeMove && missedPromo) {
+    return {
+      headline: `${headline} (Missed Promotion)`,
+      explanation: `${san} is a ${classificationEffective}. ${p.Subj} could have promoted to a ${missedPromo.piece} with ${bestMoveSan}!${clockSuffix}`,
     };
   }
   if (isNegativeMove && missedFree) {
@@ -937,6 +1024,18 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     };
   }
 
+  if (discCheck && (classificationEffective === 'best' || classificationEffective === 'excellent' || classificationEffective === 'good')) {
+    return {
+      headline: `${headline} (Discovered Check!)`,
+      explanation: `${p.Subj} played ${san}, unleashing a dangerous discovered check with the ${discCheck.piece}!${clockSuffix}`,
+    };
+  }
+  if (discAttack && (classificationEffective === 'best' || classificationEffective === 'excellent' || classificationEffective === 'good')) {
+    return {
+      headline: `${headline} (Discovered Attack!)`,
+      explanation: `${p.Subj} played ${san}, uncovering a discovered attack on ${p.oppPoss} ${discAttack.targetPiece} on ${discAttack.targetSquare}!${clockSuffix}`,
+    };
+  }
   if (fork && (classificationEffective === 'best' || classificationEffective === 'excellent' || classificationEffective === 'good')) {
     return {
       headline: `${headline} (Fork!)`,
@@ -1190,7 +1289,11 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
         headline,
         explanation: `${san} is an inaccuracy.${
           topThreatSan
-            ? ` It allows ${p.oppSubj} to respond with ${topThreatSan}.`
+            ? topThreatSan.includes('x')
+              ? ` It allows ${p.oppSubj} to capture with ${topThreatSan}.`
+              : topThreatSan.includes('+')
+              ? ` It allows ${p.oppSubj} to answer with check (${topThreatSan}).`
+              : ` It gives ${p.oppSubj} a comfortable reply in ${topThreatSan}.`
             : ` It gives ${p.oppSubj} a bit more breathing room.`
         } A better move was ${bestMoveSan}.${clockSuffix}`,
       };
@@ -1199,22 +1302,40 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
         headline,
         explanation: `${san} is a mistake.${
           topThreatSan
-            ? ` This allows ${p.oppSubj} to play ${topThreatSan} and take over the initiative.`
-            : ` This hurts ${p.poss} position.`
+            ? topThreatSan.includes('x') && topThreatSan.includes('+')
+              ? ` This lets ${p.oppSubj} capture with check (${topThreatSan})!`
+              : topThreatSan.includes('x')
+              ? ` This lets ${p.oppSubj} win material with ${topThreatSan}.`
+              : topThreatSan.includes('+')
+              ? ` This lets ${p.oppSubj} strike with check (${topThreatSan}).`
+              : topThreatSan.includes('=')
+              ? ` This lets ${p.oppSubj} promote with ${topThreatSan}.`
+              : ` This lets ${p.oppSubj} answer strongly with ${topThreatSan}.`
+            : ` This weakens ${p.poss} position.`
         } ${bestMoveSan} was much better.${clockSuffix}`,
       };
     case 'miss':
       return {
         headline,
-        explanation: `${san} is a miss. ${p.Subj} missed a strong opportunity with ${bestMoveSan}.${clockSuffix}`,
+        explanation: `${san} is a miss. ${p.Subj} missed a decisive tactical chance with ${bestMoveSan}${
+          bestMoveSan.includes('x') ? ' to win material' : bestMoveSan.includes('+') ? ' with check' : ''
+        }.${clockSuffix}`,
       };
     case 'blunder':
       return {
         headline,
         explanation: `${san} is a blunder.${
           topThreatSan
-            ? ` This allows ${p.oppSubj} to play ${topThreatSan}, swinging the game heavily.`
-            : ` This severely swings the evaluation.`
+            ? topThreatSan.includes('x') && topThreatSan.includes('+')
+              ? ` This lets ${p.oppSubj} capture with check (${topThreatSan}) for a winning attack!`
+              : topThreatSan.includes('x')
+              ? ` This lets ${p.oppSubj} win decisive material with ${topThreatSan}.`
+              : topThreatSan.includes('+')
+              ? ` This lets ${p.oppSubj} seize a winning attack with check (${topThreatSan}).`
+              : topThreatSan.includes('=')
+              ? ` This allows ${p.oppSubj} to promote with ${topThreatSan}.`
+              : ` This gives ${p.oppSubj} a winning reply in ${topThreatSan}.`
+            : ` This drops the evaluation sharply.`
         } ${bestMoveSan} was much safer.${clockSuffix}`,
       };
     default:

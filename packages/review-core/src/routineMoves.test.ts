@@ -222,4 +222,70 @@ describe('Routine Move & Recapture Awareness', () => {
     expect(allowedMate.headline).toContain('M2');
     expect(allowedMate.explanation.toLowerCase()).toContain('checkmate in 2');
   });
+
+  it('calls out missed forks, allowed forks, and discovered attacks cleanly', () => {
+    const missedFork = generateCoachNote({
+      san: 'O-O',
+      bestMoveSan: 'Qxe4+',
+      classificationClassic: 'miss',
+      classificationEffective: 'miss',
+      wasForgivenByElo: false,
+      motifs: [
+        {
+          motif: 'missed_fork',
+          piece: 'queen',
+          square: 'e4',
+          targetPiece: 'king on e8 and bishop on g4',
+          isFundamental: true,
+        },
+      ],
+      mode: 'classic',
+      effectiveElo: 1400,
+    });
+    expect(missedFork.headline).toContain('Missed Fork');
+    expect(missedFork.explanation).toContain('Qxe4+');
+
+    const allowedFork = generateCoachNote({
+      san: 'Bxc4',
+      bestMoveSan: 'Be3',
+      classificationClassic: 'blunder',
+      classificationEffective: 'blunder',
+      wasForgivenByElo: false,
+      motifs: [
+        {
+          motif: 'allowed_fork',
+          piece: 'queen',
+          square: 'a5',
+          targetPiece: 'king on e1 and knight on e5',
+          isFundamental: true,
+        },
+      ],
+      refutationLineSan: ['Qa5+'],
+      mode: 'classic',
+      effectiveElo: 1400,
+    });
+    expect(allowedFork.headline).toContain('Allows Fork');
+    expect(allowedFork.explanation).toContain('Qa5+');
+
+    const discCheck = generateCoachNote({
+      san: 'Nd5',
+      bestMoveSan: 'Nd5',
+      classificationClassic: 'best',
+      classificationEffective: 'best',
+      wasForgivenByElo: false,
+      motifs: [
+        {
+          motif: 'discovered_check',
+          piece: 'bishop',
+          square: 'd5',
+          targetPiece: 'king',
+          targetSquare: 'e8',
+          isFundamental: true,
+        },
+      ],
+      mode: 'classic',
+      effectiveElo: 1400,
+    });
+    expect(discCheck.headline).toContain('Discovered Check');
+  });
 });

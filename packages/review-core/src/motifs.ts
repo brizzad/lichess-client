@@ -126,6 +126,73 @@ function detectForkOnSquare(chess: Chess, toSq: Square, mover: Color): { target1
   return null;
 }
 
+/**
+ * Detects whether moving a piece off `fromSq` unblocked a friendly slider (Rook/Bishop/Queen)
+ * to deliver a discovered check or discovered attack on an enemy King/Queen/Rook.
+ */
+function detectDiscoveredAttack(
+  afterChess: Chess,
+  fromSq: Square,
+  mover: Color
+): { isCheck: boolean; sliderPiece: string; targetPiece: string; targetSquare: Square } | null {
+  const opp = opposite(mover);
+  const [ff, fr] = sqToCoords(fromSq);
+  const allDirs: Array<[number, number]> = [
+    [1, 1],
+    [1, -1],
+    [-1, 1],
+    [-1, -1],
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+
+  for (const [df, dr] of allDirs) {
+    const isDiag = df !== 0 && dr !== 0;
+    let bf = ff - df;
+    let br = fr - dr;
+    let slider: { type: PieceSymbol; sq: Square } | null = null;
+    while (bf >= 0 && bf < 8 && br >= 0 && br < 8) {
+      const sq = coordsToSq(bf, br);
+      const p = sq ? afterChess.get(sq) : null;
+      if (p) {
+        if (
+          p.color === mover &&
+          (p.type === 'q' || (isDiag && p.type === 'b') || (!isDiag && p.type === 'r'))
+        ) {
+          slider = { type: p.type, sq: sq! };
+        }
+        break;
+      }
+      bf -= df;
+      br -= dr;
+    }
+    if (!slider) continue;
+
+    let af = ff + df;
+    let ar = fr + dr;
+    while (af >= 0 && af < 8 && ar >= 0 && ar < 8) {
+      const sq = coordsToSq(af, ar);
+      const p = sq ? afterChess.get(sq) : null;
+      if (p) {
+        if (p.color === opp && (p.type === 'k' || PIECE_VALUE[p.type] >= 5)) {
+          return {
+            isCheck: p.type === 'k',
+            sliderPiece: PIECE_NAME[slider.type],
+            targetPiece: PIECE_NAME[p.type],
+            targetSquare: sq!,
+          };
+        }
+        break;
+      }
+      af += df;
+      ar += dr;
+    }
+  }
+  return null;
+}
+
 function findKing(chess: Chess, color: Color): Square | null {
   for (const row of chess.board()) {
     for (const sq of row) {
@@ -136,6 +203,7 @@ function findKing(chess: Chess, color: Color): Square | null {
   }
   return null;
 }
+
 
 const SLIDER_DIRS: Record<'b' | 'r' | 'q', Array<[number, number]>> = {
   b: [
@@ -222,6 +290,7 @@ function detectPinOrSkewer(
   }
   return null;
 }
+
 
 export function materialBalance(fen: string, mover: Color): number {
   const chess = new Chess(fen);
@@ -423,7 +492,8 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
     }
   }
 
-  // 5. Fork / Pin / Skewer created by played move (or missed in bestMove)
+  // 5. Fork / Pin / Skewer / Discovered Attack created by played move
+  const fromSq = playedUci.slice(0, 2) as Square;
   const fork = detectForkOnSquare(afterChess, toSq, mover);
   if (fork) {
     motifs.push({
@@ -444,6 +514,133 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
       targetPiece: `${pinSkewer.front} to ${pinSkewer.back}`,
       isFundamental: true,
     });
+  }
+
+  const playedDiscovered = detectDiscoveredAttack(afterChess, fromSq, mover);
+  if (playedDiscovered) {
+    motifs.push({
+      motif: playedDiscovered.isCheck ? 'discovered_check' : 'discovered_attack',
+      piece: playedDiscovered.sliderPiece,
+      square: toSq,
+      targetPiece: playedDiscovered.targetPiece,
+      targetSquare: playedDiscovered.targetSquare,
+      isFundamental: true,
+    });
+  }
+
+  // 5b. Missed tactics in bestMove (when the player didn't play bestMove and lost >= 6% win prob)
+  if (!playedIsBest && bestUci && bestUci.length >= 4 && winBeforeAll - winAfterAll >= 6) {
+    try {
+      const simBest = new Chess(fenBefore);
+      const bFrom = bestUci.slice(0, 2) as Square;
+      const bTo = bestUci.slice(2, 4) as Square;
+      const bMv = simBest.move({
+        from: bFrom,
+        to: bTo,
+        promotion: (bestUci[4] as PieceSymbol | undefined) ?? 'q',
+      });
+      if (bMv) {
+        if (bestUci.length === 5) {
+          motifs.push({
+            motif: 'missed_promotion',
+            piece: PIECE_NAME[(bestUci[4] as PieceSymbol) || 'q'],
+            square: bTo,
+            isFundamental: true,
+          });
+        }
+        const mFork = detectForkOnSquare(simBest, bTo, mover);
+        if (mFork) {
+          motifs.push({
+            motif: 'missed_fork',
+            piece: PIECE_NAME[bMv.piece],
+            square: bTo,
+            targetPiece: `${mFork.target1} and ${mFork.target2}`,
+            isFundamental: true,
+          });
+        }
+        const mPinSkewer = detectPinOrSkewer(simBest, bTo, mover);
+        if (mPinSkewer) {
+          motifs.push({
+            motif: mPinSkewer.kind === 'skewer' ? 'missed_skewer' : 'missed_pin',
+            piece: PIECE_NAME[bMv.piece],
+            square: bTo,
+            targetPiece: `${mPinSkewer.front} to ${mPinSkewer.back}`,
+            isFundamental: true,
+          });
+        }
+        const mDisc = detectDiscoveredAttack(simBest, bFrom, mover);
+        if (mDisc) {
+          motifs.push({
+            motif: 'missed_discovered_attack',
+            piece: mDisc.sliderPiece,
+            square: bTo,
+            targetPiece: mDisc.targetPiece,
+            targetSquare: mDisc.targetSquare,
+            isFundamental: true,
+          });
+        }
+      }
+    } catch {
+      // ignore invalid simulation
+    }
+  }
+
+  // 5c. Allowed opponent tactics in refutationLineUci[0] (when the player blundered/made a mistake)
+  const refUci = bestLineAfter?.pv?.[0];
+  if (!playedIsBest && refUci && refUci.length >= 4 && winBeforeAll - winAfterAll >= 8) {
+    try {
+      const simOpp = new Chess(fenAfter);
+      const rFrom = refUci.slice(0, 2) as Square;
+      const rTo = refUci.slice(2, 4) as Square;
+      const rMv = simOpp.move({
+        from: rFrom,
+        to: rTo,
+        promotion: (refUci[4] as PieceSymbol | undefined) ?? 'q',
+      });
+      if (rMv) {
+        if (refUci.length === 5) {
+          motifs.push({
+            motif: 'allowed_promotion',
+            piece: PIECE_NAME[(refUci[4] as PieceSymbol) || 'q'],
+            square: rTo,
+            isFundamental: true,
+          });
+        }
+        const aFork = detectForkOnSquare(simOpp, rTo, opp);
+        if (aFork) {
+          motifs.push({
+            motif: 'allowed_fork',
+            piece: PIECE_NAME[rMv.piece],
+            square: rTo,
+            targetPiece: `${aFork.target1} and ${aFork.target2}`,
+            isFundamental: true,
+          });
+        }
+        const aPinSkewer = detectPinOrSkewer(simOpp, rTo, opp);
+        if (aPinSkewer) {
+          motifs.push({
+            motif: aPinSkewer.kind === 'skewer' ? 'allowed_skewer' : 'allowed_pin',
+            piece: PIECE_NAME[rMv.piece],
+            square: rTo,
+            targetPiece: `${aPinSkewer.front} to ${aPinSkewer.back}`,
+            isFundamental: true,
+          });
+        }
+        const aDisc = detectDiscoveredAttack(simOpp, rFrom, opp);
+        if (aDisc) {
+          motifs.push({
+            motif: 'allowed_discovered_attack',
+            piece: aDisc.sliderPiece,
+            square: rTo,
+            targetPiece: aDisc.targetPiece,
+            targetSquare: aDisc.targetSquare,
+            isFundamental: true,
+          });
+        }
+      }
+    } catch {
+      // ignore invalid simulation
+    }
   }
 
   // 6. Only-move detection (large gap between PV1 and PV2)
