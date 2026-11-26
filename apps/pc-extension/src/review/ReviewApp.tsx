@@ -269,6 +269,8 @@ export const ReviewApp: React.FC = () => {
 
   const boardRef = useRef<HTMLDivElement | null>(null);
   const cgRef = useRef<CgApi | null>(null);
+  /** The element the current Chessground instance draws into (it changes when the board remounts). */
+  const cgElRef = useRef<HTMLElement | null>(null);
   const evaluatorRef = useRef<StandaloneEvaluator | null>(null);
 
   // Bootstrap Easy Scripting API + LichessClientSDK runtime inside Game Review
@@ -1135,11 +1137,15 @@ export const ReviewApp: React.FC = () => {
   // Update Chessground board
   useEffect(() => {
     if (!boardRef.current) return;
-    if (!cgRef.current) {
+    // The board element is unmounted while Play vs. Coach is open; when it comes back, the old
+    // Chessground instance still points at the detached element, so draw into the new one.
+    if (!cgRef.current || cgElRef.current !== boardRef.current) {
+      cgRef.current?.destroy();
       cgRef.current = Chessground(boardRef.current, {
         orientation,
         animation: { enabled: true, duration: 220 },
       });
+      cgElRef.current = boardRef.current;
     }
     if (!currentMove) return;
 
@@ -1397,6 +1403,7 @@ export const ReviewApp: React.FC = () => {
     playBotThinking,
     playBotLastMove,
     pluginHookTick,
+    playCoachOpen,
   ]);
 
   const switchMode = (mode: ReviewMode, manualElo?: number) => {

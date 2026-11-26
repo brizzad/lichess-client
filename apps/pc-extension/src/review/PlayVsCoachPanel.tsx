@@ -91,6 +91,21 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
   const [coachMode, setCoachMode] = useState<ReviewMode>('elo-auto');
   const [showEvalBar, setShowEvalBar] = useState(true);
   const [voiceOn, setVoiceOn] = useState(false);
+  /**
+   * 'game'     — a real game: the coach comments on every move, but there are no takebacks,
+   *              hints or best-move arrows, so a blunder stays on the board like in a real game.
+   * 'practice' — takebacks and hints are allowed.
+   */
+  const [playMode, setPlayMode] = useState<'game' | 'practice'>(() => {
+    try {
+      return window.localStorage.getItem('playCoachMode') === 'practice' ? 'practice' : 'game';
+    } catch {
+      return 'game';
+    }
+  });
+  const practice = playMode === 'practice';
+  /** Position before the user's last move (where a "best move" arrow actually applies). */
+  const [lastUserFenBefore, setLastUserFenBefore] = useState<string | null>(null);
 
   const [fen, setFen] = useState(() => new Chess().fen());
   const [fenStack, setFenStack] = useState<string[]>([new Chess().fen()]);
@@ -106,7 +121,7 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
   const [coach, setCoach] = useState<CoachFeedback>({
     headline: 'Ready to Train!',
     explanation:
-      'Play a move on the board. I will evaluate every move live, warn you before blunders, and let you take back mistakes or ask for hints anytime.',
+      'Play a move on the board. I will comment on every move live. Choose Practice mode if you want takebacks and hints.',
   });
 
   const boardRef = useRef<HTMLDivElement | null>(null);
@@ -240,6 +255,7 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
     const fenAfter = ch.fen();
     const playedUci = `${moved.from}${moved.to}${moved.promotion ?? ''}`;
     const ply = sanHistory.length + 1;
+    setLastUserFenBefore(fenBefore);
 
     playMoveSound(moved.san, 'good');
 
@@ -386,8 +402,8 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
     }
   };
 
-  const handleTakeback = () => {
-    if (thinking) return;
+  const handleTakeback = (showBest = false) => {
+    if (thinking || !practice) return;
     const ch = new Chess(fen);
     // Revert back to the user's previous turn (usually 2 plies if bot replied, or 1 ply if game ended on user's move)
     const pliesToPop = ch.turn() === userColor ? 2 : 1;
@@ -404,15 +420,38 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
     setGameOverText(null);
     setHintStage(0);
     setHintMoveUci(null);
-    setShowBestArrow(null);
-    setCoach({
-      headline: 'Takeback — Try a Better Move!',
-      explanation: 'Look closely at the threats and try a stronger continuation here.',
-    });
+    // The arrow only makes sense on the position the better move belongs to.
+    const bestUci = showBest && restoredFen === lastUserFenBefore ? coach.bestMoveUci ?? null : null;
+    setShowBestArrow(bestUci);
+    setCoach(
+      bestUci
+        ? {
+            headline: `Takeback — the better move was ${coach.bestMoveSan ?? bestUci}`,
+            explanation: 'The green arrow shows the stronger move. Play it, or try your own idea.',
+          }
+        : {
+            headline: 'Takeback — Try a Better Move!',
+            explanation: 'Look closely at the threats and try a stronger continuation here.',
+          }
+    );
+  };
+
+  const changePlayMode = (next: 'game' | 'practice') => {
+    setPlayMode(next);
+    try {
+      window.localStorage.setItem('playCoachMode', next);
+    } catch {
+      // ignore storage restrictions
+    }
+    if (next === 'game') {
+      setHintStage(0);
+      setHintMoveUci(null);
+      setShowBestArrow(null);
+    }
   };
 
   const handleCoachHint = async () => {
-    if (thinking || gameOverText) return;
+    if (thinking || gameOverText || !practice) return;
     const ch = new Chess(fen);
     if (ch.turn() !== userColor) return;
 
@@ -561,6 +600,15 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
             <option value="elo-auto">Elo-Reasonable Coach</option>
             <option value="classic">Strict Classic Coach</option>
           </select>
+          <select
+            value={playMode}
+            onChange={(e) => changePlayMode(e.target.value as 'game' | 'practice')}
+            className="play-coach-select"
+            title="Real game: advice after every move, no takebacks or hints. Practice: takebacks and hints allowed."
+          >
+            <option value="game">Real game (no takebacks)</option>
+            <option value="practice">Practice (takebacks & hints)</option>
+          </select>
           <button type="button" className="li-btn" onClick={() => startNewGame('w')}>
             Play White
           </button>
@@ -610,18 +658,22 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
           </div>
         </div>
         <p className="play-coach-banner-text">{coach.explanation}</p>
-        {coach.isBlunderWarning && (
+        {coach.isBlunderWarning && practice && !gameOverText && (
           <div className="play-coach-blunder-actions">
-            <button type="button" className="li-btn green" onClick={handleTakeback} disabled={thinking}>
-              ↩ Takeback & Retry
+            <button
+              type="button"
+              className="li-btn"
+              onClick={() => setCoach((c) => ({ ...c, isBlunderWarning: false }))}
+              disabled={thinking}
+            >
+              Continue playing
+            </button>
+            <button type="button" className="li-btn green" onClick={() => handleTakeback(false)} disabled={thinking}>
+              ↩ Take back & retry
             </button>
             {coach.bestMoveUci && (
-              <button
-                type="button"
-                className="li-btn"
-                onClick={() => setShowBestArrow(coach.bestMoveUci ?? null)}
-              >
-                Show Best ({coach.bestMoveSan})
+              <button type="button" className="li-btn" onClick={() => handleTakeback(true)} disabled={thinking}>
+                ↩ Take back & show {coach.bestMoveSan}
               </button>
             )}
           </div>
@@ -669,17 +721,21 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
       </div>
 
       <div className="play-coach-controls">
-        <button type="button" className="li-btn green" onClick={handleCoachHint} disabled={thinking || Boolean(gameOverText)}>
-          💡 {hintStage === 0 ? 'Coach Hint' : 'Show Best Move'}
-        </button>
-        <button
-          type="button"
-          className="li-btn"
-          onClick={handleTakeback}
-          disabled={thinking || fenStack.length < 2}
-        >
-          ↩ Takeback
-        </button>
+        {practice && (
+          <>
+            <button type="button" className="li-btn green" onClick={handleCoachHint} disabled={thinking || Boolean(gameOverText)}>
+              💡 {hintStage === 0 ? 'Coach Hint' : 'Show Best Move'}
+            </button>
+            <button
+              type="button"
+              className="li-btn"
+              onClick={() => handleTakeback(false)}
+              disabled={thinking || fenStack.length < 2}
+            >
+              ↩ Takeback
+            </button>
+          </>
+        )}
         <button
           type="button"
           className="li-btn"
