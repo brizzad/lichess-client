@@ -1,17 +1,26 @@
 :root {
   color-scheme: dark;
-  /* Authentic Lichess Dark Palette */
-  --li-bg: #161512;
-  --li-surface: #262421;
-  --li-surface-2: #302e2c;
-  --li-inset: #1d1b18;
-  --li-border: #3a3733;
-  --li-text: #bababa;
-  --li-text-bright: #ececec;
-  --li-muted: #8c8a87;
-  --li-blue: #3692e7;
-  --li-green: #629924;
-  --li-green-hover: #70ae2a;
+  /* Authentic Lichess Dark Palette (from lichess-org/lila) */
+  --li-bg: hsl(37deg 10% 8%);
+  --li-body-gradient: hsl(37deg 12% 16%);
+  --li-surface: hsl(37deg 7% 14%);
+  --li-surface-2: hsl(37deg 7% 19%);
+  --li-inset: hsl(37deg 10% 12%);
+  --li-metal-top: hsl(37deg 7% 22%);
+  --li-metal-bottom: hsl(37deg 5% 19%);
+  --li-metal-top-hover: hsl(37deg 7% 25%);
+  --li-metal-bottom-hover: hsl(37deg 5% 22%);
+  --li-border: hsl(0 0% 25%);
+  --li-border-subtle: hsl(0 0% 22%);
+  --li-text: hsl(0 0% 73%);
+  --li-text-bright: hsl(0 0% 89%);
+  --li-muted: hsl(0 0% 58%);
+  --li-blue: hsl(209 79% 56%);
+  --li-green: hsl(88 62% 37%);
+  --li-green-hover: hsl(88 62% 41%);
+  --li-orange: hsl(22 100% 42%);
+  --li-box-shadow: 0 2px 2px 0 rgba(0, 0, 0, 0.14), 0 3px 1px -2px rgba(0, 0, 0, 0.2),
+    0 1px 5px 0 rgba(0, 0, 0, 0.12);
 }
 
 * {
@@ -21,41 +30,58 @@
 body {
   margin: 0;
   font-family: 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  background: var(--li-bg);
+  background: var(--li-bg) linear-gradient(to bottom, var(--li-body-gradient), var(--li-bg) 116px) no-repeat;
   color: var(--li-text);
   font-size: 14px;
+  min-height: 100vh;
 }
 
-/* Lichess-style top header */
+/* Lichess #top site header */
 .li-header {
+  max-width: 1260px;
+  margin: 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 10px 20px;
-  background: #1f1d1a;
-  border-bottom: 1px solid var(--li-border);
+  background: transparent;
 }
 
 .li-brand {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   color: var(--li-text-bright);
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: 0.2px;
+  font-size: 18px;
+  font-weight: 400;
+  letter-spacing: -0.2px;
+}
+
+.li-brand-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 20px;
+  font-weight: 400;
+  color: var(--li-text-bright);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+}
+
+.li-brand-tld {
+  color: var(--li-muted);
 }
 
 .li-engine-pill {
   font-size: 11px;
-  font-weight: 600;
-  padding: 3px 8px;
+  font-weight: 500;
+  padding: 2px 7px;
   border-radius: 3px;
-  background: rgba(98, 153, 36, 0.2);
-  color: #a4d96c;
-  border: 1px solid rgba(98, 153, 36, 0.4);
+  background: var(--li-surface);
+  color: var(--li-text);
+  border: 1px solid var(--li-border-subtle);
 }
 
 .li-shell {
@@ -116,15 +142,15 @@ body {
     gap: 10px;
   }
 
-  /* Chess.com-style Coach banner pinned right above the board */
+  /* Lichess-native Coach banner pinned right above the board */
   .mobile-coach-strip {
     display: flex;
     align-items: flex-start;
     gap: 8px;
     background: var(--li-surface);
-    border: 1px solid var(--li-border);
-    border-left: 4px solid var(--li-green);
-    border-radius: 6px;
+    border: 1px solid var(--li-border-subtle);
+    border-left: 3px solid var(--li-green);
+    border-radius: 3px;
     padding: 7px 9px;
     margin-bottom: 5px;
   }
@@ -196,12 +222,12 @@ body {
 
   .mobile-coach-chip {
     padding: 3px 8px;
-    border-radius: 999px;
+    border-radius: 3px;
     border: 1px solid var(--li-border);
-    background: var(--li-inset);
+    background: linear-gradient(to bottom, var(--li-metal-top), var(--li-metal-bottom));
     color: var(--li-text-bright);
     font-size: 11px;
-    font-weight: 700;
+    font-weight: 500;
     cursor: pointer;
   }
 
@@ -420,28 +446,30 @@ body {
   color: var(--li-text-bright);
 }
 
-/* Lichess panels & tabs */
+/* Lichess .box panels & .tabs-horiz */
 .li-panel {
   background: var(--li-surface);
-  border: 1px solid var(--li-border);
-  border-radius: 4px;
+  border: 1px solid var(--li-border-subtle);
+  border-radius: 3px;
+  box-shadow: var(--li-box-shadow);
   overflow: hidden;
 }
 
 .li-tabs {
   display: flex;
-  background: #1f1d1a;
-  border-bottom: 1px solid var(--li-border);
+  background: hsl(37deg 7% 16%);
+  border-bottom: 1px solid var(--li-border-subtle);
 }
 
 .li-tab {
   flex: 1;
-  padding: 11px 14px;
+  padding: 10px 12px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
-  color: var(--li-muted);
-  font-weight: 700;
+  color: var(--li-text);
+  font-family: 'Roboto', 'Noto Sans', sans-serif;
+  font-weight: 500;
   font-size: 13px;
   cursor: pointer;
   transition: color 120ms, border-color 120ms;
@@ -449,11 +477,12 @@ body {
 
 .li-tab:hover {
   color: var(--li-text-bright);
+  border-bottom-color: hsl(22 100% 42% / 0.5);
 }
 
 .li-tab.active {
-  color: var(--li-text-bright);
-  border-bottom-color: var(--li-blue);
+  color: var(--li-orange);
+  border-bottom-color: var(--li-orange);
   background: var(--li-surface);
 }
 
@@ -469,17 +498,17 @@ body {
   gap: 6px;
   padding: 8px 14px;
   background: var(--li-inset);
-  border-bottom: 1px solid var(--li-border);
+  border-bottom: 1px solid var(--li-border-subtle);
 }
 
 .mode-btn {
   padding: 4px 10px;
   border-radius: 3px;
-  border: 1px solid var(--li-border);
-  background: var(--li-surface);
+  border: 1px solid var(--li-border-subtle);
+  background: linear-gradient(to bottom, var(--li-metal-top), var(--li-metal-bottom));
   color: var(--li-text);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -489,57 +518,47 @@ body {
   color: #fff;
 }
 
-/* Chess.com-style Interactive Coach Speech Bubble */
+/* Lichess-native Coach Commentary Card */
 .coach-card {
   display: grid;
-  grid-template-columns: 54px 1fr;
-  gap: 14px;
+  grid-template-columns: 46px 1fr;
+  gap: 12px;
   align-items: start;
-  padding: 14px 16px;
-  background: linear-gradient(180deg, #2b2926 0%, #22201d 100%);
-  border: 1px solid var(--li-border);
-  border-left: 4px solid var(--li-blue);
-  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--li-inset);
+  border: 1px solid var(--li-border-subtle);
+  border-left: 3px solid var(--li-blue);
+  border-radius: 3px;
   margin-bottom: 12px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
 }
 
 .coach-bubble {
   position: relative;
-  background: #1b1917;
-  border: 1px solid #3c3934;
-  border-radius: 10px;
-  padding: 11px 14px;
+  background: transparent;
+  border: none;
+  border-radius: 3px;
+  padding: 0;
 }
 
 .coach-bubble::before {
-  content: '';
-  position: absolute;
-  left: -7px;
-  top: 16px;
-  width: 12px;
-  height: 12px;
-  background: #1b1917;
-  border-left: 1px solid #3c3934;
-  border-bottom: 1px solid #3c3934;
-  transform: rotate(45deg);
+  display: none;
 }
 
 @keyframes coachPulse {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgba(129, 182, 76, 0.55);
+    box-shadow: 0 0 0 0 rgba(98, 153, 36, 0.55);
   }
   50% {
-    box-shadow: 0 0 0 7px rgba(129, 182, 76, 0);
+    box-shadow: 0 0 0 6px rgba(98, 153, 36, 0);
   }
 }
 
 .coach-avatar {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #3d3a35, #23211e);
-  border: 2.5px solid var(--li-border);
+  width: 44px;
+  height: 44px;
+  border-radius: 3px;
+  background: linear-gradient(to bottom, var(--li-metal-top), var(--li-metal-bottom));
+  border: 1px solid var(--li-border);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -555,12 +574,12 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 9px 2px 5px;
-  border-radius: 999px;
+  padding: 2px 7px 2px 4px;
+  border-radius: 3px;
   font-size: 12.5px;
-  font-weight: 800;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-weight: 700;
+  background: var(--li-surface);
+  border: 1px solid var(--li-border-subtle);
   color: var(--li-text-bright);
   margin-right: 6px;
 }
@@ -568,63 +587,62 @@ body {
 .coach-eval-pill {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11.5px;
-  font-weight: 800;
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: #2f2d29;
-  border: 1px solid #45413b;
-  color: #ececec;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: var(--li-surface);
+  border: 1px solid var(--li-border-subtle);
+  color: var(--li-text-bright);
 }
 
 .coach-tts-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--li-border);
-  background: #2a2824;
-  color: var(--li-muted);
+  padding: 2px 7px;
+  border-radius: 3px;
+  border: 1px solid var(--li-border-subtle);
+  background: linear-gradient(to bottom, var(--li-metal-top), var(--li-metal-bottom));
+  color: var(--li-text);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 500;
   cursor: pointer;
 }
 
 .coach-tts-chip:hover {
   color: var(--li-text-bright);
-  border-color: #5c5750;
+  background: linear-gradient(to bottom, var(--li-metal-top-hover), var(--li-metal-bottom-hover));
 }
 
 .coach-tts-chip.active {
-  background: rgba(129, 182, 76, 0.2);
-  border-color: #81b64c;
-  color: #c7f09b;
+  background: var(--li-green);
+  border-color: var(--li-green);
+  color: #fff;
 }
 
 .chesscom-next-btn {
-  padding: 11px 16px;
-  border-radius: 8px;
+  padding: 9px 14px;
+  border-radius: 3px;
   border: none;
-  border-bottom: 3px solid #4c7a1a;
-  background: #81b64c;
+  background: var(--li-green);
   color: #fff;
-  font-size: 14.5px;
-  font-weight: 800;
-  letter-spacing: 0.2px;
+  font-family: 'Roboto', 'Noto Sans', sans-serif;
+  font-size: 13.5px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  text-shadow: 0.5px 0.5px 0 rgba(0, 0, 0, 0.55);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  transition: background 120ms ease, transform 80ms ease;
+  transition: background 120ms ease;
 }
 
 .chesscom-next-btn:hover:not(:disabled) {
-  background: #92c85b;
-}
-
-.chesscom-next-btn:active:not(:disabled) {
-  transform: translateY(1px);
+  background: var(--li-green-hover);
 }
 
 .chesscom-next-btn:disabled {
@@ -634,29 +652,27 @@ body {
 
 .acc-pill-white {
   display: inline-block;
-  padding: 4px 14px;
-  border-radius: 8px;
-  background: #ececec;
+  padding: 3px 12px;
+  border-radius: 3px;
+  background: #e3e3e3;
   color: #161512;
-  font-size: 24px;
-  font-weight: 900;
+  font-size: 22px;
+  font-weight: 700;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  margin: 6px 0 4px 0;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  margin: 5px 0 4px 0;
 }
 
 .acc-pill-black {
   display: inline-block;
-  padding: 4px 14px;
-  border-radius: 8px;
-  background: #141311;
-  color: #ececec;
-  border: 1px solid #49453f;
-  font-size: 24px;
-  font-weight: 900;
+  padding: 3px 12px;
+  border-radius: 3px;
+  background: #161512;
+  color: #e3e3e3;
+  border: 1px solid var(--li-border);
+  font-size: 22px;
+  font-weight: 700;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  margin: 6px 0 4px 0;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  margin: 5px 0 4px 0;
 }
 
 .phase-pill {
@@ -664,20 +680,20 @@ body {
   align-items: center;
   gap: 3px;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: 3px;
   font-size: 10.5px;
-  font-weight: 700;
-  background: #2d2b28;
-  border: 1px solid #3f3c37;
-  color: #d8d4ce;
+  font-weight: 600;
+  background: var(--li-surface);
+  border: 1px solid var(--li-border-subtle);
+  color: var(--li-text);
 }
 
 .bot-card {
   margin-top: 10px;
   padding: 10px 12px;
   background: rgba(98, 153, 36, 0.12);
-  border: 1px solid rgba(129, 182, 76, 0.45);
-  border-radius: 8px;
+  border: 1px solid rgba(98, 153, 36, 0.4);
+  border-radius: 3px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -686,9 +702,9 @@ body {
 .engine-lines-box {
   margin-top: 10px;
   padding: 9px 11px;
-  background: #141311;
-  border: 1px solid #34312d;
-  border-radius: 7px;
+  background: var(--li-inset);
+  border: 1px solid var(--li-border-subtle);
+  border-radius: 3px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -777,23 +793,27 @@ body {
   margin-top: 10px;
 }
 
-/* Lichess-style buttons */
+/* Lichess .button styling */
 .li-btn {
   padding: 7px 12px;
   border-radius: 3px;
   border: 1px solid var(--li-border);
-  background: var(--li-surface-2);
+  background: linear-gradient(to bottom, var(--li-metal-top), var(--li-metal-bottom));
   color: var(--li-text-bright);
+  font-family: 'Roboto', 'Noto Sans', sans-serif;
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  text-shadow: 0.5px 0.5px 0 rgba(0, 0, 0, 0.5);
+  transition: filter 120ms ease, background 120ms ease;
 }
 
 .li-btn:hover:not(:disabled) {
-  background: #3d3a36;
+  background: linear-gradient(to bottom, var(--li-metal-top-hover), var(--li-metal-bottom-hover));
+  color: #fff;
 }
 
 .li-btn:disabled {
@@ -803,8 +823,9 @@ body {
 
 .li-btn.green {
   background: var(--li-green);
-  border-color: var(--li-green);
+  border-color: transparent;
   color: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 .li-btn.green:hover:not(:disabled) {
@@ -813,25 +834,32 @@ body {
 
 .li-btn.blue {
   background: var(--li-blue);
-  border-color: var(--li-blue);
+  border-color: transparent;
   color: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.li-btn.blue:hover:not(:disabled) {
+  filter: brightness(1.12);
 }
 
 .li-btn.red {
-  background: #a93232;
-  border-color: #c94646;
+  background: #cc3333;
+  border-color: transparent;
   color: #fff;
 }
 
 .li-btn.red:hover:not(:disabled) {
-  background: #c03939;
+  filter: brightness(1.12);
 }
 
 .li-btn.full {
   width: 100%;
   justify-content: center;
   padding: 10px 14px;
-  font-size: 14px;
+  font-size: 13.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
 }
 
 /* Chess.com-style Move Types Tally Table in Lichess theme */
@@ -1330,8 +1358,9 @@ body {
   align-items: center;
   gap: 8px;
   background: var(--li-surface);
-  border: 1px solid var(--li-border);
-  border-radius: 6px;
+  border: 1px solid var(--li-border-subtle);
+  border-radius: 3px;
+  box-shadow: var(--li-box-shadow);
   padding: 8px 10px;
 }
 
@@ -1346,11 +1375,11 @@ body {
 .play-coach-badge {
   font-size: 10.5px;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: 3px;
   background: rgba(98, 153, 36, 0.2);
-  border: 1px solid rgba(129, 182, 76, 0.45);
-  color: #b7e486;
-  font-weight: 700;
+  border: 1px solid rgba(98, 153, 36, 0.45);
+  color: #a4d96c;
+  font-weight: 600;
 }
 
 .play-coach-setup {
@@ -1364,16 +1393,16 @@ body {
   background: var(--li-inset);
   color: var(--li-text-bright);
   border: 1px solid var(--li-border);
-  border-radius: 4px;
+  border-radius: 3px;
   padding: 5px 8px;
   font-size: 12px;
 }
 
 .play-coach-banner {
   background: var(--li-surface);
-  border: 1px solid var(--li-border);
-  border-left: 4px solid var(--li-green);
-  border-radius: 6px;
+  border: 1px solid var(--li-border-subtle);
+  border-left: 3px solid var(--li-green);
+  border-radius: 3px;
   padding: 9px 11px;
 }
 
@@ -1389,9 +1418,9 @@ body {
 
 .play-coach-cls-pill {
   font-size: 11px;
-  font-weight: 800;
+  font-weight: 700;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: 3px;
 }
 
 .play-coach-banner-text {
@@ -1413,9 +1442,9 @@ body {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  background: rgba(54, 146, 231, 0.18);
-  border: 1px solid rgba(54, 146, 231, 0.5);
-  border-radius: 6px;
+  background: rgba(54, 146, 231, 0.16);
+  border: 1px solid rgba(54, 146, 231, 0.45);
+  border-radius: 3px;
   padding: 9px 12px;
   color: var(--li-text-bright);
 }

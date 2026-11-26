@@ -1,17 +1,35 @@
+/* Authentic Lichess Dark Theme Design System (from lichess-org/lila) */
 :root {
   color-scheme: dark;
-  --bg-main: #161512;
-  --bg-card: #262421;
-  --bg-elevated: #302e2b;
-  --bg-input: #1d1b18;
-  --border: #3a3733;
-  --text-main: #ececec;
-  --text-muted: #bababa;
-  --text-dim: #8d8983;
-  --accent: #81b64c;
-  --accent-strong: #629924;
-  --danger: #ca3431;
-  --warn: #f7c631;
+  --site-hue: 37deg;
+  --c-bg-page: hsl(37deg 10% 8%);
+  --c-body-gradient: hsl(37deg 12% 16%);
+  --c-bg: hsl(37deg 7% 14%);
+  --c-bg-mid: hsl(37deg 7% 16%);
+  --c-bg-low: hsl(37deg 7% 22%);
+  --c-bg-zebra: hsl(37deg 5% 19%);
+  --c-bg-input: hsl(37deg 10% 12%);
+  --c-metal-top: hsl(37deg 7% 22%);
+  --c-metal-bottom: hsl(37deg 5% 19%);
+  --c-metal-top-hover: hsl(37deg 7% 25%);
+  --c-metal-bottom-hover: hsl(37deg 5% 22%);
+  --c-border: hsl(0 0% 25%);
+  --c-border-page: hsl(0 0% 22%);
+  --c-font: hsl(0 0% 73%);
+  --c-font-clear: hsl(0 0% 80%);
+  --c-font-clearer: hsl(0 0% 89%);
+  --c-font-dim: hsl(0 0% 58%);
+  --c-font-dimmer: hsl(0 0% 42%);
+  --c-primary: hsl(209 79% 56%);
+  --c-primary-dim: hsl(209 79% 46%);
+  --c-secondary: hsl(88 62% 37%);
+  --c-secondary-hover: hsl(88 62% 41%);
+  --c-accent: hsl(22 100% 42%);
+  --c-accent-cloud: hsl(22 100% 42% / 0.5);
+  --c-bad: hsl(0 60% 50%);
+  --c-brag: hsl(37deg 74% 43%);
+  --box-shadow: 0 2px 2px 0 rgba(0, 0, 0, 0.14), 0 3px 1px -2px rgba(0, 0, 0, 0.2),
+    0 1px 5px 0 rgba(0, 0, 0, 0.12);
 }
 
 * {
@@ -22,402 +40,425 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background: var(--bg-main);
-  color: var(--text-main);
+  background: var(--c-bg-page) linear-gradient(to bottom, var(--c-body-gradient), var(--c-bg-page) 116px)
+    no-repeat;
+  color: var(--c-font);
   font-family: 'Noto Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 14px;
   min-height: 100vh;
 }
 
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
+  background: var(--c-bg-input);
+  padding: 1px 5px;
+  border-radius: 3px;
+  color: var(--c-font-clear);
+}
+
+/* Lichess #top site header */
 .pl-header {
-  position: sticky;
-  top: 0;
-  z-index: 20;
+  max-width: 1200px;
+  margin: 0 auto;
+  height: 56px;
+  padding: 0 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 20px;
-  background: #211f1c;
-  border-bottom: 1px solid var(--border);
 }
 
 .pl-header-left {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 14px;
+  min-width: 0;
+}
+
+.pl-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .pl-brand {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-weight: 800;
-  font-size: 16px;
-  color: var(--text-main);
+  gap: 9px;
+  font-size: 21px;
+  font-weight: 400;
+  letter-spacing: -0.2px;
+  color: var(--c-font-clearer);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+  user-select: none;
 }
 
-.pl-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  color: var(--text-muted);
+.pl-brand-tld {
+  color: var(--c-font-dim);
 }
 
-.pl-badge-builtin {
-  background: rgba(129, 182, 76, 0.16);
-  border-color: rgba(129, 182, 76, 0.45);
-  color: #b7e287;
-}
-
-.pl-badge-safe {
-  background: rgba(27, 172, 166, 0.15);
-  border-color: rgba(27, 172, 166, 0.45);
-  color: #6ce3dd;
-}
-
-.pl-badge-warn {
-  background: rgba(247, 198, 49, 0.14);
-  border-color: rgba(247, 198, 49, 0.42);
-  color: #f9d86c;
-}
-
-.pl-container {
-  max-width: 1040px;
-  margin: 0 auto;
-  padding: 20px;
-}
-
-.pl-tabs {
-  display: flex;
-  gap: 8px;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 18px;
-  flex-wrap: wrap;
-}
-
-.pl-sections {
-  display: inline-flex;
-  gap: 6px;
-  padding: 4px;
-  border-radius: 9px;
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  margin-bottom: 18px;
-}
-
-.pl-section-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 16px;
-  border: 1px solid transparent;
-  border-radius: 6px;
+.pl-header-link {
   background: transparent;
-  color: var(--text-muted);
-  font-weight: 700;
-  font-size: 13.5px;
+  border: none;
+  color: var(--c-font);
+  font-family: 'Roboto', 'Noto Sans', sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  padding: 6px 8px;
   cursor: pointer;
+  transition: color 0.15s ease;
 }
 
-.pl-section-btn:hover {
-  color: var(--text-main);
-  background: rgba(255, 255, 255, 0.04);
+.pl-header-link:hover {
+  color: var(--c-primary);
 }
 
-.pl-section-btn.active {
-  background: rgba(129, 182, 76, 0.18);
-  border-color: rgba(129, 182, 76, 0.5);
-  color: #c7f09b;
+/* Authentic Lichess Preferences / Account 2-column layout (subnav + box) */
+.pl-shell {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 8px 16px 36px 16px;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
 }
 
-.pl-settings-stack {
+/* Lichess .subnav left rail */
+.pl-subnav {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 2px;
 }
 
-.pl-setting-row {
+.pl-subnav-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 12px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  gap: 8px;
+  width: 100%;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--c-font-dim);
+  font-family: 'Roboto', 'Noto Sans', sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  position: relative;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.pl-subnav-item:hover {
+  color: var(--c-font-clearer);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.pl-subnav-item.active {
+  background: var(--c-bg);
+  color: var(--c-font-clearer);
+  box-shadow: var(--box-shadow);
+}
+
+.pl-subnav-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--c-accent);
+  border-radius: 3px 0 0 3px;
+}
+
+.pl-subnav-count {
+  font-size: 11.5px;
+  color: var(--c-font-dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.pl-subnav-sep {
+  height: 1px;
+  background: var(--c-border-page);
+  margin: 8px 10px;
+}
+
+/* Lichess .box main surface */
+.pl-box {
+  background: var(--c-bg);
+  border-radius: 3px;
+  box-shadow: var(--box-shadow);
+  overflow: hidden;
+}
+
+.pl-box-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--c-border-page);
   flex-wrap: wrap;
 }
 
-.pl-setting-row:first-of-type {
-  border-top: none;
-  padding-top: 4px;
-}
-
-.pl-setting-info {
-  flex: 1;
-  min-width: 220px;
-}
-
-.pl-setting-title {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--text-main);
-}
-
-.pl-setting-desc {
-  font-size: 12.5px;
-  color: var(--text-dim);
-  margin-top: 2px;
-  line-height: 1.4;
-}
-
-.pl-plus-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 40px;
-  min-height: 40px;
-  padding: 8px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--accent);
-  background: var(--accent-strong);
-  color: #fff;
-  font-size: 14px;
-  font-weight: 800;
-  cursor: pointer;
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.35);
-}
-
-.pl-plus-btn:hover:not(:disabled) {
-  background: #73ad31;
-}
-
-.pl-plus-symbol {
+.pl-box-title {
+  margin: 0;
   font-size: 20px;
-  line-height: 1;
-  font-weight: 800;
-}
-
-.pl-fab-plus {
-  position: fixed;
-  right: 18px;
-  bottom: 20px;
-  z-index: 40;
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  border: 2px solid #c7f09b;
-  background: var(--accent-strong);
-  color: #fff;
-  font-size: 30px;
-  font-weight: 700;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.5);
-  touch-action: manipulation;
-}
-
-.pl-fab-plus:hover:not(:disabled) {
-  background: #73ad31;
-}
-
-.pl-coming-soon {
-  background: var(--bg-card);
-  border: 1px dashed var(--border);
-  border-radius: 12px;
-  padding: 36px 20px;
-  text-align: center;
+  font-weight: 400;
+  color: var(--c-font-clearer);
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
-@media (max-width: 640px) {
-  .pl-header {
-    padding: 10px 12px;
-  }
+.pl-box-subtitle {
+  margin: 4px 0 0 0;
+  font-size: 13px;
+  color: var(--c-font-dim);
+  line-height: 1.45;
+}
 
-  .pl-container {
-    padding: 14px 12px 84px 12px;
-  }
+.pl-box-body {
+  padding: 18px 20px;
+}
 
-  .pl-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .pl-sections {
-    width: 100%;
-  }
-
-  .pl-section-btn {
-    flex: 1;
-    justify-content: center;
-    padding: 10px 12px;
-  }
-
-  .pl-btn {
-    min-height: 38px;
-  }
+/* Lichess .tabs-horiz */
+.pl-tabs {
+  display: flex;
+  background: var(--c-bg-mid);
+  border-bottom: 1px solid var(--c-border-page);
 }
 
 .pl-tab {
-  padding: 10px 16px;
+  flex: 0 1 auto;
+  padding: 11px 18px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
-  color: var(--text-muted);
-  font-weight: 700;
-  font-size: 14px;
+  color: var(--c-font);
+  font-family: 'Roboto', 'Noto Sans', sans-serif;
+  font-weight: 500;
+  font-size: 13.5px;
   cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
 }
 
 .pl-tab:hover {
-  color: var(--text-main);
+  color: var(--c-font-clearer);
+  border-bottom-color: var(--c-accent-cloud);
 }
 
 .pl-tab.active {
-  color: #b7e287;
-  border-bottom-color: var(--accent);
+  color: var(--c-accent);
+  border-bottom-color: var(--c-accent);
 }
 
+/* Lichess .button (crisp 3px, uppercase Roboto, subtle bevel) */
 .pl-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  padding: 7px 12px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  color: var(--text-main);
-  font-size: 13px;
-  font-weight: 600;
+  padding: 7px 13px;
+  border-radius: 3px;
+  border: 1px solid var(--c-border);
+  background: linear-gradient(to bottom, var(--c-metal-top), var(--c-metal-bottom));
+  color: var(--c-font-clearer);
+  font-family: 'Roboto', 'Noto Sans', sans-serif;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
   cursor: pointer;
+  text-shadow: 0.5px 0.5px 0 rgba(0, 0, 0, 0.5);
+  transition: filter 0.15s ease, background 0.15s ease;
 }
 
 .pl-btn:hover:not(:disabled) {
-  background: #3d3a36;
+  background: linear-gradient(to bottom, var(--c-metal-top-hover), var(--c-metal-bottom-hover));
+  color: #fff;
 }
 
 .pl-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
 .pl-btn-primary {
-  background: var(--accent-strong);
-  border-color: var(--accent);
+  background: var(--c-primary);
+  border-color: transparent;
   color: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 .pl-btn-primary:hover:not(:disabled) {
-  background: #73ad31;
+  background: var(--c-primary);
+  filter: brightness(1.12);
+}
+
+.pl-btn-green {
+  background: var(--c-secondary);
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.pl-btn-green:hover:not(:disabled) {
+  background: var(--c-secondary-hover);
 }
 
 .pl-btn-danger {
-  background: rgba(202, 52, 49, 0.16);
-  border-color: rgba(202, 52, 49, 0.5);
-  color: #ff9c99;
+  background: transparent;
+  border-color: rgba(204, 51, 51, 0.5);
+  color: #e67373;
+  text-shadow: none;
 }
 
 .pl-btn-danger:hover:not(:disabled) {
-  background: rgba(202, 52, 49, 0.3);
+  background: var(--c-bad);
+  border-color: var(--c-bad);
+  color: #fff;
 }
 
+.pl-btn-subtle {
+  background: transparent;
+  border-color: transparent;
+  color: var(--c-font);
+  text-shadow: none;
+  text-transform: none;
+  padding: 5px 8px;
+}
+
+.pl-btn-subtle:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--c-font-clearer);
+}
+
+/* Badges / Tags (understated Lichess style) */
+.pl-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid var(--c-border);
+  background: var(--c-bg-mid);
+  color: var(--c-font);
+}
+
+.pl-badge-builtin {
+  background: rgba(98, 153, 36, 0.16);
+  border-color: rgba(98, 153, 36, 0.45);
+  color: #9ed164;
+}
+
+.pl-badge-safe {
+  background: rgba(54, 146, 231, 0.14);
+  border-color: rgba(54, 146, 231, 0.4);
+  color: #7abcf5;
+}
+
+.pl-badge-warn {
+  background: rgba(191, 129, 29, 0.16);
+  border-color: rgba(191, 129, 29, 0.45);
+  color: #e6b85c;
+}
+
+/* Flash banners (Lichess .flash style) */
 .pl-banner {
-  padding: 12px 14px;
-  border-radius: 8px;
-  margin-bottom: 16px;
+  padding: 10px 14px;
+  border-radius: 3px;
+  margin-bottom: 14px;
   font-size: 13px;
   line-height: 1.45;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  border-left: 3px solid transparent;
 }
 
 .pl-banner-info {
-  background: rgba(92, 139, 176, 0.16);
-  border: 1px solid rgba(92, 139, 176, 0.45);
-  color: #cfe6f9;
+  background: rgba(54, 146, 231, 0.14);
+  border-left-color: var(--c-primary);
+  color: var(--c-font-clearer);
 }
 
 .pl-banner-success {
-  background: rgba(129, 182, 76, 0.16);
-  border: 1px solid rgba(129, 182, 76, 0.45);
-  color: #c7f09b;
+  background: rgba(98, 153, 36, 0.16);
+  border-left-color: var(--c-secondary);
+  color: #c2e695;
 }
 
 .pl-banner-error {
-  background: rgba(202, 52, 49, 0.16);
-  border: 1px solid rgba(202, 52, 49, 0.45);
-  color: #ffb1af;
+  background: rgba(204, 51, 51, 0.16);
+  border-left-color: var(--c-bad);
+  color: #f5a6a6;
 }
 
-.pl-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-  flex-wrap: wrap;
-}
-
-.pl-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
-  gap: 14px;
-}
-
-.pl-card {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 16px;
+/* Plugin rows (Lichess .slist zebra list style) */
+.pl-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
 }
 
-.pl-card.disabled {
-  opacity: 0.72;
+.pl-row {
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--c-border-page);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: background 0.12s ease;
 }
 
-.pl-card-head {
+.pl-row:nth-child(even) {
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.pl-row:last-child {
+  border-bottom: none;
+}
+
+.pl-row.disabled {
+  opacity: 0.65;
+}
+
+.pl-row-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
-.pl-card-title {
+.pl-row-title {
   margin: 0;
-  font-size: 16px;
-  font-weight: 800;
-  color: var(--text-main);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--c-font-clearer);
+  display: flex;
+  align-items: center;
+  gap: 7px;
 }
 
-.pl-card-meta {
+.pl-row-meta {
   font-size: 12px;
-  color: var(--text-dim);
+  color: var(--c-font-dim);
   margin-top: 2px;
 }
 
-.pl-card-desc {
+.pl-row-desc {
   margin: 0;
   font-size: 13px;
   line-height: 1.45;
-  color: var(--text-muted);
-  flex: 1;
+  color: var(--c-font);
 }
 
 .pl-chips {
@@ -426,17 +467,16 @@ body {
   gap: 6px;
 }
 
-.pl-card-actions {
+.pl-row-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  margin-top: 4px;
   flex-wrap: wrap;
 }
 
-/* Toggle Switch */
+/* Authentic Lichess .cmn-toggle (rectangular 3px switch with brushed metal thumb) */
 .pl-switch {
   position: relative;
   display: inline-flex;
@@ -445,8 +485,8 @@ body {
   cursor: pointer;
   user-select: none;
   font-size: 12px;
-  font-weight: 700;
-  color: var(--text-muted);
+  color: var(--c-font-dim);
+  flex-shrink: 0;
 }
 
 .pl-switch input {
@@ -458,53 +498,83 @@ body {
 
 .pl-switch-track {
   width: 40px;
-  height: 22px;
-  border-radius: 999px;
-  background: #44403b;
-  border: 1px solid #57524c;
+  height: 24px;
+  border-radius: 3px;
+  background: var(--c-font-dimmer);
+  border: 1px solid var(--c-border);
   position: relative;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .pl-switch-thumb {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #d8d4ce;
+  top: 1px;
+  left: 1px;
+  width: 20px;
+  height: 20px;
+  border-radius: 2px;
+  background: linear-gradient(to bottom, var(--c-metal-top), var(--c-metal-bottom));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
   transition: transform 0.15s ease;
 }
 
 .pl-switch input:checked + .pl-switch-track {
-  background: var(--accent-strong);
-  border-color: var(--accent);
+  background: var(--c-secondary);
+  border-color: var(--c-secondary);
 }
 
 .pl-switch input:checked + .pl-switch-track .pl-switch-thumb {
-  transform: translateX(18px);
-  background: #fff;
+  transform: translateX(16px);
 }
 
-/* Form */
-.pl-form-panel {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 20px;
+/* Settings Rows (matches Lichess /account/preferences) */
+.pl-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--c-border-page);
+  flex-wrap: wrap;
 }
 
+.pl-setting-row:last-child {
+  border-bottom: none;
+}
+
+.pl-setting-info {
+  flex: 1;
+  min-width: 220px;
+}
+
+.pl-setting-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--c-font-clearer);
+}
+
+.pl-setting-desc {
+  font-size: 12.5px;
+  color: var(--c-font-dim);
+  margin-top: 3px;
+  line-height: 1.45;
+}
+
+/* Empty / Coming soon state */
+.pl-coming-soon {
+  padding: 40px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Forms (Lichess form3 style) */
 .pl-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
-}
-
-@media (max-width: 720px) {
-  .pl-form-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 .pl-field {
@@ -519,25 +589,33 @@ body {
 
 .pl-label {
   font-size: 12.5px;
-  font-weight: 700;
-  color: var(--text-main);
+  font-weight: 600;
+  color: var(--c-font-clear);
 }
 
 .pl-input,
 .pl-select,
 .pl-textarea {
   width: 100%;
-  padding: 8px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg-input);
-  color: var(--text-main);
+  padding: 7px 10px;
+  border-radius: 3px;
+  border: 1px solid var(--c-border);
+  background: var(--c-bg-input);
+  color: var(--c-font-clearer);
   font-size: 13.5px;
   font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.pl-input:focus,
+.pl-select:focus,
+.pl-textarea:focus {
+  border-color: var(--c-primary);
 }
 
 .pl-textarea {
-  min-height: 76px;
+  min-height: 78px;
   resize: vertical;
 }
 
@@ -552,33 +630,111 @@ body {
   align-items: flex-start;
   gap: 8px;
   padding: 9px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--bg-input);
+  border-radius: 3px;
+  border: 1px solid var(--c-border-page);
+  background: var(--c-bg-input);
   cursor: pointer;
   font-size: 12.5px;
 }
 
 .pl-perm-item strong {
   display: block;
-  color: var(--text-main);
+  color: var(--c-font-clearer);
   margin-bottom: 2px;
 }
 
 .pl-perm-item span {
-  color: var(--text-dim);
+  color: var(--c-font-dim);
   font-size: 11.5px;
   line-height: 1.35;
 }
 
 .pl-code {
-  background: #12110f;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  background: var(--c-bg-page);
+  border: 1px solid var(--c-border-page);
+  border-radius: 3px;
   padding: 12px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
-  color: #cfe6f9;
+  color: var(--c-font-clear);
   overflow-x: auto;
   margin: 0;
+}
+
+.pl-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Mobile / narrow screens: subnav becomes horizontal Lichess top strip */
+@media (max-width: 768px) {
+  .pl-header {
+    height: auto;
+    padding: 10px 12px;
+    flex-wrap: wrap;
+  }
+
+  .pl-brand {
+    font-size: 18px;
+  }
+
+  .pl-shell {
+    grid-template-columns: 1fr;
+    padding: 4px 0 28px 0;
+    gap: 8px;
+  }
+
+  .pl-subnav {
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 0 8px;
+    gap: 2px;
+    border-bottom: 1px solid var(--c-border-page);
+  }
+
+  .pl-subnav-item {
+    width: auto;
+    white-space: nowrap;
+    padding: 9px 12px;
+    border-radius: 0;
+  }
+
+  .pl-subnav-item.active {
+    background: transparent;
+    box-shadow: none;
+    color: var(--c-font-clearer);
+  }
+
+  .pl-subnav-item.active::before {
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    width: 100%;
+    height: 3px;
+    border-radius: 0;
+  }
+
+  .pl-subnav-sep {
+    display: none;
+  }
+
+  .pl-box {
+    border-radius: 0;
+  }
+
+  .pl-box-top,
+  .pl-box-body,
+  .pl-row,
+  .pl-setting-row {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .pl-form-grid {
+    grid-template-columns: 1fr;
+  }
 }

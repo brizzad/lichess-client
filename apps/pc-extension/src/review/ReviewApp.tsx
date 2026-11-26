@@ -1774,8 +1774,11 @@ export const ReviewApp: React.FC = () => {
                 </button>
               </>
             )}
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <IconKnight size={16} /> Lichess Client
+          <span className="li-brand-wordmark">
+            <IconKnight size={22} />
+            <span>
+              lichess<span className="li-brand-tld">.review</span>
+            </span>
           </span>
           {engineStatus && <span className="li-engine-pill">{engineStatus.label}</span>}
           {savedUsername && (

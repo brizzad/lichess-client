@@ -172,40 +172,81 @@ export const PopupApp: React.FC = () => {
     width: '100%',
     padding: '7px 9px',
     borderRadius: 3,
-    border: '1px solid #3a3733',
-    background: '#1d1b18',
-    color: '#ececec',
+    border: '1px solid #404040',
+    background: '#211f1c',
+    color: '#e3e3e3',
     marginTop: 4,
     marginBottom: 10,
     boxSizing: 'border-box',
+    fontSize: 13,
+  };
+
+  const primaryBtnStyle: React.CSSProperties = {
+    width: '100%',
+    padding: '9px 12px',
+    borderRadius: 3,
+    border: 'none',
+    background: '#3692e7',
+    color: '#fff',
+    fontFamily: "'Roboto', 'Noto Sans', sans-serif",
+    fontWeight: 500,
+    fontSize: 13,
+    textTransform: 'uppercase',
+    letterSpacing: '0.3px',
+    textShadow: '0.5px 0.5px 0 rgba(0,0,0,0.55)',
+    boxShadow: '0 1px 2px rgba(0,0,0,0.35)',
+    cursor: 'pointer',
+  };
+
+  const metalBtnStyle: React.CSSProperties = {
+    width: '100%',
+    padding: '8px 10px',
+    borderRadius: 3,
+    border: '1px solid #404040',
+    background: 'linear-gradient(to bottom, #3c3934, #33312e)',
+    color: '#e3e3e3',
+    fontFamily: "'Roboto', 'Noto Sans', sans-serif",
+    fontWeight: 500,
+    fontSize: 12.5,
+    textTransform: 'uppercase',
+    letterSpacing: '0.3px',
+    cursor: 'pointer',
+  };
+
+  const shellStyle: React.CSSProperties = {
+    padding: 14,
+    background: '#161512 linear-gradient(to bottom, #2e2a24, #161512 84px) no-repeat',
+    color: '#bababa',
   };
 
   if (storageLoaded && !savedUsername) {
     return (
-      <div style={{ padding: 14, background: '#161512', color: '#bababa' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-          <h3 style={{ margin: 0, color: '#ececec', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <IconKnight size={16} /> LichessReview
+      <div style={shellStyle}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <h3 style={{ margin: 0, color: '#e3e3e3', fontWeight: 400, fontSize: 17, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+            <IconKnight size={18} />
+            <span>
+              lichess<span style={{ color: '#949494' }}>.client</span>
+            </span>
           </h3>
           <span
             style={{
-              fontSize: 10,
+              fontSize: 10.5,
               padding: '2px 7px',
               borderRadius: 3,
-              background: 'rgba(98, 153, 36, 0.2)',
-              border: '1px solid rgba(98, 153, 36, 0.4)',
-              color: '#a4d96c',
-              fontWeight: 700,
+              background: '#262421',
+              border: '1px solid #404040',
+              color: '#bf811d',
+              fontWeight: 600,
             }}
           >
             Setup Required
           </span>
         </div>
 
-        <p style={{ fontSize: 12.5, lineHeight: 1.45, color: '#d8d4ce', margin: '0 0 12px 0' }}>
-          Enter your <strong>Lichess username</strong> to continue. This ensures you are always placed on the{' '}
-          <strong>bottom of the board</strong> (just like when you played the game) and personalizes your Coach
-          review.
+        <p style={{ fontSize: 12.5, lineHeight: 1.45, color: '#bababa', margin: '0 0 12px 0' }}>
+          Enter your <strong style={{ color: '#e3e3e3' }}>Lichess username</strong> to continue. This ensures you are always placed on the{' '}
+          <strong style={{ color: '#e3e3e3' }}>bottom of the board</strong> and personalizes your Coach review.
         </p>
 
         <form
@@ -214,8 +255,8 @@ export const PopupApp: React.FC = () => {
             saveSettings();
           }}
         >
-          <label style={{ fontSize: 12, color: '#ececec', fontWeight: 600 }}>
-            Lichess Username <span style={{ color: '#ff8a80' }}>*</span>
+          <label style={{ fontSize: 12, color: '#cccccc', fontWeight: 600 }}>
+            Lichess Username <span style={{ color: '#cc3333' }}>*</span>
           </label>
           <input
             style={inputStyle}
@@ -226,23 +267,10 @@ export const PopupApp: React.FC = () => {
             required
           />
           {errorMsg && (
-            <div style={{ fontSize: 12, color: '#ff8a80', marginBottom: 8 }}>{errorMsg}</div>
+            <div style={{ fontSize: 12, color: '#e67373', marginBottom: 8 }}>{errorMsg}</div>
           )}
-          <button
-            type="submit"
-            style={{
-              width: '100%',
-              padding: '10px 12px',
-              borderRadius: 8,
-              border: 'none',
-              background: '#629924',
-              color: '#fff',
-              fontWeight: 700,
-              fontSize: 14,
-              cursor: 'pointer',
-            }}
-          >
-            Save Username & Continue
+          <button type="submit" style={primaryBtnStyle}>
+            Save Username &amp; Continue
           </button>
         </form>
       </div>
@@ -250,18 +278,23 @@ export const PopupApp: React.FC = () => {
   }
 
   return (
-    <div style={{ padding: 14, background: '#161512', color: '#bababa' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-        <h3 style={{ margin: 0, color: '#ececec' }}>♞ LichessReview</h3>
+    <div style={shellStyle}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <h3 style={{ margin: 0, color: '#e3e3e3', fontWeight: 400, fontSize: 17, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+          <IconKnight size={18} />
+          <span>
+            lichess<span style={{ color: '#949494' }}>.client</span>
+          </span>
+        </h3>
         <span
           style={{
-            fontSize: 10,
+            fontSize: 10.5,
             padding: '2px 7px',
             borderRadius: 3,
-            background: 'rgba(98, 153, 36, 0.2)',
-            border: '1px solid rgba(98, 153, 36, 0.4)',
-            color: '#a4d96c',
-            fontWeight: 700,
+            background: '#262421',
+            border: '1px solid #383838',
+            color: '#9ed164',
+            fontWeight: 500,
           }}
         >
           {status?.label ?? 'Stockfish 19 Ready'}
@@ -272,9 +305,9 @@ export const PopupApp: React.FC = () => {
         <div
           style={{
             padding: '8px 10px',
-            borderRadius: 8,
-            background: '#2c3d22',
-            border: '1px solid #81b64c',
+            borderRadius: 3,
+            background: 'rgba(98, 153, 36, 0.16)',
+            borderLeft: '3px solid #629924',
             marginBottom: 10,
             fontSize: 12,
             display: 'flex',
@@ -282,12 +315,12 @@ export const PopupApp: React.FC = () => {
             alignItems: 'center',
           }}
         >
-          <span>Update v{updateInfo.version} available!</span>
+          <span>Update v{updateInfo.version} available</span>
           <a
             href={updateInfo.downloadUrl}
             target="_blank"
             rel="noopener noreferrer"
-            style={{ color: '#c7f09b', fontWeight: 800, textDecoration: 'none' }}
+            style={{ color: '#9ed164', fontWeight: 600, textDecoration: 'none' }}
           >
             Install →
           </a>
@@ -299,15 +332,8 @@ export const PopupApp: React.FC = () => {
         onClick={reviewLatestGame}
         disabled={busyLatest}
         style={{
-          width: '100%',
-          padding: '10px 12px',
-          borderRadius: 8,
-          border: 'none',
+          ...primaryBtnStyle,
           background: '#629924',
-          color: '#fff',
-          fontWeight: 700,
-          fontSize: 14,
-          cursor: 'pointer',
           marginBottom: 10,
           display: 'inline-flex',
           alignItems: 'center',
@@ -320,10 +346,10 @@ export const PopupApp: React.FC = () => {
       </button>
 
       {errorMsg && (
-        <div style={{ fontSize: 12, color: '#ff8a80', marginBottom: 8 }}>{errorMsg}</div>
+        <div style={{ fontSize: 12, color: '#e67373', marginBottom: 8 }}>{errorMsg}</div>
       )}
 
-      <label style={{ fontSize: 12 }}>Or Paste Any Finished Lichess Game URL / ID</label>
+      <label style={{ fontSize: 12, color: '#cccccc' }}>Or Paste Any Finished Lichess Game URL / ID</label>
       <div style={{ display: 'flex', gap: 6, marginTop: 4, marginBottom: 12 }}>
         <input
           style={{ ...inputStyle, marginTop: 0, marginBottom: 0 }}
@@ -334,21 +360,17 @@ export const PopupApp: React.FC = () => {
         <button
           onClick={() => openGameReview(gameUrl)}
           style={{
+            ...metalBtnStyle,
+            width: 'auto',
             padding: '6px 12px',
-            borderRadius: 6,
-            border: 'none',
-            background: '#3d3a36',
-            color: '#f0ece6',
-            fontWeight: 700,
-            cursor: 'pointer',
           }}
         >
           Go
         </button>
       </div>
 
-      <label style={{ fontSize: 12 }}>
-        Lichess Username <span style={{ color: '#ff8a80' }}>*</span> (Required — puts you on bottom)
+      <label style={{ fontSize: 12, color: '#cccccc' }}>
+        Lichess Username <span style={{ color: '#cc3333' }}>*</span>
       </label>
       <input
         style={inputStyle}
@@ -358,7 +380,7 @@ export const PopupApp: React.FC = () => {
         required
       />
 
-      <label style={{ fontSize: 12 }}>Coach & Grading Mode</label>
+      <label style={{ fontSize: 12, color: '#cccccc' }}>Coach &amp; Grading Mode</label>
       <select
         style={inputStyle}
         value={mode}
@@ -371,7 +393,7 @@ export const PopupApp: React.FC = () => {
 
       {mode === 'elo-manual' && (
         <>
-          <label style={{ fontSize: 12 }}>Target Elo: {manualElo}</label>
+          <label style={{ fontSize: 12, color: '#cccccc' }}>Target Elo: {manualElo}</label>
           <input
             type="range"
             min={100}
@@ -384,7 +406,7 @@ export const PopupApp: React.FC = () => {
         </>
       )}
 
-      <label style={{ fontSize: 12 }}>Coach Explanation Style</label>
+      <label style={{ fontSize: 12, color: '#cccccc' }}>Coach Explanation Style</label>
       <select
         style={inputStyle}
         value={explanationStyle}
@@ -425,22 +447,14 @@ export const PopupApp: React.FC = () => {
           chrome.tabs.create({ url });
         }}
         style={{
-          width: '100%',
-          padding: 7,
-          borderRadius: 6,
-          border: '1px solid #3d3a36',
-          background: '#262421',
-          color: '#c7f09b',
-          fontWeight: 700,
-          cursor: 'pointer',
-          marginBottom: 10,
-          fontSize: 12.5,
+          ...primaryBtnStyle,
+          marginBottom: 8,
         }}
       >
-        Manage & Submit Plugins...
+        Open Lichess Client Manager
       </button>
 
-      <details style={{ marginBottom: 10, fontSize: 12, color: '#a6a19a' }}>
+      <details style={{ marginBottom: 10, fontSize: 12, color: '#949494' }}>
         <summary style={{ cursor: 'pointer' }}>Optional: Lichess API Token</summary>
         <input
           style={{ ...inputStyle, marginTop: 6, marginBottom: 0 }}
@@ -451,19 +465,7 @@ export const PopupApp: React.FC = () => {
         />
       </details>
 
-      <button
-        onClick={() => saveSettings()}
-        style={{
-          width: '100%',
-          padding: 8,
-          borderRadius: 6,
-          border: '1px solid #3d3a36',
-          background: '#302e2b',
-          color: '#f0ece6',
-          fontWeight: 700,
-          cursor: 'pointer',
-        }}
-      >
+      <button onClick={() => saveSettings()} style={metalBtnStyle}>
         {savedNotice ? (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <IconCheck size={14} /> Settings Saved
@@ -475,23 +477,29 @@ export const PopupApp: React.FC = () => {
 
       {recent.length > 0 && (
         <div style={{ marginTop: 14 }}>
-          <div style={{ fontSize: 12, color: '#a6a19a', marginBottom: 6 }}>Recent Reviews</div>
-          {recent.map((r) => (
-            <div
-              key={r.gameId}
-              onClick={() => openGameReview(r.gameId)}
-              style={{
-                padding: '6px 8px',
-                background: '#262421',
-                borderRadius: 6,
-                marginBottom: 4,
-                fontSize: 12,
-                cursor: 'pointer',
-              }}
-            >
-              {r.white.name} vs {r.black.name} ({r.summaryWhite.accuracy}% / {r.summaryBlack.accuracy}%)
-            </div>
-          ))}
+          <div style={{ fontSize: 11.5, color: '#949494', textTransform: 'uppercase', letterSpacing: '0.4px', marginBottom: 6 }}>
+            Recent Reviews
+          </div>
+          <div style={{ background: '#262421', borderRadius: 3, border: '1px solid #383838', overflow: 'hidden' }}>
+            {recent.map((r, idx) => (
+              <div
+                key={r.gameId}
+                onClick={() => openGameReview(r.gameId)}
+                style={{
+                  padding: '7px 9px',
+                  borderTop: idx > 0 ? '1px solid #33312e' : undefined,
+                  fontSize: 12,
+                  color: '#e3e3e3',
+                  cursor: 'pointer',
+                }}
+              >
+                {r.white.name} vs {r.black.name}{' '}
+                <span style={{ color: '#949494' }}>
+                  ({r.summaryWhite.accuracy}% / {r.summaryBlack.accuracy}%)
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

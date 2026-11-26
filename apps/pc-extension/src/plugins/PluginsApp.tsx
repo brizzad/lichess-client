@@ -782,34 +782,41 @@ export const PluginsApp: React.FC = () => {
     <div>
       <header className="pl-header">
         <div className="pl-header-left">
+          <span className="pl-brand">
+            <IconKnight size={24} />
+            <span>
+              lichess<span className="pl-brand-tld">.client</span>
+            </span>
+          </span>
           {desktop?.backToLichess && (
             <button
               type="button"
-              className="pl-btn"
+              className="pl-header-link"
               onClick={() => desktop.backToLichess?.()}
               title="Return to Lichess (Alt+B)"
             >
-              ← Back to Lichess
+              ← Lichess
             </button>
           )}
-          <span className="pl-brand">
-            <IconKnight size={18} /> Lichess Client
-          </span>
+        </div>
+
+        <div className="pl-header-right">
           {isDesktop && (
             lccAccount ? (
               <span className="pl-badge pl-badge-builtin" title={`Verified via Lichess (${lccAccount.url})`}>
-                LCC: @{lccAccount.username} ✓
+                @{lccAccount.username}
                 <button
                   type="button"
                   onClick={handleSignOutLcc}
                   style={{
                     background: 'none',
                     border: 'none',
-                    color: '#d8d4ce',
+                    color: 'inherit',
                     cursor: 'pointer',
                     marginLeft: 4,
                     fontSize: 10.5,
                     textDecoration: 'underline',
+                    padding: 0,
                   }}
                 >
                   Sign out
@@ -818,18 +825,15 @@ export const PluginsApp: React.FC = () => {
             ) : (
               <button
                 type="button"
-                className="pl-btn pl-btn-primary"
-                style={{ padding: '4px 10px', fontSize: 12 }}
+                className="pl-btn"
                 disabled={signingInLcc}
                 onClick={handleSignInLcc}
               >
-                {signingInLcc ? 'Connecting to Lichess...' : 'Sign in to LCC (Lichess)'}
+                {signingInLcc ? 'Connecting...' : 'Sign in with Lichess'}
               </button>
             )
           )}
-        </div>
 
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <input
             ref={pluginFileImportRef}
             type="file"
@@ -839,608 +843,604 @@ export const PluginsApp: React.FC = () => {
           />
           <button
             type="button"
-            className="pl-plus-btn"
+            className="pl-btn pl-btn-primary"
             onClick={handleImportLcc}
             disabled={busyId === '__lcc__'}
             title="Import plugin from file (.lcc or manifest.json)"
-            aria-label="Import plugin from file"
           >
-            <span className="pl-plus-symbol">+</span>
-            <span>Import Plugin</span>
+            + Import Plugin
           </button>
-          {activeSection === 'plugins' && isDesktop && (
+          {isDesktop && (
             <button
               type="button"
               className="pl-btn"
               onClick={handleInstallFolder}
               disabled={busyId === '__folder__'}
             >
-              + Install Folder
+              Install Folder
             </button>
           )}
         </div>
       </header>
 
-      <main className="pl-container">
-        <nav className="pl-sections" aria-label="Lichess Client Sections">
+      <div className="pl-shell">
+        <nav className="pl-subnav" aria-label="Lichess Client Navigation">
           <button
             type="button"
-            className={`pl-section-btn ${activeSection === 'plugins' ? 'active' : ''}`}
-            onClick={() => setActiveSection('plugins')}
+            className={`pl-subnav-item ${activeSection === 'plugins' && activeTab === 'installed' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveSection('plugins');
+              setActiveTab('installed');
+            }}
           >
-            <IconStar size={14} /> Plugin Manager
+            <span>Installed Plugins</span>
+            <span className="pl-subnav-count">{plugins.length}</span>
           </button>
           <button
             type="button"
-            className={`pl-section-btn ${activeSection === 'settings' ? 'active' : ''}`}
+            className={`pl-subnav-item ${activeSection === 'plugins' && activeTab === 'directory' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveSection('plugins');
+              setActiveTab('directory');
+            }}
+          >
+            <span>Plugin Browser</span>
+          </button>
+          <button
+            type="button"
+            className={`pl-subnav-item ${activeSection === 'plugins' && activeTab === 'submit' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveSection('plugins');
+              setActiveTab('submit');
+            }}
+          >
+            <span>Create / Submit</span>
+          </button>
+          <div className="pl-subnav-sep" />
+          <button
+            type="button"
+            className={`pl-subnav-item ${activeSection === 'settings' ? 'active' : ''}`}
             onClick={() => setActiveSection('settings')}
           >
-            <IconSliders size={14} /> Settings
+            <span>Client Settings</span>
           </button>
         </nav>
 
-        {banner && (
-          <div className={`pl-banner pl-banner-${banner.kind}`}>
-            <span>{banner.text}</span>
-            <button
-              type="button"
-              className="pl-btn"
-              style={{ padding: '3px 8px', fontSize: 12 }}
-              onClick={() => setBanner(null)}
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {activeSection === 'plugins' && (
-        <>
-        <div className="pl-tabs">
-          <button
-            type="button"
-            className={`pl-tab ${activeTab === 'installed' ? 'active' : ''}`}
-            onClick={() => setActiveTab('installed')}
-          >
-            Installed ({plugins.length})
-          </button>
-          <button
-            type="button"
-            className={`pl-tab ${activeTab === 'directory' ? 'active' : ''}`}
-            onClick={() => setActiveTab('directory')}
-          >
-            Plugin Browser
-          </button>
-          <button
-            type="button"
-            className={`pl-tab ${activeTab === 'submit' ? 'active' : ''}`}
-            onClick={() => setActiveTab('submit')}
-          >
-            Create / Submit Plugin
-          </button>
-        </div>
-
-        {/* INSTALLED TAB */}
-        {activeTab === 'installed' && (
-          <div>
-            <div className="pl-toolbar">
-              <div style={{ fontSize: 13, color: '#bababa' }}>
-                Manage built-in and community plugins. Built-in plugins like{' '}
-                <strong style={{ color: '#ececec' }}>Game Review</strong> come installed by default and can
-                be toggled on or off anytime.
+        <main className="pl-box">
+          {banner && (
+            <div style={{ padding: '14px 20px 0 20px' }}>
+              <div className={`pl-banner pl-banner-${banner.kind}`} style={{ marginBottom: 0 }}>
+                <span>{banner.text}</span>
+                <button
+                  type="button"
+                  className="pl-btn pl-btn-subtle"
+                  onClick={() => setBanner(null)}
+                >
+                  Dismiss
+                </button>
               </div>
             </div>
+          )}
 
-            <div className="pl-grid">
-              {plugins.map((plugin) => {
-                const { manifest } = plugin;
-                const isBusy = busyId === manifest.id;
-                const canOpen =
-                  plugin.enabled &&
-                  (manifest.id === GAME_REVIEW_PLUGIN_ID || Boolean(manifest.entry?.page));
+          {activeSection === 'plugins' && activeTab === 'installed' && (
+            <div>
+              <div className="pl-box-top">
+                <div>
+                  <h1 className="pl-box-title">Installed Plugins</h1>
+                  <p className="pl-box-subtitle">
+                    Built-in and locally imported plugins. Toggle Game Review or any community plugin on or off anytime.
+                  </p>
+                </div>
+              </div>
 
-                return (
-                  <article
-                    key={manifest.id}
-                    className={`pl-card ${plugin.enabled ? '' : 'disabled'}`}
-                  >
-                    <div className="pl-card-head">
-                      <div>
-                        <h3 className="pl-card-title">
-                          {manifest.id === GAME_REVIEW_PLUGIN_ID && (
-                            <IconStar size={14} style={{ marginRight: 6, color: '#81b64c' }} />
-                          )}
-                          {manifest.name}
-                        </h3>
-                        <div className="pl-card-meta">
-                          v{manifest.version} · by {manifest.author} · <code>{manifest.id}</code>
+              <div className="pl-list">
+                {plugins.map((plugin) => {
+                  const { manifest } = plugin;
+                  const isBusy = busyId === manifest.id;
+                  const canOpen =
+                    plugin.enabled &&
+                    (manifest.id === GAME_REVIEW_PLUGIN_ID || Boolean(manifest.entry?.page));
+
+                  return (
+                    <article
+                      key={manifest.id}
+                      className={`pl-row ${plugin.enabled ? '' : 'disabled'}`}
+                    >
+                      <div className="pl-row-head">
+                        <div>
+                          <h3 className="pl-row-title">
+                            {manifest.id === GAME_REVIEW_PLUGIN_ID && (
+                              <IconStar size={14} style={{ color: 'var(--c-brag)' }} />
+                            )}
+                            {manifest.name}
+                          </h3>
+                          <div className="pl-row-meta">
+                            v{manifest.version} · by {manifest.author} · <code>{manifest.id}</code>
+                          </div>
                         </div>
+
+                        <label className="pl-switch" title={plugin.enabled ? 'Disable plugin' : 'Enable plugin'}>
+                          <input
+                            type="checkbox"
+                            checked={plugin.enabled}
+                            disabled={isBusy}
+                            onChange={(e) => handleToggle(plugin, e.target.checked)}
+                          />
+                          <span className="pl-switch-track">
+                            <span className="pl-switch-thumb" />
+                          </span>
+                        </label>
                       </div>
 
-                      <label className="pl-switch" title={plugin.enabled ? 'Disable plugin' : 'Enable plugin'}>
-                        <input
-                          type="checkbox"
-                          checked={plugin.enabled}
-                          disabled={isBusy}
-                          onChange={(e) => handleToggle(plugin, e.target.checked)}
-                        />
-                        <span className="pl-switch-track">
-                          <span className="pl-switch-thumb" />
-                        </span>
-                        <span>{plugin.enabled ? 'On' : 'Off'}</span>
-                      </label>
-                    </div>
+                      <p className="pl-row-desc">{manifest.description}</p>
 
-                    <p className="pl-card-desc">{manifest.description}</p>
+                      <div className="pl-chips">
+                        {plugin.builtin && <span className="pl-badge pl-badge-builtin">Built-in</span>}
+                        <span className="pl-badge">{manifest.category}</span>
+                        {manifest.fairPlaySafe && <span className="pl-badge pl-badge-safe">Fair Play Safe</span>}
+                        {manifest.permissions.map((perm) => (
+                          <span
+                            key={perm}
+                            className={`pl-badge ${PLUGIN_PERMISSION_META[perm]?.elevated ? 'pl-badge-warn' : ''}`}
+                            title={PLUGIN_PERMISSION_META[perm]?.description}
+                          >
+                            {perm}
+                          </span>
+                        ))}
+                      </div>
 
-                    <div className="pl-chips">
-                      {plugin.builtin && <span className="pl-badge pl-badge-builtin">Built-in Default</span>}
-                      <span className="pl-badge">{manifest.category}</span>
-                      {manifest.fairPlaySafe && <span className="pl-badge pl-badge-safe">Fair Play Safe</span>}
-                      {manifest.permissions.map((perm) => (
-                        <span
-                          key={perm}
-                          className={`pl-badge ${PLUGIN_PERMISSION_META[perm]?.elevated ? 'pl-badge-warn' : ''}`}
-                          title={PLUGIN_PERMISSION_META[perm]?.description}
-                        >
-                          {perm}
-                        </span>
-                      ))}
-                    </div>
+                      <div className="pl-row-actions">
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          {canOpen && (
+                            <button
+                              type="button"
+                              className="pl-btn pl-btn-primary"
+                              onClick={() => {
+                                if (manifest.id === GAME_REVIEW_PLUGIN_ID) {
+                                  if (desktop?.openReview) {
+                                    desktop.openReview();
+                                  } else {
+                                    window.location.href = 'review.html';
+                                  }
+                                } else {
+                                  bridge?.openPluginPage(manifest.id);
+                                }
+                              }}
+                            >
+                              Open
+                            </button>
+                          )}
+                          {!plugin.builtin && isDesktop && (
+                            <>
+                              <button
+                                type="button"
+                                className="pl-btn"
+                                onClick={() => bridge?.openFolder(manifest.id)}
+                              >
+                                Open Folder
+                              </button>
+                              <button
+                                type="button"
+                                className="pl-btn"
+                                disabled={isBusy}
+                                onClick={() => handleExportLcc(plugin)}
+                                title="Package this plugin into a shareable .lcc file tied to your LCC account"
+                              >
+                                Export .lcc
+                              </button>
+                            </>
+                          )}
+                        </div>
 
-                    <div className="pl-card-actions">
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {canOpen && (
+                        {!plugin.builtin && (
                           <button
                             type="button"
-                            className="pl-btn pl-btn-primary"
-                            onClick={() => {
-                              if (manifest.id === GAME_REVIEW_PLUGIN_ID) {
-                                if (desktop?.openReview) {
-                                  desktop.openReview();
-                                } else {
-                                  window.location.href = 'review.html';
-                                }
-                              } else {
-                                bridge?.openPluginPage(manifest.id);
-                              }
-                            }}
+                            className="pl-btn pl-btn-danger"
+                            disabled={isBusy}
+                            onClick={() => handleUninstall(plugin)}
                           >
-                            Open
+                            Uninstall
                           </button>
                         )}
-                        {!plugin.builtin && isDesktop && (
-                          <>
-                            <button
-                              type="button"
-                              className="pl-btn"
-                              onClick={() => bridge?.openFolder(manifest.id)}
-                            >
-                              Open Folder
-                            </button>
-                            <button
-                              type="button"
-                              className="pl-btn"
-                              disabled={isBusy}
-                              onClick={() => handleExportLcc(plugin)}
-                              title="Package this plugin into a shareable .lcc file tied to your LCC account"
-                            >
-                              Export .lcc
-                            </button>
-                          </>
-                        )}
                       </div>
-
-                      {!plugin.builtin && (
-                        <button
-                          type="button"
-                          className="pl-btn pl-btn-danger"
-                          disabled={isBusy}
-                          onClick={() => handleUninstall(plugin)}
-                        >
-                          Uninstall
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
+                    </article>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* PLUGIN BROWSER TAB */}
-        {activeTab === 'directory' && (
-          <div className="pl-coming-soon">
-            <span className="pl-badge pl-badge-builtin">Coming Soon</span>
-            <h2 style={{ margin: 0, fontSize: 19 }}>Plugin Browser</h2>
-            <p
-              style={{
-                margin: 0,
-                maxWidth: 460,
-                fontSize: 13.5,
-                color: '#bababa',
-                lineHeight: 1.5,
-              }}
-            >
-              The built-in Plugin Browser is coming soon so you can discover and install community plugins
-              with one tap. For now, tap the <strong style={{ color: '#ececec' }}>+</strong> button to import
-              any <code>.lcc</code> or <code>manifest.json</code> plugin file directly from your device.
-            </p>
-            <button
-              type="button"
-              className="pl-plus-btn"
-              style={{ marginTop: 6 }}
-              onClick={handleImportLcc}
-              disabled={busyId === '__lcc__'}
-            >
-              <span className="pl-plus-symbol">+</span>
-              <span>Import Plugin File</span>
-            </button>
-          </div>
-        )}
-
-        {/* SUBMIT A PLUGIN TAB */}
-        {activeTab === 'submit' && (
-          <div className="pl-form-panel">
-            <div className="pl-toolbar" style={{ marginBottom: 16 }}>
-              <div>
-                <h2 style={{ margin: '0 0 4px 0', fontSize: 18 }}>Submit a Plugin to Lichess Client</h2>
-                <div style={{ fontSize: 13, color: '#bababa' }}>
-                  Build a theme, post-game tool, training utility, or custom page and submit it to the
-                  official community directory.
+          {activeSection === 'plugins' && activeTab === 'directory' && (
+            <div>
+              <div className="pl-box-top">
+                <div>
+                  <h1 className="pl-box-title">Plugin Browser</h1>
+                  <p className="pl-box-subtitle">
+                    Discover and install community-created Lichess Client plugins.
+                  </p>
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".json,application/json"
-                  style={{ display: 'none' }}
-                  onChange={handleLoadLocalManifest}
-                />
+              <div className="pl-coming-soon">
+                <span className="pl-badge pl-badge-warn">Coming Soon</span>
+                <h2 style={{ margin: '4px 0 0 0', fontSize: 18, fontWeight: 400, color: 'var(--c-font-clearer)' }}>
+                  Community Plugin Directory
+                </h2>
+                <p
+                  style={{
+                    margin: 0,
+                    maxWidth: 460,
+                    fontSize: 13.5,
+                    color: 'var(--c-font-dim)',
+                    lineHeight: 1.5,
+                  }}
+                >
+                  The built-in Plugin Browser is coming soon so you can discover and install community plugins
+                  with one click. In the meantime, import any <code>.lcc</code> or <code>manifest.json</code>{' '}
+                  plugin file directly from your device.
+                </p>
                 <button
                   type="button"
-                  className="pl-btn"
-                  onClick={() => fileInputRef.current?.click()}
+                  className="pl-btn pl-btn-primary"
+                  style={{ marginTop: 8 }}
+                  onClick={handleImportLcc}
+                  disabled={busyId === '__lcc__'}
                 >
-                  Load manifest.json
+                  + Import Plugin File
                 </button>
               </div>
             </div>
+          )}
 
-            <div className="pl-form-grid">
-              <div className="pl-field">
-                <label className="pl-label">Plugin Name *</label>
-                <input
-                  className="pl-input"
-                  value={subName}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setSubName(next);
-                    if (!idTouched) setSubId(slugifyPluginId(next));
-                  }}
-                  placeholder="e.g. Zen Focus Theme"
-                />
+          {activeSection === 'plugins' && activeTab === 'submit' && (
+            <div>
+              <div className="pl-box-top">
+                <div>
+                  <h1 className="pl-box-title">Create / Submit Plugin</h1>
+                  <p className="pl-box-subtitle">
+                    Build a theme, post-game tool, training utility, or custom page and submit it to the directory.
+                  </p>
+                </div>
+                <div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    style={{ display: 'none' }}
+                    onChange={handleLoadLocalManifest}
+                  />
+                  <button
+                    type="button"
+                    className="pl-btn"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    Load manifest.json
+                  </button>
+                </div>
               </div>
 
-              <div className="pl-field">
-                <label className="pl-label">Plugin ID (slug) *</label>
-                <input
-                  className="pl-input"
-                  value={subId}
-                  onChange={(e) => {
-                    setIdTouched(true);
-                    setSubId(e.target.value.toLowerCase());
-                  }}
-                  placeholder="e.g. zen-focus-theme"
-                />
-              </div>
-
-              <div className="pl-field">
-                <label className="pl-label">Version (semver) *</label>
-                <input
-                  className="pl-input"
-                  value={subVersion}
-                  onChange={(e) => setSubVersion(e.target.value)}
-                  placeholder="1.0.0"
-                />
-              </div>
-
-              <div className="pl-field">
-                <label className="pl-label">
-                  Author (Verified LCC / Lichess Account) *
-                </label>
-                {isDesktop ? (
-                  lccAccount ? (
+              <div className="pl-box-body">
+                <div className="pl-form-grid">
+                  <div className="pl-field">
+                    <label className="pl-label">Plugin Name *</label>
                     <input
                       className="pl-input"
-                      value={`@${lccAccount.username}`}
-                      readOnly
-                      title="Automatically tied to your signed-in Lichess account to prevent impersonation"
-                      style={{ opacity: 0.85, cursor: 'not-allowed' }}
+                      value={subName}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setSubName(next);
+                        if (!idTouched) setSubId(slugifyPluginId(next));
+                      }}
+                      placeholder="e.g. Zen Focus Theme"
                     />
-                  ) : (
-                    <button
-                      type="button"
-                      className="pl-btn pl-btn-primary"
-                      disabled={signingInLcc}
-                      onClick={handleSignInLcc}
-                    >
-                      {signingInLcc ? 'Connecting to Lichess...' : 'Sign in with Lichess to Verify Author'}
-                    </button>
-                  )
-                ) : (
-                  <input
-                    className="pl-input"
-                    value={subAuthor}
-                    onChange={(e) => setSubAuthor(e.target.value)}
-                    placeholder="e.g. @yourhandle"
-                  />
-                )}
-              </div>
-
-              <div className="pl-field">
-                <label className="pl-label">Category *</label>
-                <select
-                  className="pl-select"
-                  value={subCategory}
-                  onChange={(e) => setSubCategory(e.target.value as PluginCategory)}
-                >
-                  {ALLOWED_PLUGIN_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat.charAt(0).toUpperCase() + cat.slice(1)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="pl-field">
-                <label className="pl-label">GitHub Repository URL (https://) *</label>
-                <input
-                  className="pl-input"
-                  value={subRepo}
-                  onChange={(e) => setSubRepo(e.target.value)}
-                  placeholder="https://github.com/you/your-lichess-plugin"
-                />
-              </div>
-
-              <div className="pl-field full">
-                <label className="pl-label">Homepage / Docs URL (optional, https://)</label>
-                <input
-                  className="pl-input"
-                  value={subHomepage}
-                  onChange={(e) => setSubHomepage(e.target.value)}
-                  placeholder="https://github.com/you/your-lichess-plugin#readme"
-                />
-              </div>
-
-              <div className="pl-field full">
-                <label className="pl-label">Description (10–280 chars) *</label>
-                <textarea
-                  className="pl-textarea"
-                  value={subDescription}
-                  onChange={(e) => setSubDescription(e.target.value)}
-                  placeholder="Describe what your plugin adds to Lichess Client..."
-                />
-              </div>
-
-              <div className="pl-field full">
-                <label className="pl-label">Permissions</label>
-                <div className="pl-perm-list">
-                  {ALLOWED_PLUGIN_PERMISSIONS.map((perm) => (
-                    <label key={perm} className="pl-perm-item">
-                      <input
-                        type="checkbox"
-                        checked={subPermissions.includes(perm)}
-                        onChange={() => togglePermission(perm)}
-                      />
-                      <div>
-                        <strong>{PLUGIN_PERMISSION_META[perm].label}</strong>
-                        <span>{PLUGIN_PERMISSION_META[perm].description}</span>
-                      </div>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div className="pl-field full">
-                <label className="pl-perm-item" style={{ borderColor: 'rgba(129, 182, 76, 0.45)' }}>
-                  <input
-                    type="checkbox"
-                    checked={useEasyScript}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setUseEasyScript(next);
-                      if (next && !subPermissions.includes('lichess-dom')) {
-                        setSubPermissions((prev) => [...prev, 'lichess-dom']);
-                      }
-                    }}
-                  />
-                  <div>
-                    <strong>Optional: Use Easy Scripting API (No Programming Experience Needed)</strong>
-                    <span>
-                      Pick a plain-English recipe or write a few <code>LC.*</code> lines (like{' '}
-                      <code>LC.hide(&apos;chat&apos;)</code> or <code>LC.onGameFinished(...)</code>).
-                      Standard HTML/CSS/JS plugins remain the default if you leave this unchecked.
-                    </span>
                   </div>
-                </label>
 
-                {useEasyScript && (
-                  <div
-                    style={{
-                      marginTop: 10,
-                      padding: 14,
-                      borderRadius: 8,
-                      border: '1px solid #3a3733',
-                      background: '#1d1b18',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 10,
-                    }}
-                  >
-                    <div style={{ fontSize: 12.5, fontWeight: 700, color: '#c7f09b' }}>
-                      1-Click Starter Recipes (click to load):
-                    </div>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {EASY_SCRIPT_RECIPES.map((recipe) => (
+                  <div className="pl-field">
+                    <label className="pl-label">Plugin ID (slug) *</label>
+                    <input
+                      className="pl-input"
+                      value={subId}
+                      onChange={(e) => {
+                        setIdTouched(true);
+                        setSubId(e.target.value.toLowerCase());
+                      }}
+                      placeholder="e.g. zen-focus-theme"
+                    />
+                  </div>
+
+                  <div className="pl-field">
+                    <label className="pl-label">Version (semver) *</label>
+                    <input
+                      className="pl-input"
+                      value={subVersion}
+                      onChange={(e) => setSubVersion(e.target.value)}
+                      placeholder="1.0.0"
+                    />
+                  </div>
+
+                  <div className="pl-field">
+                    <label className="pl-label">
+                      Author (Verified Lichess Account) *
+                    </label>
+                    {isDesktop ? (
+                      lccAccount ? (
+                        <input
+                          className="pl-input"
+                          value={`@${lccAccount.username}`}
+                          readOnly
+                          title="Automatically tied to your signed-in Lichess account"
+                          style={{ opacity: 0.85, cursor: 'not-allowed' }}
+                        />
+                      ) : (
                         <button
-                          key={recipe.id}
                           type="button"
-                          className="pl-btn"
-                          style={{ fontSize: 12, padding: '5px 10px' }}
-                          title={recipe.description}
-                          onClick={() => {
-                            setEasyScriptCode(recipe.code);
-                            if (!subName.trim()) {
-                              setSubName(recipe.title);
-                              setSubId(slugifyPluginId(recipe.title));
-                            }
-                            if (!subDescription.trim()) {
-                              setSubDescription(recipe.description);
-                            }
-                            setSubCategory(recipe.category);
-                          }}
+                          className="pl-btn pl-btn-primary"
+                          disabled={signingInLcc}
+                          onClick={handleSignInLcc}
                         >
-                          {recipe.title}
+                          {signingInLcc ? 'Connecting to Lichess...' : 'Sign in with Lichess'}
                         </button>
-                      ))}
-                    </div>
+                      )
+                    ) : (
+                      <input
+                        className="pl-input"
+                        value={subAuthor}
+                        onChange={(e) => setSubAuthor(e.target.value)}
+                        placeholder="e.g. @yourhandle"
+                      />
+                    )}
+                  </div>
 
-                    <label className="pl-label">Your Easy Script (saved to content.js)</label>
+                  <div className="pl-field">
+                    <label className="pl-label">Category *</label>
+                    <select
+                      className="pl-select"
+                      value={subCategory}
+                      onChange={(e) => setSubCategory(e.target.value as PluginCategory)}
+                    >
+                      {ALLOWED_PLUGIN_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat.charAt(0).toUpperCase() + cat.slice(1)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="pl-field">
+                    <label className="pl-label">GitHub Repository URL (https://) *</label>
+                    <input
+                      className="pl-input"
+                      value={subRepo}
+                      onChange={(e) => setSubRepo(e.target.value)}
+                      placeholder="https://github.com/you/your-lichess-plugin"
+                    />
+                  </div>
+
+                  <div className="pl-field full">
+                    <label className="pl-label">Homepage / Docs URL (optional, https://)</label>
+                    <input
+                      className="pl-input"
+                      value={subHomepage}
+                      onChange={(e) => setSubHomepage(e.target.value)}
+                      placeholder="https://github.com/you/your-lichess-plugin#readme"
+                    />
+                  </div>
+
+                  <div className="pl-field full">
+                    <label className="pl-label">Description (10–280 chars) *</label>
                     <textarea
                       className="pl-textarea"
-                      style={{
-                        minHeight: 150,
-                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-                        fontSize: 12.5,
-                      }}
-                      value={easyScriptCode}
-                      onChange={(e) => setEasyScriptCode(e.target.value)}
+                      value={subDescription}
+                      onChange={(e) => setSubDescription(e.target.value)}
+                      placeholder="Describe what your plugin adds to Lichess Client..."
                     />
+                  </div>
 
-                    <div style={{ fontSize: 11.5, color: '#bababa', lineHeight: 1.5 }}>
-                      <strong>Quick Cheat Sheet:</strong>{' '}
-                      <code>LC.hide(&apos;chat&apos;)</code> (targets:{' '}
-                      {Object.keys(EASY_HIDE_TARGETS).join(', ')}) ·{' '}
-                      <code>LC.setBackground(&apos;#121316&apos;)</code> ·{' '}
-                      <code>LC.setBoardStyle(&#123; border &#125;)</code> ·{' '}
-                      <code>LC.zenMode()</code> ·{' '}
-                      <code>LC.toast(&apos;Hello!&apos;)</code> ·{' '}
-                      <code>LC.showBanner(&apos;Checklist&apos;)</code> ·{' '}
-                      <code>LC.addButton(&apos;Label&apos;, fn)</code> ·{' '}
-                      <code>LC.addGameButton(&apos;Label&apos;, fn)</code> ·{' '}
-                      <code>LC.addPostGameButton(&apos;Label&apos;, fn)</code> ·{' '}
-                      <code>LC.onGameStart(fn)</code> ·{' '}
-                      <code>LC.onGameFinished(fn)</code> ·{' '}
-                      <code>LC.onMove(fn)</code> ·{' '}
-                      <code>LC.onLowTime(15, fn)</code> ·{' '}
-                      <code>LC.onElement(sel, fn)</code> ·{' '}
-                      <code>LC.getGameInfo()</code> ·{' '}
-                      <code>LC.onShortcut(&apos;Alt+C&apos;, fn)</code> ·{' '}
-                      <code>LC.playTone(&apos;chime&apos;)</code> ·{' '}
-                      <code>LC.save(k, v)</code> / <code>LC.load(k, def)</code> ·{' '}
-                      <code>await LC.prompt(title, msg)</code>
+                  <div className="pl-field full">
+                    <label className="pl-label">Permissions</label>
+                    <div className="pl-perm-list">
+                      {ALLOWED_PLUGIN_PERMISSIONS.map((perm) => (
+                        <label key={perm} className="pl-perm-item">
+                          <input
+                            type="checkbox"
+                            checked={subPermissions.includes(perm)}
+                            onChange={() => togglePermission(perm)}
+                          />
+                          <div>
+                            <strong>{PLUGIN_PERMISSION_META[perm].label}</strong>
+                            <span>{PLUGIN_PERMISSION_META[perm].description}</span>
+                          </div>
+                        </label>
+                      ))}
                     </div>
                   </div>
+
+                  <div className="pl-field full">
+                    <label className="pl-perm-item" style={{ borderColor: 'rgba(54, 146, 231, 0.4)' }}>
+                      <input
+                        type="checkbox"
+                        checked={useEasyScript}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          setUseEasyScript(next);
+                          if (next && !subPermissions.includes('lichess-dom')) {
+                            setSubPermissions((prev) => [...prev, 'lichess-dom']);
+                          }
+                        }}
+                      />
+                      <div>
+                        <strong>Optional: Use Easy Scripting API (No Programming Experience Needed)</strong>
+                        <span>
+                          Pick a plain-English recipe or write a few <code>LC.*</code> lines (like{' '}
+                          <code>LC.hide(&apos;chat&apos;)</code> or <code>LC.onGameFinished(...)</code>).
+                          Standard HTML/CSS/JS plugins remain the default if you leave this unchecked.
+                        </span>
+                      </div>
+                    </label>
+
+                    {useEasyScript && (
+                      <div
+                        style={{
+                          marginTop: 10,
+                          padding: 14,
+                          borderRadius: 3,
+                          border: '1px solid var(--c-border-page)',
+                          background: 'var(--c-bg-input)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 10,
+                        }}
+                      >
+                        <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--c-font-clearer)' }}>
+                          Starter Recipes (click to load):
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {EASY_SCRIPT_RECIPES.map((recipe) => (
+                            <button
+                              key={recipe.id}
+                              type="button"
+                              className="pl-btn"
+                              style={{ fontSize: 11.5, padding: '5px 9px', textTransform: 'none' }}
+                              title={recipe.description}
+                              onClick={() => {
+                                setEasyScriptCode(recipe.code);
+                                if (!subName.trim()) {
+                                  setSubName(recipe.title);
+                                  setSubId(slugifyPluginId(recipe.title));
+                                }
+                                if (!subDescription.trim()) {
+                                  setSubDescription(recipe.description);
+                                }
+                                setSubCategory(recipe.category);
+                              }}
+                            >
+                              {recipe.title}
+                            </button>
+                          ))}
+                        </div>
+
+                        <label className="pl-label">Your Easy Script (saved to content.js)</label>
+                        <textarea
+                          className="pl-textarea"
+                          style={{
+                            minHeight: 150,
+                            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                            fontSize: 12.5,
+                          }}
+                          value={easyScriptCode}
+                          onChange={(e) => setEasyScriptCode(e.target.value)}
+                        />
+
+                        <div style={{ fontSize: 11.5, color: 'var(--c-font-dim)', lineHeight: 1.55 }}>
+                          <strong>Quick Reference:</strong>{' '}
+                          <code>LC.hide(&apos;chat&apos;)</code> (targets:{' '}
+                          {Object.keys(EASY_HIDE_TARGETS).join(', ')}) ·{' '}
+                          <code>LC.setBackground(&apos;#121316&apos;)</code> ·{' '}
+                          <code>LC.setBoardStyle(&#123; border &#125;)</code> ·{' '}
+                          <code>LC.zenMode()</code> ·{' '}
+                          <code>LC.toast(&apos;Hello!&apos;)</code> ·{' '}
+                          <code>LC.showBanner(&apos;Checklist&apos;)</code> ·{' '}
+                          <code>LC.addButton(&apos;Label&apos;, fn)</code> ·{' '}
+                          <code>LC.addGameButton(&apos;Label&apos;, fn)</code> ·{' '}
+                          <code>LC.addPostGameButton(&apos;Label&apos;, fn)</code> ·{' '}
+                          <code>LC.onGameStart(fn)</code> ·{' '}
+                          <code>LC.onGameFinished(fn)</code> ·{' '}
+                          <code>LC.onMove(fn)</code> ·{' '}
+                          <code>LC.onLowTime(15, fn)</code> ·{' '}
+                          <code>LC.onElement(sel, fn)</code> ·{' '}
+                          <code>LC.getGameInfo()</code> ·{' '}
+                          <code>LC.onShortcut(&apos;Alt+C&apos;, fn)</code> ·{' '}
+                          <code>LC.playTone(&apos;chime&apos;)</code> ·{' '}
+                          <code>LC.save(k, v)</code> / <code>LC.load(k, def)</code> ·{' '}
+                          <code>await LC.prompt(title, msg)</code>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="pl-field full">
+                    <label className="pl-perm-item">
+                      <input
+                        type="checkbox"
+                        checked={subFairPlay}
+                        onChange={(e) => setSubFairPlay(e.target.checked)}
+                      />
+                      <div>
+                        <strong>Mark as Fair-Play Friendly (Optional Badge)</strong>
+                        <span>
+                          Check this if your plugin is purely visual, QoL, or post-game analysis. Plugins
+                          have full access to Lichess pages and live-game QoL hooks; any cheat plugins
+                          reported to the directory are removed by maintainers.
+                        </span>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+
+                {submissionValidation.errors.length > 0 && (
+                  <div
+                    className="pl-banner pl-banner-error"
+                    style={{ marginTop: 14, flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
+                  >
+                    <strong>Before submitting:</strong>
+                    {submissionValidation.errors.map((err) => (
+                      <div key={err}>• {err}</div>
+                    ))}
+                  </div>
                 )}
-              </div>
 
-              <div className="pl-field full">
-                <label className="pl-perm-item">
-                  <input
-                    type="checkbox"
-                    checked={subFairPlay}
-                    onChange={(e) => setSubFairPlay(e.target.checked)}
-                  />
-                  <div>
-                    <strong>Mark as Fair-Play Friendly (Optional Badge)</strong>
-                    <span>
-                      Check this if your plugin is purely visual, QoL, or post-game analysis. Plugins
-                      have full access to Lichess pages and live-game QoL hooks; any cheat plugins
-                      reported to the directory are removed by maintainers.
-                    </span>
+                <div style={{ marginTop: 16 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      marginBottom: 6,
+                    }}
+                  >
+                    <span className="pl-label">Generated manifest.json Preview</span>
+                    <button type="button" className="pl-btn" onClick={handleCopyManifest}>
+                      {copiedManifest ? <IconCheck size={13} /> : <IconCopy size={13} />}
+                      {copiedManifest ? 'Copied' : 'Copy JSON'}
+                    </button>
                   </div>
-                </label>
+                  <pre className="pl-code">{generatedManifestJson}</pre>
+                </div>
+
+                <div style={{ display: 'flex', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="pl-btn pl-btn-primary"
+                    disabled={!submissionValidation.valid}
+                    onClick={handleSubmitToGitHub}
+                  >
+                    Submit to GitHub Directory
+                  </button>
+
+                  {isDesktop && (
+                    <button
+                      type="button"
+                      className="pl-btn"
+                      disabled={busyId === '__scaffold__'}
+                      onClick={handleScaffoldLocal}
+                      title="Creates a local starter folder in your Plugins directory and installs it so you can develop & test immediately"
+                    >
+                      <IconSliders size={13} />
+                      {busyId === '__scaffold__' ? 'Creating...' : 'Create Local Starter Plugin'}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
+          )}
 
-            {submissionValidation.errors.length > 0 && (
-              <div
-                className="pl-banner pl-banner-error"
-                style={{ marginTop: 14, flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
-              >
-                <strong>Before submitting:</strong>
-                {submissionValidation.errors.map((err) => (
-                  <div key={err}>• {err}</div>
-                ))}
-              </div>
-            )}
-
-            <div style={{ marginTop: 16 }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: 6,
-                }}
-              >
-                <span className="pl-label">Generated manifest.json Preview</span>
-                <button type="button" className="pl-btn" onClick={handleCopyManifest}>
-                  {copiedManifest ? <IconCheck size={13} /> : <IconCopy size={13} />}
-                  {copiedManifest ? 'Copied!' : 'Copy JSON'}
-                </button>
-              </div>
-              <pre className="pl-code">{generatedManifestJson}</pre>
-            </div>
-
-            <div style={{ display: 'flex', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="pl-btn pl-btn-primary"
-                disabled={!submissionValidation.valid}
-                onClick={handleSubmitToGitHub}
-              >
-                Submit to GitHub Directory →
-              </button>
-
-              {isDesktop && (
-                <button
-                  type="button"
-                  className="pl-btn"
-                  disabled={busyId === '__scaffold__'}
-                  onClick={handleScaffoldLocal}
-                  title="Creates a local starter folder in your Plugins directory and installs it so you can develop & test immediately"
-                >
-                  <IconSliders size={13} />
-                  {busyId === '__scaffold__' ? 'Creating...' : 'Create & Install Local Starter Plugin'}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-        </>
-        )}
-
-        {/* SETTINGS SECTION */}
-        {activeSection === 'settings' && (
-          <div className="pl-settings-stack">
-            <section className="pl-form-panel">
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                  marginBottom: 10,
-                }}
-              >
+          {activeSection === 'settings' && (
+            <div>
+              <div className="pl-box-top">
                 <div>
-                  <h2 style={{ margin: 0, fontSize: 17 }}>Client Settings</h2>
-                  <div style={{ fontSize: 12.5, color: '#bababa', marginTop: 3 }}>
-                    Configure Lichess Client behavior and defaults. More client settings will be added here.
-                  </div>
+                  <h1 className="pl-box-title">Client Settings</h1>
+                  <p className="pl-box-subtitle">
+                    Configure Lichess Client behavior and Game Review defaults.
+                  </p>
                 </div>
                 {settingsSaved && (
                   <span className="pl-badge pl-badge-builtin">
@@ -1505,32 +1505,26 @@ export const PluginsApp: React.FC = () => {
                     <span className="pl-switch-track">
                       <span className="pl-switch-thumb" />
                     </span>
-                    <span>{clientSettings.autoOpenReview ? 'On' : 'Off'}</span>
                   </label>
                 </div>
               )}
-            </section>
 
-            <section className="pl-form-panel">
-              <div className="pl-setting-row" style={{ borderTop: 'none', paddingTop: 0, paddingBottom: 0 }}>
+              <div className="pl-setting-row">
                 <div className="pl-setting-info">
-                  <div className="pl-setting-title">Plugin Manager</div>
+                  <div className="pl-setting-title">Plugins</div>
                   <div className="pl-setting-desc">
-                    {plugins.length} plugin{plugins.length === 1 ? '' : 's'} installed. Tap{' '}
-                    <strong style={{ color: '#ececec' }}>+</strong> to import a <code>.lcc</code> or{' '}
-                    <code>manifest.json</code> plugin file from your device (Plugin Browser coming soon).
+                    {plugins.length} plugin{plugins.length === 1 ? '' : 's'} installed. Import a{' '}
+                    <code>.lcc</code> or <code>manifest.json</code> plugin file from your device.
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button
                     type="button"
-                    className="pl-plus-btn"
+                    className="pl-btn pl-btn-primary"
                     onClick={handleImportLcc}
                     disabled={busyId === '__lcc__'}
-                    title="Import plugin from file"
                   >
-                    <span className="pl-plus-symbol">+</span>
-                    <span>Import Plugin</span>
+                    + Import Plugin
                   </button>
                   <button
                     type="button"
@@ -1544,31 +1538,21 @@ export const PluginsApp: React.FC = () => {
                   </button>
                 </div>
               </div>
-            </section>
 
-            <section className="pl-form-panel">
-              <h3 style={{ margin: '0 0 6px 0', fontSize: 15 }}>Lichess Integration</h3>
-              <p style={{ margin: 0, fontSize: 13, color: '#bababa', lineHeight: 1.5 }}>
-                Lichess Client adds a quick-access <strong style={{ color: '#ececec' }}>Lichess Client</strong>{' '}
-                button directly below <strong style={{ color: '#ececec' }}>Preferences</strong> in your
-                Lichess username menu. Additional client preferences and customization options will be added
-                to this Settings page in upcoming updates.
-              </p>
-            </section>
-          </div>
-        )}
-      </main>
-
-      <button
-        type="button"
-        className="pl-fab-plus"
-        onClick={handleImportLcc}
-        disabled={busyId === '__lcc__'}
-        title="Import plugin from file (.lcc or manifest.json)"
-        aria-label="Import plugin from file"
-      >
-        +
-      </button>
+              <div className="pl-setting-row">
+                <div className="pl-setting-info">
+                  <div className="pl-setting-title">Lichess Integration</div>
+                  <div className="pl-setting-desc">
+                    Lichess Client integrates a native <strong style={{ color: 'var(--c-font-clearer)' }}>Lichess Client</strong>{' '}
+                    entry inside your top-right Lichess user menu and embeds{' '}
+                    <strong style={{ color: 'var(--c-font-clearer)' }}>Game Review</strong> directly into the post-game action bar.
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
     </div>
   );
 };

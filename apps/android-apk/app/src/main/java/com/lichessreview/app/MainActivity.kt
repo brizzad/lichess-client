@@ -361,11 +361,12 @@ class MainActivity : AppCompatActivity() {
                     if (request?.isForMainFrame == true) {
                         val offlineHtml = """
                             <!doctype html>
-                            <html><body style="margin:0;background:#161512;color:#ececec;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;text-align:center;">
-                              <div style="max-width:340px;">
-                                <h2 style="margin:0 0 10px 0;color:#a4d96c;">Connection Unavailable</h2>
-                                <p style="color:#bababa;font-size:14px;line-height:1.5;">Could not reach lichess.org. Check your internet connection and try again.</p>
-                                <button onclick="window.location.href='https://lichess.org'" style="margin-top:12px;padding:10px 20px;border-radius:8px;border:none;background:#81b64c;color:#111;font-weight:700;font-size:15px;">Retry</button>
+                            <html><body style="margin:0;background:#161512 linear-gradient(to bottom,#2e2a24,#161512 116px) no-repeat;color:#bababa;font-family:'Noto Sans',system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;text-align:center;">
+                              <div style="max-width:340px;background:#262421;border:1px solid #383838;border-radius:3px;padding:24px;box-shadow:0 2px 6px rgba(0,0,0,0.35);">
+                                <svg width="42" height="42" viewBox="0 0 50 50" fill="#e3e3e3" stroke="#e3e3e3" stroke-linejoin="round" style="margin-bottom:10px;"><path d="M38.956.5c-3.53.418-6.452.902-9.286 2.984C5.534 1.786-.692 18.533.68 29.364 3.493 50.214 31.918 55.785 41.329 41.7c-7.444 7.696-19.276 8.752-28.323 3.084S-.506 27.392 4.683 17.567C9.873 7.742 18.996 4.535 29.03 6.405c2.43-1.418 5.225-3.22 7.655-3.187l-1.694 4.86 12.752 21.37c-.439 5.654-5.459 6.112-5.459 6.112-.574-1.47-1.634-2.942-4.842-6.036-3.207-3.094-17.465-10.177-15.788-16.207-2.001 6.967 10.311 14.152 14.04 17.663 3.73 3.51 5.426 6.04 5.795 6.756 0 0 9.392-2.504 7.838-8.927L37.4 7.171z"/></svg>
+                                <h2 style="margin:0 0 8px 0;color:#e3e3e3;font-weight:400;font-size:18px;">Connection Unavailable</h2>
+                                <p style="color:#949494;font-size:13.5px;line-height:1.5;margin:0 0 14px 0;">Could not reach lichess.org. Check your internet connection and try again.</p>
+                                <button onclick="window.location.href='https://lichess.org'" style="padding:9px 20px;border-radius:3px;border:none;background:#3692e7;color:#fff;font-weight:500;font-size:13.5px;text-transform:uppercase;letter-spacing:0.3px;">Retry</button>
                               </div>
                             </body></html>
                         """.trimIndent()
@@ -392,41 +393,56 @@ class MainActivity : AppCompatActivity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#1f1d1a"))
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setBackgroundColor(Color.parseColor("#262421"))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            minimumHeight = dp(48)
         }
 
         val backBtn = Button(this).apply {
             text = "← Lichess"
             textSize = 13f
-            setTextColor(Color.parseColor("#ececec"))
-            setBackgroundColor(Color.parseColor("#302e2b"))
+            setTextColor(Color.parseColor("#bababa"))
+            setBackgroundColor(Color.TRANSPARENT)
             isAllCaps = false
-            minHeight = dp(34)
-            minimumHeight = dp(34)
-            setPadding(dp(12), dp(4), dp(12), dp(4))
+            minHeight = dp(36)
+            minimumHeight = dp(36)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(10), dp(4), dp(10), dp(4))
             setOnClickListener { closeBuiltInReview() }
         }
 
         overlayTitleView = TextView(this).apply {
-            text = "  Game Review"
-            setTextColor(Color.parseColor("#ececec"))
-            textSize = 15f
+            text = "lichess.review"
+            setTextColor(Color.parseColor("#e3e3e3"))
+            textSize = 15.5f
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(8), 0)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
 
         val pluginsBtn = Button(this).apply {
-            text = "Client"
-            textSize = 12.5f
-            setTextColor(Color.parseColor("#c7f09b"))
-            setBackgroundColor(Color.parseColor("#2a3622"))
-            isAllCaps = false
-            minHeight = dp(32)
-            minimumHeight = dp(32)
+            text = "CLIENT"
+            textSize = 12f
+            setTextColor(Color.parseColor("#3692e7"))
+            setBackgroundColor(Color.TRANSPARENT)
+            isAllCaps = true
+            minHeight = dp(36)
+            minimumHeight = dp(36)
+            minWidth = 0
+            minimumWidth = 0
             setPadding(dp(10), dp(4), dp(10), dp(4))
             setOnClickListener {
                 openBuiltInClient()
             }
+        }
+
+        val topBarDivider = View(this).apply {
+            setBackgroundColor(Color.parseColor("#383838"))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(1)
+            )
         }
 
         topBar.addView(backBtn)
@@ -485,6 +501,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         reviewContainer.addView(topBar)
+        reviewContainer.addView(topBarDivider)
         reviewContainer.addView(reviewWebView)
 
         root.addView(lichessWebView)
@@ -545,13 +562,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun openBuiltInReview(gameId: String) {
         if (!Regex("^[a-zA-Z0-9]{8}$").matches(gameId)) return
-        overlayTitleView.text = "  Game Review"
+        overlayTitleView.text = "lichess.review"
         reviewContainer.visibility = View.VISIBLE
         reviewWebView.loadUrl("$REVIEW_ORIGIN?gameId=$gameId&embed=android")
     }
 
     private fun openBuiltInClient() {
-        overlayTitleView.text = "  Lichess Client"
+        overlayTitleView.text = "lichess.client"
         reviewContainer.visibility = View.VISIBLE
         reviewWebView.loadUrl(CLIENT_ORIGIN)
     }
