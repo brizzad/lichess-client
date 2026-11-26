@@ -38,9 +38,18 @@ if (window.location.origin === 'lichessclient://app') {
   contextBridge.exposeInMainWorld('lichessReviewDesktop', {
     backToLichess: () => ipcRenderer.send('back-to-lichess'),
     openReview: (gameId?: string) => ipcRenderer.send('open-review', gameId),
-    openPlugins: (tab?: 'installed' | 'directory' | 'submit' | 'settings') =>
+    openPlugins: (tab?: 'installed' | 'directory' | 'submit' | 'themes' | 'settings') =>
       ipcRenderer.send('open-plugins', tab),
     openPluginPage: (pluginId: string) => ipcRenderer.send('open-plugin-page', pluginId),
+  });
+
+  contextBridge.exposeInMainWorld('lichessClientThemes', {
+    syncActiveTheme: (payload: {
+      themeId: string;
+      mode: 'dark' | 'light';
+      lichessCss: string;
+      clientGuiCss: string;
+    }) => ipcRenderer.invoke('themes:sync-active', payload),
   });
 
   contextBridge.exposeInMainWorld('lichessClientPlugins', {

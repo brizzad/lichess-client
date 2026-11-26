@@ -227,6 +227,46 @@ class MainActivity : AppCompatActivity() {
                 applyAndroidPluginInjections(lichessWebView)
             }
         }
+
+        @JavascriptInterface
+        fun syncActiveThemeCss(lichessCss: String, clientGuiCss: String) {
+            getSharedPreferences("lichess_client_themes", MODE_PRIVATE)
+                .edit()
+                .putString("lichess_css", lichessCss)
+                .putString("client_css", clientGuiCss)
+                .apply()
+            runOnUiThread {
+                applyAndroidThemeCss(lichessWebView, false)
+                applyAndroidThemeCss(reviewWebView, true)
+            }
+        }
+    }
+
+    private fun applyAndroidThemeCss(webView: WebView?, isClientGui: Boolean) {
+        val wv = webView ?: return
+        val prefs = getSharedPreferences("lichess_client_themes", MODE_PRIVATE)
+        val css = prefs.getString(if (isClientGui) "client_css" else "lichess_css", "") ?: ""
+        val quoted = JSONObject.quote(css)
+        val js = """
+            (function() {
+              try {
+                var css = $quoted;
+                var id = 'lichessclient-theme-style';
+                var el = document.getElementById(id);
+                if (!css || !css.trim()) {
+                  if (el) el.remove();
+                  return;
+                }
+                if (!el) {
+                  el = document.createElement('style');
+                  el.id = id;
+                  (document.head || document.documentElement).appendChild(el);
+                }
+                el.textContent = css;
+              } catch (e) {}
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
     }
 
     private fun applyAndroidPluginInjections(webView: WebView?) {
@@ -349,6 +389,7 @@ class MainActivity : AppCompatActivity() {
                     if (url != null && url.startsWith("https://lichess.org")) {
                         view?.evaluateJavascript(INJECT_LICHESS_BUTTON_JS, null)
                         applyAndroidPluginInjections(view)
+                        applyAndroidThemeCss(view, false)
                     }
                 }
 
@@ -496,6 +537,13 @@ class MainActivity : AppCompatActivity() {
                         p.endsWith(".mp3") -> response.mimeType = "audio/mpeg"
                     }
                     return response
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    if (url != null && url.startsWith("https://appassets.androidplatform.net/")) {
+                        applyAndroidThemeCss(view, true)
+                    }
                 }
             }
         }

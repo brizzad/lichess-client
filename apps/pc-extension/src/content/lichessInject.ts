@@ -9,6 +9,21 @@ import { extractLichessGameId } from '@lichessreview/review-core';
 
 const BUTTON_ID = 'lichessreview-open-btn';
 const DASHER_CLIENT_BTN_ID = 'lichessclient-dasher-btn';
+const THEME_STYLE_ID = 'lichessclient-theme-style';
+
+function applyLichessThemeCss(css: string): void {
+  if (!css || !css.trim()) {
+    document.getElementById(THEME_STYLE_ID)?.remove();
+    return;
+  }
+  let el = document.getElementById(THEME_STYLE_ID) as HTMLStyleElement | null;
+  if (!el) {
+    el = document.createElement('style');
+    el.id = THEME_STYLE_ID;
+    (document.head || document.documentElement).appendChild(el);
+  }
+  el.textContent = css;
+}
 
 function isLiveOngoingGame(): boolean {
   if (document.querySelector('.rclock.running')) return true;
@@ -173,6 +188,15 @@ window.addEventListener('popstate', () => {
 });
 injectDasherClientButton();
 
+if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+  chrome.storage.local.get(['activeThemeCompiled'], (res) => {
+    const bundle = res.activeThemeCompiled as { lichessCss?: string } | undefined;
+    if (bundle && typeof bundle.lichessCss === 'string') {
+      applyLichessThemeCss(bundle.lichessCss);
+    }
+  });
+}
+
 if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
   chrome.storage.sync.get(['gameReviewEnabled'], (res) => {
     gameReviewPluginEnabled = res.gameReviewEnabled !== false;
@@ -182,6 +206,10 @@ if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
     if (areaName === 'sync' && 'gameReviewEnabled' in changes) {
       gameReviewPluginEnabled = changes.gameReviewEnabled.newValue !== false;
       injectButtonIfReady();
+    }
+    if (areaName === 'local' && 'activeThemeCompiled' in changes) {
+      const next = changes.activeThemeCompiled.newValue as { lichessCss?: string } | undefined;
+      applyLichessThemeCss(next?.lichessCss ?? '');
     }
   });
 } else {

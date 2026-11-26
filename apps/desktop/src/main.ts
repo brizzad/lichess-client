@@ -50,8 +50,73 @@ let mainWindow: BrowserWindow | null = null;
 let lastLichessUrl = LICHESS_URL;
 let pluginManager: PluginManager | null = null;
 let lccAuth: LccAuthManager | null = null;
+interface SavedActiveTheme {
+  themeId: string;
+  mode: 'dark' | 'light';
+  lichessCss: string;
+  clientGuiCss: string;
+}
+
 const insertedCssKeys = new Map<string, string>();
 const loadedScriptIds = new Set<string>();
+let activeThemeCssKey: string | null = null;
+let cachedActiveTheme: SavedActiveTheme | null = null;
+
+function getActiveThemeFilePath(): string {
+  return path.join(app.getPath('userData'), 'active-theme.json');
+}
+
+function loadSavedActiveTheme(): SavedActiveTheme | null {
+  if (cachedActiveTheme) return cachedActiveTheme;
+  try {
+    const file = getActiveThemeFilePath();
+    if (!fs.existsSync(file)) return null;
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as Partial<SavedActiveTheme>;
+    if (
+      typeof parsed.themeId === 'string' &&
+      typeof parsed.lichessCss === 'string' &&
+      typeof parsed.clientGuiCss === 'string'
+    ) {
+      cachedActiveTheme = {
+        themeId: parsed.themeId,
+        mode: parsed.mode === 'light' ? 'light' : 'dark',
+        lichessCss: parsed.lichessCss,
+        clientGuiCss: parsed.clientGuiCss,
+      };
+      return cachedActiveTheme;
+    }
+  } catch {
+    // ignore corrupt theme file
+  }
+  return null;
+}
+
+async function syncActiveThemeToMainWindow(): Promise<void> {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const currentUrl = mainWindow.webContents.getURL();
+  const isLichess = currentUrl.startsWith(LICHESS_URL);
+  const isApp = currentUrl.startsWith(`${REVIEW_SCHEME}://${REVIEW_HOST}/`);
+  if (!isLichess && !isApp) return;
+
+  if (activeThemeCssKey) {
+    try {
+      await mainWindow.webContents.removeInsertedCSS(activeThemeCssKey);
+    } catch {
+      // ignore stale key after navigation
+    }
+    activeThemeCssKey = null;
+  }
+
+  const theme = loadSavedActiveTheme();
+  if (!theme) return;
+  const css = isLichess ? theme.lichessCss : theme.clientGuiCss;
+  if (!css || !css.trim()) return;
+  try {
+    activeThemeCssKey = await mainWindow.webContents.insertCSS(css);
+  } catch {
+    // ignore injection error on navigation
+  }
+}
 
 function getReviewAssetsDir(): string {
   return path.resolve(__dirname, '..', 'app-assets', 'review');
@@ -164,7 +229,7 @@ function rememberLichessUrl(): void {
 }
 
 function openPluginsManager(
-  tab?: 'installed' | 'directory' | 'submit' | 'settings',
+  tab?: 'installed' | 'directory' | 'submit' | 'themes' | 'settings',
   notice?: string
 ): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -435,6 +500,10 @@ function buildAppMenu(): void {
           click: () => openPluginsManager('installed'),
         },
         {
+          label: 'Theme Browser...',
+          click: () => openPluginsManager('themes'),
+        },
+        {
           label: 'Lichess Client Settings...',
           click: () => openPluginsManager('settings'),
         },
@@ -501,6 +570,10 @@ function buildAppMenu(): void {
           label: 'Manage Plugins...',
           accelerator: 'CmdOrCtrl+Shift+P',
           click: () => openPluginsManager('installed'),
+        },
+        {
+          label: 'Theme Browser...',
+          click: () => openPluginsManager('themes'),
         },
         {
           label: 'Lichess Client Settings...',
@@ -592,10 +665,12 @@ function createMainWindow(): void {
     trackLichessUrl(event, url);
     insertedCssKeys.clear();
     loadedScriptIds.clear();
+    activeThemeCssKey = null;
   });
   mainWindow.webContents.on('did-navigate-in-page', trackLichessUrl);
   mainWindow.webContents.on('did-finish-load', () => {
     void syncLichessPluginInjections();
+    void syncActiveThemeToMainWindow();
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -670,10 +745,32 @@ ipcMain.on('back-to-lichess', (event) => {
 ipcMain.on('open-plugins', (event, tab: unknown) => {
   if (!isAppOrigin(event) && !isLichessOrigin(event)) return;
   const cleanTab =
-    tab === 'directory' || tab === 'submit' || tab === 'installed' || tab === 'settings'
+    tab === 'directory' ||
+    tab === 'submit' ||
+    tab === 'installed' ||
+    tab === 'themes' ||
+    tab === 'settings'
       ? tab
       : 'installed';
   openPluginsManager(cleanTab);
+});
+
+ipcMain.handle('themes:sync-active', async (event, payload: unknown) => {
+  assertAppOrigin(event);
+  if (!payload || typeof payload !== 'object') return false;
+  const obj = payload as Record<string, unknown>;
+  const themeId = typeof obj.themeId === 'string' ? obj.themeId : 'lichess-default';
+  const mode = obj.mode === 'light' ? 'light' : 'dark';
+  const lichessCss = typeof obj.lichessCss === 'string' ? obj.lichessCss : '';
+  const clientGuiCss = typeof obj.clientGuiCss === 'string' ? obj.clientGuiCss : '';
+  cachedActiveTheme = { themeId, mode, lichessCss, clientGuiCss };
+  try {
+    fs.writeFileSync(getActiveThemeFilePath(), JSON.stringify(cachedActiveTheme), 'utf-8');
+  } catch {
+    // ignore write error
+  }
+  await syncActiveThemeToMainWindow();
+  return true;
 });
 
 ipcMain.on('open-plugin-page', (event, pluginId: unknown) => {

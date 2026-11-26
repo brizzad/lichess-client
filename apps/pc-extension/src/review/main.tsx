@@ -5,6 +5,9 @@ import 'chessground/assets/chessground.brown.css';
 import 'chessground/assets/chessground.cburnett.css';
 import './review.css';
 import { ReviewApp } from './ReviewApp';
+import { applySavedThemeOnClientPage } from '../theme/themeRuntime';
+
+applySavedThemeOnClientPage();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

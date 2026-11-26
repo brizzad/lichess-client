@@ -22,6 +22,8 @@ import {
   type ReviewMode,
 } from '@lichessreview/review-core';
 import { IconCheck, IconCopy, IconKnight, IconRefresh, IconSliders, IconStar } from '../components/Icons';
+import { ThemeBrowser } from './ThemeBrowser';
+import { applySavedThemeOnClientPage } from '../theme/themeRuntime';
 
 interface DesktopBridge {
   backToLichess?: () => void;
@@ -54,20 +56,16 @@ interface DesktopPluginsBridge {
   onPluginsChanged?: (cb: (plugins: InstalledPlugin[]) => void) => () => void;
 }
 
-interface AndroidPluginsBridge {
-  syncActiveInjections?: (payloadJson: string) => void;
-}
-
 declare global {
   interface Window {
     lichessReviewDesktop?: DesktopBridge;
     lichessClientPlugins?: DesktopPluginsBridge;
-    LichessClientPluginsAndroid?: AndroidPluginsBridge;
   }
 }
 
-type ActiveSection = 'plugins' | 'settings';
+type ActiveSection = 'plugins' | 'themes' | 'settings';
 type ActiveTab = 'installed' | 'directory' | 'submit';
+type ThemeTab = 'browser' | 'studio';
 
 const FALLBACK_STORAGE_KEY = 'lichessclient.gameReviewEnabled';
 const CLIENT_SETTINGS_STORAGE_KEY = 'lichessclient.settings.v1';
@@ -138,6 +136,7 @@ function readInitialSection(): ActiveSection {
   const s = params.get('section');
   const t = params.get('tab');
   if (s === 'settings' || t === 'settings') return 'settings';
+  if (s === 'themes' || t === 'themes' || t === 'theme-studio') return 'themes';
   return 'plugins';
 }
 
@@ -164,6 +163,13 @@ export const PluginsApp: React.FC = () => {
 
   const [activeSection, setActiveSection] = useState<ActiveSection>(readInitialSection);
   const [activeTab, setActiveTab] = useState<ActiveTab>(readInitialTab);
+  const [themeTab, setThemeTab] = useState<ThemeTab>(() =>
+    new URLSearchParams(window.location.search).get('tab') === 'theme-studio' ? 'studio' : 'browser'
+  );
+
+  useEffect(() => {
+    applySavedThemeOnClientPage();
+  }, []);
   const [clientSettings, setClientSettings] = useState<ClientSettings>(DEFAULT_CLIENT_SETTINGS);
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [plugins, setPlugins] = useState<InstalledPlugin[]>(() => createDefaultBuiltinPlugins());
@@ -899,6 +905,27 @@ export const PluginsApp: React.FC = () => {
           <div className="pl-subnav-sep" />
           <button
             type="button"
+            className={`pl-subnav-item ${activeSection === 'themes' && themeTab === 'browser' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveSection('themes');
+              setThemeTab('browser');
+            }}
+          >
+            <span>Theme Browser</span>
+          </button>
+          <button
+            type="button"
+            className={`pl-subnav-item ${activeSection === 'themes' && themeTab === 'studio' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveSection('themes');
+              setThemeTab('studio');
+            }}
+          >
+            <span>Theme Studio</span>
+          </button>
+          <div className="pl-subnav-sep" />
+          <button
+            type="button"
             className={`pl-subnav-item ${activeSection === 'settings' ? 'active' : ''}`}
             onClick={() => setActiveSection('settings')}
           >
@@ -1431,6 +1458,14 @@ export const PluginsApp: React.FC = () => {
                 </div>
               </div>
             </div>
+          )}
+
+          {activeSection === 'themes' && (
+            <ThemeBrowser
+              mode={themeTab}
+              onSwitchMode={setThemeTab}
+              onBanner={setBanner}
+            />
           )}
 
           {activeSection === 'settings' && (
