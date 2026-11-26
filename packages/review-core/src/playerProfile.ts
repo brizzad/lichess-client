@@ -1,4 +1,4 @@
-import type { Color, GameReviewReport, MoveReview } from './types.js';
+import type { Color, GameReviewReport, GameStatus, MoveClassification, MoveReview } from './types.js';
 
 export type GameModeBucket = 'bullet' | 'blitz' | 'rapid' | 'classical';
 export type ProfileFilterMode = 'overall_non_bullet' | GameModeBucket;
@@ -109,6 +109,15 @@ export interface GameSkillSnapshot {
   accuracy: number;
   result: 'win' | 'loss' | 'draw';
   scores: Record<SkillKey, number>;
+  /** Enriched Diamond+ Insights fields (optional for backward compatibility with older cached snapshots) */
+  status?: GameStatus;
+  openingAcc?: number;
+  middlegameAcc?: number;
+  endgameAcc?: number;
+  counts?: Partial<Record<MoveClassification, number>>;
+  rushedErrors?: number;
+  overthoughtMoves?: number;
+  playerRating?: number;
 }
 
 export interface SkillTrend {
@@ -283,6 +292,14 @@ export function computeGameSkillSnapshot(
       endgame_technique,
       time_management,
     },
+    status: report.status,
+    openingAcc: phaseAcc('opening'),
+    middlegameAcc: phaseAcc('middlegame'),
+    endgameAcc: phaseAcc('endgame'),
+    counts: summary.counts,
+    rushedErrors: summary.rushedErrors,
+    overthoughtMoves: summary.overthoughtMoves,
+    playerRating: color === 'w' ? report.white.rating : report.black.rating,
   };
 }
 

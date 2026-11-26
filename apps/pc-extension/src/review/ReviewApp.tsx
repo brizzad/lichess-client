@@ -41,6 +41,8 @@ import {
 import { getEngineStatus, StandaloneEvaluator, type EngineStatus } from '../engine/hybridEvaluator';
 import { playMoveSound, preloadSounds, unlockSoundEngine } from './soundEngine';
 import { isTtsSupported, speakCoachText, stopCoachSpeech } from './ttsEngine';
+import { AdvancedInsightsPanel } from './AdvancedInsightsPanel';
+import { PlayVsCoachPanel } from './PlayVsCoachPanel';
 import {
   getPlayerProfile,
   getReviewReport,
@@ -250,6 +252,7 @@ export const ReviewApp: React.FC = () => {
   const [summaryCopied, setSummaryCopied] = useState(false);
   // Play From Here (vs Stockfish Bot)
   const [playBotActive, setPlayBotActive] = useState(false);
+  const [playCoachOpen, setPlayCoachOpen] = useState(false);
   const [playBotStartFen, setPlayBotStartFen] = useState<string>('');
   const [playBotFen, setPlayBotFen] = useState<string>('');
   const [playBotHistory, setPlayBotHistory] = useState<string[]>([]);
@@ -483,6 +486,41 @@ export const ReviewApp: React.FC = () => {
         : `Trained Coach on ${doneCount} ${GAMEMODE_LABEL[profileModeFilter]} games.`
     );
     setTimeout(() => setSyncingMsg(''), 4000);
+  };
+
+  const runTrainingGameReview = async (trainingGame: LichessGame) => {
+    setPlayCoachOpen(false);
+    setError('');
+    setProgressPct(10);
+    setLoadingMsg('Analyzing your Play vs. Coach training game with Stockfish 19...');
+    try {
+      if (!evaluatorRef.current) {
+        evaluatorRef.current = new StandaloneEvaluator();
+      }
+      const result = await analyzeGame(
+        trainingGame,
+        evaluatorRef.current,
+        {
+          mode: 'elo-auto',
+          manualElo: trainingGame.white.rating ?? 1400,
+          depth: 13,
+          useCloudEval: false,
+          explanationStyle: 'detailed',
+          username: savedUsername || profileUser || 'You',
+        },
+        (p) => {
+          setProgressPct(10 + Math.round((p.completed / Math.max(1, p.total)) * 88));
+        }
+      );
+      setReport(result);
+      setPlyIdx(0);
+      setActiveTab('overview');
+      setLoadingMsg('');
+      setProgressPct(100);
+    } catch (err) {
+      setLoadingMsg('');
+      setError(err instanceof Error ? err.message : 'Failed to analyze training game.');
+    }
   };
 
   const runReview = async (rawId: string, forceReanalyze = false, usernameOverride?: string) => {
@@ -1529,6 +1567,15 @@ export const ReviewApp: React.FC = () => {
               {report.speed.toUpperCase()}
             </span>
           )}
+          <button
+            type="button"
+            className={`li-btn ${playCoachOpen ? 'blue' : 'green'}`}
+            onClick={() => setPlayCoachOpen((v) => !v)}
+            title="Play an offline guided training game with live Coach feedback, blunder warnings, takebacks & hints"
+            style={{ padding: '4px 10px', fontSize: 12 }}
+          >
+            {playCoachOpen ? '← Back to Review' : '★ Play vs. Coach'}
+          </button>
         </div>
 
         <form
@@ -1568,6 +1615,14 @@ export const ReviewApp: React.FC = () => {
       </header>
 
       <main className="li-shell">
+        {playCoachOpen ? (
+          <PlayVsCoachPanel
+            username={savedUsername || profileUser || undefined}
+            onClose={() => setPlayCoachOpen(false)}
+            onAnalyzeTrainingGame={(g) => void runTrainingGameReview(g)}
+          />
+        ) : (
+          <>
         {usernameLoaded && !savedUsername ? (
           <div
             className="li-panel"
@@ -1796,6 +1851,19 @@ export const ReviewApp: React.FC = () => {
                             }}
                           >
                             {retryActive ? 'Exit Retry' : 'Retry'}
+                          </button>
+                        )}
+                        {retryActive && currentMove.bestMoveUci?.length >= 4 && (
+                          <button
+                            type="button"
+                            className="mobile-coach-chip green"
+                            onClick={() => {
+                              const sq = currentMove.bestMoveUci.slice(0, 2);
+                              setRetryHintSquare(sq);
+                              setRetryFeedback(`Hint: look closely at your piece on ${sq}!`);
+                            }}
+                          >
+                            💡 Hint
                           </button>
                         )}
                       </div>
@@ -2407,6 +2475,23 @@ export const ReviewApp: React.FC = () => {
                         </div>
                       );
                     })()}
+
+                    {/* Diamond+ Multi-Game Advanced Insights Dashboard */}
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+                      <button
+                        type="button"
+                        className="li-btn green"
+                        onClick={() => setPlayCoachOpen(true)}
+                      >
+                        ★ Launch Play vs. Coach (Live Guided Training)
+                      </button>
+                    </div>
+                    <AdvancedInsightsPanel
+                      username={savedUsername || profileUser}
+                      snapshots={profile?.snapshots ?? []}
+                      syncedGames={savedUserGames}
+                      modeFilter={profileModeFilter}
+                    />
 
                     {/* Audit Chess / Chess X-Ray Style Opening Win-Rate Breakdown */}
                     {openingWinRates.length > 0 && (
@@ -3245,6 +3330,19 @@ export const ReviewApp: React.FC = () => {
                               </button>
                             )}
 
+                            {retryActive && currentMove.bestMoveUci?.length >= 4 && (
+                              <button
+                                className="li-btn green"
+                                onClick={() => {
+                                  const sq = currentMove.bestMoveUci.slice(0, 2);
+                                  setRetryHintSquare(sq);
+                                  setRetryFeedback(`Hint: check your piece on ${sq}!`);
+                                }}
+                              >
+                                <IconLightbulb size={13} /> Retry Hint
+                              </button>
+                            )}
+
                             <button
                               className={`li-btn ${exploreFen ? 'blue' : ''}`}
                               onClick={() => {
@@ -3575,6 +3673,8 @@ export const ReviewApp: React.FC = () => {
           </div>
         )}
         </>
+        )}
+          </>
         )}
       </main>
       {showShortcuts && (
