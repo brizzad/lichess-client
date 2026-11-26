@@ -6,6 +6,8 @@ import {
   ALL_SKILL_KEYS,
   analyzeGame,
   analyzeGameStory,
+  buildEasyPluginApiRuntimeScript,
+  buildVisualCoachArrows,
   computeOpeningWinRates,
   computeSquareControlHeatmap,
   decodePosition360,
@@ -253,6 +255,7 @@ export const ReviewApp: React.FC = () => {
   // Play From Here (vs Stockfish Bot)
   const [playBotActive, setPlayBotActive] = useState(false);
   const [playCoachOpen, setPlayCoachOpen] = useState(false);
+  const [pluginHookTick, setPluginHookTick] = useState(0);
   const [playBotStartFen, setPlayBotStartFen] = useState<string>('');
   const [playBotFen, setPlayBotFen] = useState<string>('');
   const [playBotHistory, setPlayBotHistory] = useState<string[]>([]);
@@ -266,6 +269,37 @@ export const ReviewApp: React.FC = () => {
   const boardRef = useRef<HTMLDivElement | null>(null);
   const cgRef = useRef<CgApi | null>(null);
   const evaluatorRef = useRef<StandaloneEvaluator | null>(null);
+
+  // Bootstrap Easy Scripting API + LichessClientSDK runtime inside Game Review
+  // so plugins can modify built-in Game Review on Linux, Windows, Extension, AND Android mobile!
+  useEffect(() => {
+    try {
+      const w = window as unknown as {
+        __lichessClientEasyApiReady?: boolean;
+        __lichessClientReviewHooks?: {
+          modifiers: Map<string, Record<string, (...args: unknown[]) => unknown>>;
+          moveListeners: Map<string, Array<(ctx: unknown) => void>>;
+          loadListeners: Map<string, Array<(ctx: unknown) => void>>;
+          customArrows: Map<string, Array<{ orig: string; dest?: string; brush?: string }>>;
+          notifyChanged: (() => void) | null;
+        };
+      };
+      if (!w.__lichessClientEasyApiReady) {
+        // Initialize runtime once for ReviewApp context
+        new Function(buildEasyPluginApiRuntimeScript())();
+      }
+      w.__lichessClientReviewHooks = w.__lichessClientReviewHooks || {
+        modifiers: new Map(),
+        moveListeners: new Map(),
+        loadListeners: new Map(),
+        customArrows: new Map(),
+        notifyChanged: null,
+      };
+      w.__lichessClientReviewHooks.notifyChanged = () => setPluginHookTick((t) => t + 1);
+    } catch {
+      // ignore runtime bootstrap errors
+    }
+  }, []);
 
   const persistUsername = (raw: string): string | null => {
     const clean = normalizeUsername(raw);
@@ -1206,25 +1240,82 @@ export const ReviewApp: React.FC = () => {
     const fenToShow = retryActive ? currentMove.fenBefore : currentMove.fenAfter;
     const shapes: Array<{ orig: never; dest?: never; brush: string }> = [];
 
-    if (
-      showBestArrow &&
-      !retryActive &&
-      currentMove.bestMoveUci.length >= 4 &&
-      currentMove.bestMoveUci !== currentMove.uci
-    ) {
-      shapes.push({
-        orig: currentMove.bestMoveUci.slice(0, 2) as never,
-        dest: currentMove.bestMoveUci.slice(2, 4) as never,
-        brush: 'green',
+    if (!retryActive) {
+      // Smart visual coaching arrows:
+      // Green = better / more precise move ("what piece goes where")
+      // Blue = "why" follow-up / tactical target arrow
+      // Red = opponent refutation / hanging piece danger
+      // Yellow = missed free piece highlight
+      const smartArrows = buildVisualCoachArrows(currentMove, {
+        showBest: showBestArrow,
+        showWhy: showBestArrow,
+        showThreats: effectiveShowThreatArrows || isImprovableMove,
       });
-    }
-    if (!retryActive && effectiveShowThreatArrows && currentMove.refutationLineUci?.[0]?.length >= 4) {
-      const th = currentMove.refutationLineUci[0];
-      shapes.push({
-        orig: th.slice(0, 2) as never,
-        dest: th.slice(2, 4) as never,
-        brush: 'red',
-      });
+      for (const a of smartArrows) {
+        shapes.push({
+          orig: a.orig as never,
+          ...(a.dest ? { dest: a.dest as never } : {}),
+          brush: a.brush,
+        });
+      }
+
+      // Append any custom arrows registered by plugins modifying Game Review
+      const reg = (
+        window as unknown as {
+          __lichessClientReviewHooks?: {
+            modifiers: Map<string, { addBoardArrows?: (ctx: unknown) => Array<{ orig: string; dest?: string; brush?: string }> }>;
+            customArrows: Map<string, Array<{ orig: string; dest?: string; brush?: string }>>;
+          };
+        }
+      ).__lichessClientReviewHooks;
+      if (reg) {
+        const hookCtx = {
+          ply: currentMove.ply,
+          moveNumber: currentMove.moveNumber,
+          color: currentMove.color,
+          san: currentMove.san,
+          uci: currentMove.uci,
+          classification: currentMove.classificationEffective,
+          bestMoveSan: currentMove.bestMoveSan,
+          bestMoveUci: currentMove.bestMoveUci,
+          headline: currentMove.coachHeadline,
+          explanation: currentMove.coachExplanation,
+          evalText: formatEvalBarText(currentMove),
+          fenBefore: currentMove.fenBefore,
+          fenAfter: currentMove.fenAfter,
+        };
+        for (const mod of reg.modifiers.values()) {
+          if (typeof mod?.addBoardArrows === 'function') {
+            try {
+              const extra = mod.addBoardArrows(hookCtx);
+              if (Array.isArray(extra)) {
+                for (const a of extra) {
+                  if (a?.orig) {
+                    shapes.push({
+                      orig: a.orig as never,
+                      ...(a.dest ? { dest: a.dest as never } : {}),
+                      brush: a.brush || 'blue',
+                    });
+                  }
+                }
+              }
+            } catch {
+              // ignore plugin hook error
+            }
+          }
+        }
+        for (const list of reg.customArrows.values()) {
+          for (const a of list) {
+            if (a?.orig) {
+              shapes.push({
+                orig: a.orig as never,
+                ...(a.dest ? { dest: a.dest as never } : {}),
+                brush: a.brush || 'blue',
+              });
+            }
+          }
+        }
+      }
     }
     if (retryActive && retryHintSquare) {
       shapes.push({
@@ -1304,6 +1395,7 @@ export const ReviewApp: React.FC = () => {
     playBotFen,
     playBotThinking,
     playBotLastMove,
+    pluginHookTick,
   ]);
 
   const switchMode = (mode: ReviewMode, manualElo?: number) => {
@@ -1432,6 +1524,145 @@ export const ReviewApp: React.FC = () => {
     return mx;
   }, [report]);
   const currentMarkerX = report ? (plyIdx / Math.max(1, report.moves.length - 1)) * 400 : 0;
+
+  // Fire plugin onReviewLoaded listeners when a report loads
+  useEffect(() => {
+    if (!report) return;
+    const reg = (
+      window as unknown as {
+        __lichessClientReviewHooks?: {
+          loadListeners: Map<string, Array<(ctx: unknown) => void>>;
+        };
+      }
+    ).__lichessClientReviewHooks;
+    if (!reg) return;
+    const payload = {
+      gameId: report.gameId,
+      white: report.white.name,
+      black: report.black.name,
+      accuracyWhite: report.summaryWhite.accuracy,
+      accuracyBlack: report.summaryBlack.accuracy,
+      moveCount: report.moves.length,
+      speed: report.speed,
+    };
+    for (const listeners of reg.loadListeners.values()) {
+      for (const fn of listeners) {
+        try {
+          fn(payload);
+        } catch {
+          // ignore plugin listener error
+        }
+      }
+    }
+  }, [report?.gameId, pluginHookTick]);
+
+  // Compute active visual coach arrows & plugin Coach overrides + custom panel sections for current move
+  const {
+    effectiveCoachHeadline,
+    effectiveCoachExplanation,
+    pluginPanelSections,
+    activeVisualArrows,
+  } = useMemo(() => {
+    if (!currentMove) {
+      return {
+        effectiveCoachHeadline: '',
+        effectiveCoachExplanation: '',
+        pluginPanelSections: [] as Array<{ id: string; title: string; lines: string[]; accentColor?: string }>,
+        activeVisualArrows: [] as ReturnType<typeof buildVisualCoachArrows>,
+      };
+    }
+
+    const moveIsImprovable =
+      currentMove.classificationEffective === 'inaccuracy' ||
+      currentMove.classificationEffective === 'mistake' ||
+      currentMove.classificationEffective === 'miss' ||
+      currentMove.classificationEffective === 'blunder';
+
+    const arrows = buildVisualCoachArrows(currentMove, {
+      showBest: showBestArrow,
+      showWhy: showBestArrow,
+      showThreats: effectiveShowThreatArrows || moveIsImprovable,
+    });
+
+    let headline = currentMove.coachHeadline;
+    let explanation = currentMove.coachExplanation;
+    const sections: Array<{ id: string; title: string; lines: string[]; accentColor?: string }> = [];
+
+    const reg = (
+      window as unknown as {
+        __lichessClientReviewHooks?: {
+          modifiers: Map<
+            string,
+            {
+              modifyCoachNote?: (ctx: unknown) => { headline?: string; explanation?: string } | void;
+              addPanelSection?: (ctx: unknown) => { title: string; lines: string[]; accentColor?: string } | null | void;
+            }
+          >;
+          moveListeners: Map<string, Array<(ctx: unknown) => void>>;
+        };
+      }
+    ).__lichessClientReviewHooks;
+
+    if (reg) {
+      const hookCtx = {
+        ply: currentMove.ply,
+        moveNumber: currentMove.moveNumber,
+        color: currentMove.color,
+        san: currentMove.san,
+        uci: currentMove.uci,
+        classification: currentMove.classificationEffective,
+        bestMoveSan: currentMove.bestMoveSan,
+        bestMoveUci: currentMove.bestMoveUci,
+        headline,
+        explanation,
+        evalText: formatEvalBarText(currentMove),
+        fenBefore: currentMove.fenBefore,
+        fenAfter: currentMove.fenAfter,
+      };
+      for (const [pluginId, mod] of reg.modifiers.entries()) {
+        if (typeof mod?.modifyCoachNote === 'function') {
+          try {
+            const res = mod.modifyCoachNote({ ...hookCtx, headline, explanation });
+            if (res && typeof res.headline === 'string') headline = res.headline;
+            if (res && typeof res.explanation === 'string') explanation = res.explanation;
+          } catch {
+            // ignore plugin error
+          }
+        }
+        if (typeof mod?.addPanelSection === 'function') {
+          try {
+            const sec = mod.addPanelSection({ ...hookCtx, headline, explanation });
+            if (sec && typeof sec.title === 'string' && Array.isArray(sec.lines)) {
+              sections.push({
+                id: pluginId,
+                title: sec.title,
+                lines: sec.lines.map((l) => String(l)),
+                accentColor: sec.accentColor,
+              });
+            }
+          } catch {
+            // ignore plugin error
+          }
+        }
+      }
+      for (const listeners of reg.moveListeners.values()) {
+        for (const fn of listeners) {
+          try {
+            fn({ ...hookCtx, headline, explanation });
+          } catch {
+            // ignore plugin listener error
+          }
+        }
+      }
+    }
+
+    return {
+      effectiveCoachHeadline: headline,
+      effectiveCoachExplanation: explanation,
+      pluginPanelSections: sections,
+      activeVisualArrows: arrows,
+    };
+  }, [currentMove, showBestArrow, effectiveShowThreatArrows, pluginHookTick]);
 
   // Group moves into White/Black pairs for Lichess two-column notation table
   const moveRows = useMemo(() => {
@@ -1803,7 +2034,7 @@ export const ReviewApp: React.FC = () => {
                             {currentMove.moveNumber}
                             {currentMove.color === 'w' ? '.' : '...'} {currentMove.san}
                           </strong>
-                          <span className="mobile-coach-headline">{currentMove.coachHeadline}</span>
+                          <span className="mobile-coach-headline">{effectiveCoachHeadline}</span>
                         </span>
                         <div className="mobile-coach-meta">
                           <span className="coach-eval-pill">{formatEvalBarText(currentMove)}</span>
@@ -1820,7 +2051,7 @@ export const ReviewApp: React.FC = () => {
                         </div>
                       </div>
                       <p className="mobile-coach-text">
-                        {retryActive && retryFeedback ? retryFeedback : currentMove.coachExplanation}
+                        {retryActive && retryFeedback ? retryFeedback : effectiveCoachExplanation}
                       </p>
                       <div className="mobile-coach-actions">
                         <button
@@ -3209,7 +3440,7 @@ export const ReviewApp: React.FC = () => {
                                 {currentMove.moveNumber}
                                 {currentMove.color === 'w' ? '.' : '...'} {currentMove.san}
                               </span>
-                              <span>{currentMove.coachHeadline}</span>
+                              <span>{effectiveCoachHeadline}</span>
                             </h3>
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                               <span className="coach-eval-pill" title="Position evaluation after this move">
@@ -3264,7 +3495,57 @@ export const ReviewApp: React.FC = () => {
                             </div>
                           </div>
 
-                          <p className="coach-text">{currentMove.coachExplanation}</p>
+                          <p className="coach-text">{effectiveCoachExplanation}</p>
+
+                          {!retryActive && activeVisualArrows.length > 0 && (
+                            <div
+                              style={{
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                gap: 8,
+                                marginTop: 6,
+                                fontSize: 11,
+                                color: 'var(--li-muted)',
+                              }}
+                            >
+                              {activeVisualArrows.some((a) => a.brush === 'green') && (
+                                <span style={{ color: '#a4d96c' }}>● Green: Better move</span>
+                              )}
+                              {activeVisualArrows.some((a) => a.brush === 'blue') && (
+                                <span style={{ color: '#6cb4f5' }}>● Blue: Why / target</span>
+                              )}
+                              {activeVisualArrows.some((a) => a.brush === 'red') && (
+                                <span style={{ color: '#ff8a80' }}>● Red: Opponent threat</span>
+                              )}
+                              {activeVisualArrows.some((a) => a.brush === 'yellow') && (
+                                <span style={{ color: '#f7c631' }}>● Yellow: Free target</span>
+                              )}
+                            </div>
+                          )}
+
+                          {pluginPanelSections.map((sec) => (
+                            <div
+                              key={sec.id}
+                              style={{
+                                marginTop: 8,
+                                padding: '7px 9px',
+                                borderRadius: 4,
+                                background: 'var(--li-inset)',
+                                border: `1px solid ${sec.accentColor || 'var(--li-border)'}`,
+                                borderLeft: `3px solid ${sec.accentColor || '#81b64c'}`,
+                                fontSize: 12,
+                              }}
+                            >
+                              <div style={{ fontWeight: 700, color: 'var(--li-text-bright)', marginBottom: 3 }}>
+                                {sec.title}
+                              </div>
+                              {sec.lines.map((line, i) => (
+                                <div key={i} style={{ color: 'var(--li-text)', lineHeight: 1.35 }}>
+                                  {line}
+                                </div>
+                              ))}
+                            </div>
+                          ))}
 
                           {isImprovableMove && currentMove.refutationLineSan?.[0] && (
                             <p

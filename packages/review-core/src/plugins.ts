@@ -4,6 +4,7 @@ export type PluginPermission =
   | 'lichess-dom'
   | 'live-game-qol'
   | 'game-finished-hook'
+  | 'review-hook'
   | 'custom-page'
   | 'storage'
   | 'menu';
@@ -129,6 +130,7 @@ export const ALLOWED_PLUGIN_PERMISSIONS: readonly PluginPermission[] = [
   'lichess-dom',
   'live-game-qol',
   'game-finished-hook',
+  'review-hook',
   'custom-page',
   'storage',
   'menu',
@@ -150,6 +152,10 @@ export const PLUGIN_PERMISSION_META: Record<
   'game-finished-hook': {
     label: 'Finished Game Hook',
     description: 'React when a Lichess game ends or a past game is opened.',
+  },
+  'review-hook': {
+    label: 'Modify Built-in Game Review',
+    description: 'Customize Coach commentary, add custom board arrows, panel widgets, or theme tweaks inside Game Review.',
   },
   'custom-page': {
     label: 'In-App Page',

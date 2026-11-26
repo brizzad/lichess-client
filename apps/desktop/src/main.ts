@@ -242,9 +242,13 @@ function backToLichess(): void {
 async function syncLichessPluginInjections(): Promise<void> {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const currentUrl = mainWindow.webContents.getURL();
-  if (!currentUrl.startsWith(LICHESS_URL)) return;
+  const isLichess = currentUrl.startsWith(LICHESS_URL);
+  const isReviewPage = currentUrl.startsWith(`${REVIEW_SCHEME}://${REVIEW_HOST}/review.html`);
+  if (!isLichess && !isReviewPage) return;
 
-  const active = getPluginManager().getActiveLichessInjections();
+  const active = isLichess
+    ? getPluginManager().getActiveLichessInjections()
+    : getPluginManager().getActiveReviewInjections();
   const activeIds = new Set(active.map((a) => a.id));
 
   // Remove CSS for disabled/uninstalled plugins

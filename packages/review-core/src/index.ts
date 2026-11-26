@@ -16,3 +16,4 @@ export * from './uci.js';
 export * from './plugins.js';
 export * from './easyPluginApi.js';
 export * from './advancedInsights.js';
+export * from './coachArrows.js';

@@ -290,10 +290,26 @@ class MainActivity : AppCompatActivity() {
             text = "  Game Review"
             setTextColor(Color.parseColor("#ececec"))
             textSize = 15f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val pluginsBtn = Button(this).apply {
+            text = "Plugins"
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#c7f09b"))
+            setBackgroundColor(Color.parseColor("#2a3622"))
+            isAllCaps = false
+            minHeight = dp(32)
+            minimumHeight = dp(32)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            setOnClickListener {
+                reviewWebView.loadUrl("https://appassets.androidplatform.net/assets/review/plugins.html")
+            }
         }
 
         topBar.addView(backBtn)
         topBar.addView(titleView)
+        topBar.addView(pluginsBtn)
 
         reviewWebView = WebView(this).apply {
             layoutParams = LinearLayout.LayoutParams(

@@ -553,10 +553,20 @@ export class PluginManager {
   }
 
   getActiveLichessInjections(): ActiveLichessInjection[] {
+    return this.getActiveInjectionsForPermission('lichess-dom');
+  }
+
+  getActiveReviewInjections(): ActiveLichessInjection[] {
+    return this.getActiveInjectionsForPermission('review-hook');
+  }
+
+  private getActiveInjectionsForPermission(
+    permission: 'lichess-dom' | 'review-hook'
+  ): ActiveLichessInjection[] {
     const result: ActiveLichessInjection[] = [];
     for (const plugin of this.listPlugins()) {
       if (plugin.builtin || !plugin.enabled) continue;
-      if (!plugin.manifest.permissions.includes('lichess-dom')) continue;
+      if (!plugin.manifest.permissions.includes(permission)) continue;
       const entry = plugin.manifest.entry;
       if (!entry) continue;
 

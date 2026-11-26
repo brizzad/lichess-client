@@ -1,7 +1,7 @@
 export interface EasyScriptRecipe {
   id: string;
   title: string;
-  category: 'theme' | 'utility' | 'training';
+  category: 'analysis' | 'theme' | 'utility' | 'training';
   description: string;
   code: string;
 }
@@ -97,6 +97,30 @@ LC.onLowTime(15, ({ secondsLeft }) => {
 LC.onGameStart((game) => {
   LC.zenMode({ hideChat: true, hideRatings: true, dimSidebar: true });
   LC.toast('Live game started — Zen Mode active!', { duration: 2000 });
+});
+`,
+  },
+  {
+    id: 'custom-review-coach',
+    title: 'Customize Built-in Game Review Coach',
+    category: 'analysis',
+    description: 'Modifies the built-in Game Review Coach notes, adds custom board arrows, and displays a custom checklist card.',
+    code: `// Customize Built-in Game Review (works on Linux, Windows & Android!)
+LC.modifyReview({
+  modifyCoachNote: (ctx) => {
+    if (ctx.classification === 'blunder') {
+      return {
+        explanation: ctx.explanation + ' (Personal reminder: always check forcing checks & captures first!)',
+      };
+    }
+  },
+  addPanelSection: (ctx) => ({
+    title: 'My Review Checklist',
+    lines: [
+      'Move: ' + ctx.moveNumber + (ctx.color === 'w' ? '.' : '...') + ' ' + ctx.san,
+      'Best was: ' + ctx.bestMoveSan + ' (' + ctx.evalText + ')',
+    ],
+  }),
 });
 `,
   },
@@ -654,9 +678,136 @@ export function buildEasyPluginApiRuntimeScript(): string {
       return remove;
     }
 
-    return {
+    function getPlatform() {
+      const ua = (navigator.userAgent || '').toLowerCase();
+      const isAndroid = ua.includes('android') || new URLSearchParams(window.location.search).get('embed') === 'android';
+      const isWindows = ua.includes('windows');
+      const isMac = ua.includes('mac os') || ua.includes('macintosh');
+      const isLinux = ua.includes('linux') && !isAndroid;
+      const os = isAndroid ? 'android' : isWindows ? 'windows' : isMac ? 'macos' : isLinux ? 'linux' : 'web';
+      const isDesktop = Boolean(window.lichessReviewDesktop);
+      const isExtension = typeof chrome !== 'undefined' && Boolean(chrome.runtime && chrome.runtime.id);
+      return { os, isMobile: isAndroid || window.innerWidth <= 720, isDesktop, isExtension };
+    }
+
+    function removeKey(key) {
+      try { window.localStorage.removeItem(storagePrefix + String(key)); } catch {}
+    }
+
+    function getStorageAll() {
+      const out = {};
+      try {
+        for (let i = 0; i < window.localStorage.length; i++) {
+          const k = window.localStorage.key(i);
+          if (k && k.startsWith(storagePrefix)) {
+            out[k.slice(storagePrefix.length)] = JSON.parse(window.localStorage.getItem(k) || 'null');
+          }
+        }
+      } catch {}
+      return out;
+    }
+
+    function speak(text) {
+      try {
+        if (!('speechSynthesis' in window)) return;
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(String(text || ''));
+        window.speechSynthesis.speak(u);
+      } catch {}
+    }
+
+    async function copyText(text) {
+      try {
+        await navigator.clipboard.writeText(String(text || ''));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function overrideThemeVars(vars) {
+      if (!vars || typeof vars !== 'object') return () => {};
+      const lines = Object.entries(vars)
+        .filter(([k]) => String(k).startsWith('--'))
+        .map(([k, v]) => String(k) + ': ' + String(v) + ' !important;');
+      if (!lines.length) return () => {};
+      return addCSS(':root { ' + lines.join(' ') + ' }');
+    }
+
+    // Built-in Game Review modification registry (consumed live by ReviewApp on Linux, Windows & Android!)
+    function ensureReviewRegistry() {
+      window.__lichessClientReviewHooks = window.__lichessClientReviewHooks || {
+        modifiers: new Map(),
+        moveListeners: new Map(),
+        loadListeners: new Map(),
+        customArrows: new Map(),
+        notifyChanged: null,
+      };
+      return window.__lichessClientReviewHooks;
+    }
+
+    function triggerReviewRefresh() {
+      const reg = ensureReviewRegistry();
+      if (typeof reg.notifyChanged === 'function') {
+        try { reg.notifyChanged(); } catch {}
+      }
+    }
+
+    function modifyReview(hooks) {
+      const reg = ensureReviewRegistry();
+      reg.modifiers.set(pluginId, hooks || {});
+      triggerReviewRefresh();
+      const remove = () => {
+        reg.modifiers.delete(pluginId);
+        triggerReviewRefresh();
+      };
+      registerCleanup(pluginId, remove);
+      return remove;
+    }
+
+    function onReviewMove(handler) {
+      const reg = ensureReviewRegistry();
+      if (!reg.moveListeners.has(pluginId)) reg.moveListeners.set(pluginId, []);
+      reg.moveListeners.get(pluginId).push(handler);
+      const remove = () => {
+        const arr = reg.moveListeners.get(pluginId) || [];
+        reg.moveListeners.set(pluginId, arr.filter((fn) => fn !== handler));
+      };
+      registerCleanup(pluginId, remove);
+      return remove;
+    }
+
+    function onReviewLoaded(handler) {
+      const reg = ensureReviewRegistry();
+      if (!reg.loadListeners.has(pluginId)) reg.loadListeners.set(pluginId, []);
+      reg.loadListeners.get(pluginId).push(handler);
+      const remove = () => {
+        const arr = reg.loadListeners.get(pluginId) || [];
+        reg.loadListeners.set(pluginId, arr.filter((fn) => fn !== handler));
+      };
+      registerCleanup(pluginId, remove);
+      return remove;
+    }
+
+    function drawArrow(orig, dest, brush) {
+      const reg = ensureReviewRegistry();
+      const list = reg.customArrows.get(pluginId) || [];
+      list.push({ orig: String(orig), dest: dest ? String(dest) : undefined, brush: brush || 'blue' });
+      reg.customArrows.set(pluginId, list);
+      triggerReviewRefresh();
+    }
+
+    function clearArrows() {
+      const reg = ensureReviewRegistry();
+      reg.customArrows.delete(pluginId);
+      triggerReviewRefresh();
+    }
+
+    const api = {
       pluginId,
+      getPlatform,
       addCSS,
+      overrideThemeVars,
       setBackground,
       setAccentColor,
       setBoardStyle,
@@ -676,10 +827,84 @@ export function buildEasyPluginApiRuntimeScript(): string {
       onElement,
       getGameInfo,
       playTone,
+      speak,
+      copyText,
       save,
       load,
+      remove: removeKey,
+      getStorageAll,
       prompt: showPromptModal,
+      modifyReview,
+      onReviewMove,
+      onReviewLoaded,
+      drawArrow,
+      clearArrows,
     };
+
+    // Expose structured Standard Programming SDK facade alongside Easy API
+    window.LichessClientSDK = window.LichessClientSDK || {
+      definePlugin: (manifest, setup) => {
+        try {
+          const id = (manifest && manifest.id) || pluginId;
+          const pApi = window.__lichessClientCreateEasyApi(id);
+          const ctx = {
+            manifest,
+            platform: pApi.getPlatform(),
+            ui: {
+              addCSS: pApi.addCSS,
+              overrideThemeVars: pApi.overrideThemeVars,
+              setBackground: pApi.setBackground,
+              setAccentColor: pApi.setAccentColor,
+              setBoardStyle: pApi.setBoardStyle,
+              hide: pApi.hide,
+              zenMode: pApi.zenMode,
+              toast: pApi.toast,
+              showBanner: pApi.showBanner,
+              addButton: pApi.addButton,
+              addGameButton: pApi.addGameButton,
+              addPostGameButton: pApi.addPostGameButton,
+              prompt: pApi.prompt,
+              onShortcut: pApi.onShortcut,
+            },
+            lichess: {
+              onPage: pApi.onPage,
+              onGameStart: pApi.onGameStart,
+              onGameFinished: pApi.onGameFinished,
+              onMove: pApi.onMove,
+              onLowTime: pApi.onLowTime,
+              onElement: pApi.onElement,
+              getGameInfo: pApi.getGameInfo,
+            },
+            review: {
+              modify: pApi.modifyReview,
+              onMove: pApi.onReviewMove,
+              onLoaded: pApi.onReviewLoaded,
+              drawArrow: pApi.drawArrow,
+              clearArrows: pApi.clearArrows,
+            },
+            storage: {
+              get: pApi.load,
+              set: pApi.save,
+              remove: pApi.remove,
+              all: pApi.getStorageAll,
+            },
+            audio: {
+              playTone: pApi.playTone,
+              speak: pApi.speak,
+            },
+            clipboard: {
+              copy: pApi.copyText,
+            },
+          };
+          const teardown = typeof setup === 'function' ? setup(ctx) : undefined;
+          if (typeof teardown === 'function') registerCleanup(id, teardown);
+        } catch (err) {
+          console.error('[LichessClientSDK]', err);
+        }
+      },
+    };
+
+    return api;
   };
 })();`;
 }
