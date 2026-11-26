@@ -1,6 +1,6 @@
 {
   "name": "lichessreview",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "private": true,
   "description": "Free, zero-server-cost Chess.com-style Game Review for Lichess (PC + Android) with Elo-Reasonable Coach mode",
   "workspaces": [

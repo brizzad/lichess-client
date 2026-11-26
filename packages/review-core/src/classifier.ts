@@ -258,6 +258,7 @@ export function classifyMove(input: ClassifyMoveInput): ClassificationOutput {
     // never mislabel a blunder/mistake as "Best Move".
     const isBestMove = (playedUci === bestUci && epLoss <= 0.04) || epLoss <= 0.005;
     const hasSacrifice = motifs.some((m) => m.motif === 'sacrifice');
+    const hasForcedStalemate = motifs.some((m) => m.motif === 'forced_stalemate');
     const hasOnlyMove = motifs.some((m) => m.motif === 'only_move');
     const missedM1 = motifs.some((m) => m.motif === 'missed_mate_in_1');
 
@@ -267,14 +268,14 @@ export function classifyMove(input: ClassifyMoveInput): ClassificationOutput {
 
     if (
       isBestMove &&
-      hasSacrifice &&
-      ply > 8 &&
-      winPctAfter >= 45 &&
-      winPctBefore <= 85 &&
-      routineCtx?.kind !== 'recapture'
+      ((hasSacrifice && ply > 8 && winPctAfter >= 45 && winPctBefore <= 85 && routineCtx?.kind !== 'recapture') ||
+        (hasForcedStalemate && (hasSacrifice || gapToSecond >= 15)))
     ) {
       classic = 'brilliant';
-    } else if (isBestMove && !routineCtx && (hasOnlyMove || gapToSecond >= 18) && winPctBefore <= 90) {
+    } else if (
+      isBestMove &&
+      (hasForcedStalemate || (!routineCtx && (hasOnlyMove || gapToSecond >= 18) && winPctBefore <= 90))
+    ) {
       classic = 'great';
     } else if (isBestMove) {
       classic = 'best';

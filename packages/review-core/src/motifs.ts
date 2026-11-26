@@ -296,6 +296,60 @@ function detectPinOrSkewer(
 }
 
 
+function findImmediateStalemateMove(
+  chess: Chess,
+  preferTargetSq?: Square
+): { san: string; isCapture: boolean } | null {
+  try {
+    const moves = chess.moves({ verbose: true });
+    // First prioritize captures on preferTargetSq (classic desperado / Rosen trap bait!)
+    const ordered = [
+      ...moves.filter((m) => m.captured && preferTargetSq && m.to === preferTargetSq),
+      ...moves.filter((m) => m.captured && (!preferTargetSq || m.to !== preferTargetSq)),
+    ];
+    for (const m of ordered) {
+      const sim = new Chess(chess.fen());
+      sim.move(m);
+      if (sim.isStalemate()) {
+        return { san: m.san, isCapture: Boolean(m.captured) };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function pvEndsInStalemate(fen: string, pv: string[], maxPlies = 6): boolean {
+  if (!pv || pv.length === 0) return false;
+  try {
+    const sim = new Chess(fen);
+    for (const uci of pv.slice(0, maxPlies)) {
+      if (!uci || uci.length < 4) break;
+      const m = sim.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        promotion: uci.length > 4 ? (uci[4] as PieceSymbol) : undefined,
+      });
+      if (!m) break;
+      if (sim.isStalemate()) return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+function countNonKingPieces(chess: Chess, color: Color): number {
+  let n = 0;
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (sq && sq.color === color && sq.type !== 'k' && sq.type !== 'p') n++;
+    }
+  }
+  return n;
+}
+
 export function materialBalance(fen: string, mover: Color): number {
   const chess = new Chess(fen);
   let score = 0;
@@ -423,7 +477,16 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
     });
   }
 
-  // 1b. Stalemate blunder & throwing a winning position into a 0.00 draw
+  // 1b. Stalemate blunder, throwing a win to 0.00 draw, forced stalemate saves & Rosen-style stalemate traps
+  const matBalBefore = materialBalance(fenBefore, mover);
+  const toSqEarly = playedUci.slice(2, 4) as Square;
+  const movedPieceEarly = afterChess.get(toSqEarly);
+  const isDrawEvalAfter =
+    bestLineAfter?.scoreCp === 0 &&
+    bestLineAfter?.mate === undefined &&
+    winAfterAll >= 46 &&
+    winAfterAll <= 54;
+
   if (afterChess.isStalemate() && winBeforeAll >= 70) {
     motifs.push({
       motif: 'stalemate_blunder',
@@ -432,14 +495,83 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
   } else if (
     !playedIsBest &&
     winBeforeAll >= 80 &&
-    winAfterAll >= 46 &&
-    winAfterAll <= 54 &&
-    bestLineAfter?.scoreCp === 0 &&
-    bestLineAfter?.mate === undefined
+    isDrawEvalAfter
   ) {
     motifs.push({
       motif: 'threw_win_to_draw',
       isFundamental: true,
+    });
+  }
+
+  // Forced stalemate resource (desperado sacrifice / forced stalemate saving a losing endgame!)
+  const oppStalemateCaptureAfter = findImmediateStalemateMove(afterChess, toSqEarly);
+  const pvStalemateAfter = isDrawEvalAfter && pvEndsInStalemate(fenAfter, bestLineAfter?.pv ?? [], 6);
+  if (
+    matBalBefore <= -3 &&
+    isDrawEvalAfter &&
+    (oppStalemateCaptureAfter !== null || pvStalemateAfter)
+  ) {
+    motifs.push({
+      motif: 'forced_stalemate',
+      piece: movedPieceEarly ? PIECE_NAME[movedPieceEarly.type] : undefined,
+      square: toSqEarly,
+      targetPiece: oppStalemateCaptureAfter?.san,
+      isFundamental: true,
+    });
+  } else if (
+    !playedIsBest &&
+    matBalBefore <= -3 &&
+    winAfterAll <= 25 &&
+    bestLineBefore?.scoreCp === 0 &&
+    bestLineBefore?.mate === undefined &&
+    bestUci &&
+    bestUci.length >= 4
+  ) {
+    // Missed forced stalemate save!
+    try {
+      const simBest = new Chess(fenBefore);
+      const bTo = bestUci.slice(2, 4) as Square;
+      const bMv = simBest.move({
+        from: bestUci.slice(0, 2),
+        to: bTo,
+        promotion: bestUci.length > 4 ? (bestUci[4] as PieceSymbol) : undefined,
+      });
+      if (
+        bMv &&
+        (findImmediateStalemateMove(simBest, bTo) !== null ||
+          pvEndsInStalemate(fenBefore, bestLineBefore?.pv ?? [], 6))
+      ) {
+        motifs.push({
+          motif: 'missed_stalemate',
+          piece: PIECE_NAME[bMv.piece],
+          square: bTo,
+          isFundamental: true,
+        });
+      }
+    } catch {
+      // ignore
+    }
+  } else if (
+    matBalBefore <= -3 &&
+    winBeforeAll <= 22 &&
+    winAfterAll <= 25 &&
+    !afterChess.isCheckmate() &&
+    countNonKingPieces(afterChess, mover) <= 1 &&
+    (oppStalemateCaptureAfter !== null ||
+      (movedPieceEarly?.type === 'k' &&
+        matBalBefore <= -5 &&
+        countNonKingPieces(afterChess, mover) === 0 &&
+        ['a1', 'h1', 'a8', 'h8'].includes(toSqEarly) &&
+        !['a1', 'h1', 'a8', 'h8'].includes(playedUci.slice(0, 2))))
+  ) {
+    // Practical stalemate trap (e.g., Eric Rosen trap / swindle in a losing endgame):
+    // Either a greedy capture immediately stalemates, or the lone king tucks into the corner to fish for stalemate!
+    motifs.push({
+      motif: 'stalemate_trap',
+      piece: movedPieceEarly ? PIECE_NAME[movedPieceEarly.type] : undefined,
+      square: toSqEarly,
+      targetPiece: oppStalemateCaptureAfter?.san,
+      isFundamental: false,
     });
   }
 

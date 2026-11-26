@@ -763,6 +763,9 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
   const missedMN = motifs.find((m) => m.motif === 'missed_mate_in_n');
   const stalemateBlunder = motifs.find((m) => m.motif === 'stalemate_blunder');
   const threwWinToDraw = motifs.find((m) => m.motif === 'threw_win_to_draw');
+  const forcedStalemate = motifs.find((m) => m.motif === 'forced_stalemate');
+  const missedStalemate = motifs.find((m) => m.motif === 'missed_stalemate');
+  const stalemateTrap = motifs.find((m) => m.motif === 'stalemate_trap');
   const doubledPawns = motifs.find((m) => m.motif === 'doubled_pawns_forced');
   const isolatedPawn = motifs.find((m) => m.motif === 'isolated_pawn_forced');
   const defensivePawnWall = motifs.find((m) => m.motif === 'defensive_pawn_wall');
@@ -865,6 +868,16 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
       explanation: isSimple
         ? `${san} was the only legal move.${clockSuffix}`
         : `${san} is forced — it was ${p.poss} only legal move in this position.${clockSuffix}`,
+    };
+  }
+  if (forcedStalemate) {
+    const isBrilliantSave = classificationEffective === 'brilliant';
+    const captureHint = forcedStalemate.targetPiece
+      ? ` If ${p.oppSubj} captures with ${forcedStalemate.targetPiece}, it's instant stalemate!`
+      : '';
+    return {
+      headline: isBrilliantSave ? 'Brilliant Forced Stalemate!!' : 'Forced Stalemate!',
+      explanation: `${san} is a ${isBrilliantSave ? 'brilliant ' : ''}stalemate resource that saves a losing endgame!${captureHint}${clockSuffix}`,
     };
   }
   if (classificationEffective === 'brilliant') {
@@ -970,6 +983,21 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     return {
       headline: 'Threw Away Win (Allows Draw)',
       explanation: `${san} lets a winning position slip into a draw (0.00)! ${bestMoveSan} kept the winning advantage${bestBenefit}.${clockSuffix}`,
+    };
+  }
+  if (missedStalemate && isNegativeMove) {
+    return {
+      headline: 'Missed Stalemate Save!',
+      explanation: `${san} misses a miraculous stalemate resource in a losing endgame! ${bestMoveSan} saved the game by forcing stalemate.${clockSuffix}`,
+    };
+  }
+  if (stalemateTrap && !isNegativeMove) {
+    const trapMove = stalemateTrap.targetPiece;
+    return {
+      headline: 'Sneaky Stalemate Trap!',
+      explanation: trapMove
+        ? `Clever stalemate swindle with ${san}! Even in a losing endgame, if ${p.oppSubj} gets greedy and plays ${trapMove}, it's instant stalemate (classic Rosen-trap style trickery)!${clockSuffix}`
+        : `Smart practical try with ${san} in a losing endgame — setting up a stalemate trap forces ${p.oppSubj} to stay sharp!${clockSuffix}`,
     };
   }
   if (isNegativeMove && walkedIntoM1) {

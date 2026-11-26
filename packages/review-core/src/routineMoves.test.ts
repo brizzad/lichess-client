@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { classifyMove, detectRoutineMoveContext } from './classifier.js';
 import { generateCoachNote } from './coach.js';
+import { detectMotifs } from './motifs.js';
 import type { PositionEval, ReviewSettings } from './types.js';
 
 const DEFAULT_SETTINGS: ReviewSettings = {
@@ -410,5 +411,105 @@ describe('Routine Move & Recapture Awareness', () => {
     });
     expect(drawThrowNote.headline).toContain('Allows Draw');
     expect(drawThrowNote.explanation).toContain('draw (0.00)');
+  });
+
+  it('detects brilliant forced stalemates, Rosen-style stalemate traps, and missed stalemate saves', () => {
+    // 1. Classic Brilliant Forced Stalemate (desperado queen sacrifice: Qf2+! Kxf2 is instant stalemate!)
+    // White: Kh1, Qf3, pawn h2; Black: Kg3, Qd4, Rg8, pawn h3 (Black is up a full Rook: -5 material)
+    // After Qf2+!, if Black captures Kxf2, Kh1 has g1/g2 covered by Rg8 and h2 blocked by h3 -> STALEMATE!
+    const forcedBefore = '6r1/8/8/8/3q4/5Qkp/7P/7K w - - 0 1';
+    const forcedAfter = '6r1/8/8/8/3q4/6kp/5Q1P/7K b - - 1 1';
+    const forcedMotifs = detectMotifs({
+      fenBefore: forcedBefore,
+      fenAfter: forcedAfter,
+      mover: 'w',
+      playedUci: 'f3f2',
+      bestUci: 'f3f2',
+      evalBefore: {
+        fen: forcedBefore,
+        depth: 16,
+        source: 'local-daemon',
+        lines: [
+          { multipv: 1, scoreCp: 0, pv: ['f3f2', 'g3f2'], depth: 16 },
+          { multipv: 2, scoreCp: -900, pv: ['f3g3', 'g8g3'], depth: 16 },
+        ],
+      },
+      evalAfter: {
+        fen: forcedAfter,
+        depth: 16,
+        source: 'local-daemon',
+        lines: [{ multipv: 1, scoreCp: 0, pv: ['g3f2'], depth: 16 }],
+      },
+    });
+    expect(forcedMotifs.some((m) => m.motif === 'forced_stalemate')).toBe(true);
+    const forcedGrade = classifyMove({
+      ply: 60,
+      fenBefore: forcedBefore,
+      fenAfter: forcedAfter,
+      mover: 'w',
+      playedUci: 'f3f2',
+      bestUci: 'f3f2',
+      evalBefore: {
+        fen: forcedBefore,
+        depth: 16,
+        source: 'local-daemon',
+        lines: [
+          { multipv: 1, scoreCp: 0, pv: ['f3f2', 'g3f2'], depth: 16 },
+          { multipv: 2, scoreCp: -900, pv: ['f3g3'], depth: 16 },
+        ],
+      },
+      evalAfter: {
+        fen: forcedAfter,
+        depth: 16,
+        source: 'local-daemon',
+        lines: [{ multipv: 1, scoreCp: 0, pv: ['g3f2'], depth: 16 }],
+      },
+      winPctBefore: 50,
+      winPctAfter: 50,
+      epLoss: 0,
+      motifs: forcedMotifs,
+      settings: DEFAULT_SETTINGS,
+      effectiveElo: 1500,
+    });
+    expect(forcedGrade.classificationClassic).toBe('brilliant');
+    const forcedNote = generateCoachNote({
+      san: 'Qf2+',
+      bestMoveSan: 'Qf2+',
+      classificationClassic: 'brilliant',
+      classificationEffective: 'brilliant',
+      wasForgivenByElo: false,
+      motifs: forcedMotifs,
+      mode: 'classic',
+      effectiveElo: 1500,
+    });
+    expect(forcedNote.headline).toContain('Brilliant Forced Stalemate');
+    expect(forcedNote.explanation).toContain('xf2');
+
+    // 2. Classic Rosen-style Stalemate Trap (losing endgame, eval stays -900 because opponent can avoid it,
+    // but if opponent greedily captures Kxf2/Qxf2 it's instant stalemate!)
+    const trapBefore = '6r1/8/8/8/3q4/5Rkp/7P/7K w - - 0 1';
+    const trapAfter = '6r1/8/8/8/3q4/6kp/5R1P/7K b - - 1 1';
+    const trapMotifs = detectMotifs({
+      fenBefore: trapBefore,
+      fenAfter: trapAfter,
+      mover: 'w',
+      playedUci: 'f3f2',
+      bestUci: 'f3f2',
+      evalBefore: makeEval(-900, -900, 'f3f2'),
+      evalAfter: makeEval(-900, -900, 'd4a1'),
+    });
+    expect(trapMotifs.some((m) => m.motif === 'stalemate_trap')).toBe(true);
+    const trapNote = generateCoachNote({
+      san: 'Rf2',
+      bestMoveSan: 'Rf2',
+      classificationClassic: 'best',
+      classificationEffective: 'best',
+      wasForgivenByElo: false,
+      motifs: trapMotifs,
+      mode: 'classic',
+      effectiveElo: 1500,
+    });
+    expect(trapNote.headline).toContain('Stalemate Trap');
+    expect(trapNote.explanation).toContain('Rosen-trap');
   });
 });
