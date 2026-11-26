@@ -9,7 +9,9 @@ import {
   buildPluginSubmissionIssueUrl,
   createDefaultBuiltinPlugins,
   slugifyPluginId,
+  validateLccPackage,
   validatePluginManifest,
+  type ExplanationStyle,
   type InstalledPlugin,
   type LccAccount,
   type PluginCategory,
@@ -17,13 +19,14 @@ import {
   type PluginRegistry,
   type PluginRegistryEntry,
   type PluginSubmissionInput,
+  type ReviewMode,
 } from '@lichessreview/review-core';
 import { IconCheck, IconCopy, IconKnight, IconRefresh, IconSliders, IconStar } from '../components/Icons';
 
 interface DesktopBridge {
   backToLichess?: () => void;
   openReview?: (gameId?: string) => void;
-  openPlugins?: (tab?: 'installed' | 'directory' | 'submit') => void;
+  openPlugins?: (tab?: 'installed' | 'directory' | 'submit' | 'settings') => void;
   openPluginPage?: (pluginId: string) => void;
 }
 
@@ -51,16 +54,92 @@ interface DesktopPluginsBridge {
   onPluginsChanged?: (cb: (plugins: InstalledPlugin[]) => void) => () => void;
 }
 
+interface AndroidPluginsBridge {
+  syncActiveInjections?: (payloadJson: string) => void;
+}
+
 declare global {
   interface Window {
     lichessReviewDesktop?: DesktopBridge;
     lichessClientPlugins?: DesktopPluginsBridge;
+    LichessClientPluginsAndroid?: AndroidPluginsBridge;
   }
 }
 
+type ActiveSection = 'plugins' | 'settings';
 type ActiveTab = 'installed' | 'directory' | 'submit';
 
 const FALLBACK_STORAGE_KEY = 'lichessclient.gameReviewEnabled';
+const CLIENT_SETTINGS_STORAGE_KEY = 'lichessclient.settings.v1';
+const LOCAL_IMPORTED_PLUGINS_KEY = 'lichessclient.importedPlugins.v1';
+
+interface LocalStoredPlugin {
+  plugin: InstalledPlugin;
+  files: Record<string, string>;
+}
+
+function loadLocalStoredPlugins(): LocalStoredPlugin[] {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_IMPORTED_PLUGINS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is LocalStoredPlugin =>
+        Boolean(item) &&
+        Boolean(item.plugin?.manifest?.id) &&
+        typeof item.files === 'object' &&
+        item.files !== null
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalStoredPlugins(items: LocalStoredPlugin[]): void {
+  try {
+    window.localStorage.setItem(LOCAL_IMPORTED_PLUGINS_KEY, JSON.stringify(items));
+  } catch {
+    // ignore storage quota errors
+  }
+  // Sync active CSS/script injections to Android WebView if running inside the APK
+  try {
+    const active = items
+      .filter((item) => item.plugin.enabled)
+      .map((item) => {
+        const entry = item.plugin.manifest.entry;
+        return {
+          id: item.plugin.manifest.id,
+          css: entry?.css ? item.files[entry.css] : undefined,
+          script: entry?.script ? item.files[entry.script] : undefined,
+        };
+      })
+      .filter((x) => Boolean(x.css || x.script));
+    window.LichessClientPluginsAndroid?.syncActiveInjections?.(JSON.stringify(active));
+  } catch {
+    // ignore bridge errors
+  }
+}
+
+interface ClientSettings {
+  reviewMode: ReviewMode;
+  explanationStyle: ExplanationStyle;
+  autoOpenReview: boolean;
+}
+
+const DEFAULT_CLIENT_SETTINGS: ClientSettings = {
+  reviewMode: 'classic',
+  explanationStyle: 'detailed',
+  autoOpenReview: false,
+};
+
+function readInitialSection(): ActiveSection {
+  const params = new URLSearchParams(window.location.search);
+  const s = params.get('section');
+  const t = params.get('tab');
+  if (s === 'settings' || t === 'settings') return 'settings';
+  return 'plugins';
+}
 
 function readInitialTab(): ActiveTab {
   const params = new URLSearchParams(window.location.search);
@@ -83,7 +162,10 @@ export const PluginsApp: React.FC = () => {
   const bridge = typeof window !== 'undefined' ? window.lichessClientPlugins : undefined;
   const isDesktop = Boolean(bridge);
 
+  const [activeSection, setActiveSection] = useState<ActiveSection>(readInitialSection);
   const [activeTab, setActiveTab] = useState<ActiveTab>(readInitialTab);
+  const [clientSettings, setClientSettings] = useState<ClientSettings>(DEFAULT_CLIENT_SETTINGS);
+  const [settingsSaved, setSettingsSaved] = useState(false);
   const [plugins, setPlugins] = useState<InstalledPlugin[]>(() => createDefaultBuiltinPlugins());
   const [lccAccount, setLccAccount] = useState<LccAccount | null>(null);
   const [signingInLcc, setSigningInLcc] = useState(false);
@@ -113,6 +195,7 @@ export const PluginsApp: React.FC = () => {
   const [easyScriptCode, setEasyScriptCode] = useState(EASY_SCRIPT_RECIPES[0].code);
   const [copiedManifest, setCopiedManifest] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pluginFileImportRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (bridge) {
@@ -135,24 +218,24 @@ export const PluginsApp: React.FC = () => {
       };
     }
 
-    // Browser extension / web fallback for built-in Game Review toggle
+    // Browser extension / mobile / web fallback: built-in Game Review + file-imported local plugins
+    const localStored = loadLocalStoredPlugins();
     if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
       chrome.storage.sync.get(['gameReviewEnabled'], (res) => {
         const enabled = res.gameReviewEnabled !== false;
-        setPlugins(
-          createDefaultBuiltinPlugins().map((p) =>
-            p.manifest.id === GAME_REVIEW_PLUGIN_ID ? { ...p, enabled } : p
-          )
+        const builtins = createDefaultBuiltinPlugins().map((p) =>
+          p.manifest.id === GAME_REVIEW_PLUGIN_ID ? { ...p, enabled } : p
         );
+        setPlugins([...builtins, ...localStored.map((x) => x.plugin)]);
       });
     } else {
       const saved = window.localStorage.getItem(FALLBACK_STORAGE_KEY);
       const enabled = saved !== 'false';
-      setPlugins(
-        createDefaultBuiltinPlugins().map((p) =>
-          p.manifest.id === GAME_REVIEW_PLUGIN_ID ? { ...p, enabled } : p
-        )
+      const builtins = createDefaultBuiltinPlugins().map((p) =>
+        p.manifest.id === GAME_REVIEW_PLUGIN_ID ? { ...p, enabled } : p
       );
+      setPlugins([...builtins, ...localStored.map((x) => x.plugin)]);
+      saveLocalStoredPlugins(localStored);
     }
   }, [bridge]);
 
@@ -181,10 +264,72 @@ export const PluginsApp: React.FC = () => {
   };
 
   useEffect(() => {
-    if (activeTab === 'directory' && !registry) {
+    if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
+      chrome.storage.sync.get(['mode', 'explanationStyle', 'autoOpen'], (res) => {
+        setClientSettings({
+          reviewMode:
+            res.mode === 'classic' || res.mode === 'elo-auto' || res.mode === 'elo-manual'
+              ? res.mode
+              : DEFAULT_CLIENT_SETTINGS.reviewMode,
+          explanationStyle:
+            res.explanationStyle === 'detailed' || res.explanationStyle === 'simple'
+              ? res.explanationStyle
+              : DEFAULT_CLIENT_SETTINGS.explanationStyle,
+          autoOpenReview: Boolean(res.autoOpen),
+        });
+      });
+    } else {
+      try {
+        const raw = window.localStorage.getItem(CLIENT_SETTINGS_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<ClientSettings>;
+          setClientSettings({
+            reviewMode:
+              parsed.reviewMode === 'classic' ||
+              parsed.reviewMode === 'elo-auto' ||
+              parsed.reviewMode === 'elo-manual'
+                ? parsed.reviewMode
+                : DEFAULT_CLIENT_SETTINGS.reviewMode,
+            explanationStyle:
+              parsed.explanationStyle === 'detailed' || parsed.explanationStyle === 'simple'
+                ? parsed.explanationStyle
+                : DEFAULT_CLIENT_SETTINGS.explanationStyle,
+            autoOpenReview: Boolean(parsed.autoOpenReview),
+          });
+        }
+      } catch {
+        // ignore invalid localStorage data
+      }
+    }
+  }, []);
+
+  const updateClientSettings = (patch: Partial<ClientSettings>) => {
+    setClientSettings((prev) => {
+      const next = { ...prev, ...patch };
+      if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
+        chrome.storage.sync.set({
+          mode: next.reviewMode,
+          explanationStyle: next.explanationStyle,
+          autoOpen: next.autoOpenReview,
+        });
+      } else {
+        try {
+          window.localStorage.setItem(CLIENT_SETTINGS_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+      return next;
+    });
+    setSettingsSaved(true);
+    window.setTimeout(() => setSettingsSaved(false), 1600);
+  };
+
+  useEffect(() => {
+    if (activeSection === 'plugins' && activeTab === 'directory' && !registry) {
       void loadRegistry(true);
     }
-  }, [activeTab, registry]);
+  }, [activeSection, activeTab, registry]);
 
   const installedIds = useMemo(() => new Set(plugins.map((p) => p.manifest.id)), [plugins]);
 
@@ -198,10 +343,19 @@ export const PluginsApp: React.FC = () => {
         setPlugins((prev) =>
           prev.map((p) => (p.manifest.id === plugin.manifest.id ? { ...p, enabled: nextEnabled } : p))
         );
-        if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
-          chrome.storage.sync.set({ gameReviewEnabled: nextEnabled });
+        if (plugin.manifest.id === GAME_REVIEW_PLUGIN_ID) {
+          if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
+            chrome.storage.sync.set({ gameReviewEnabled: nextEnabled });
+          } else {
+            window.localStorage.setItem(FALLBACK_STORAGE_KEY, String(nextEnabled));
+          }
         } else {
-          window.localStorage.setItem(FALLBACK_STORAGE_KEY, String(nextEnabled));
+          const updatedLocal = loadLocalStoredPlugins().map((item) =>
+            item.plugin.manifest.id === plugin.manifest.id
+              ? { ...item, plugin: { ...item.plugin, enabled: nextEnabled } }
+              : item
+          );
+          saveLocalStoredPlugins(updatedLocal);
         }
       }
       setBanner({
@@ -235,7 +389,10 @@ export const PluginsApp: React.FC = () => {
   };
 
   const handleImportLcc = async () => {
-    if (!bridge) return;
+    if (!bridge) {
+      pluginFileImportRef.current?.click();
+      return;
+    }
     setBusyId('__lcc__');
     try {
       const res = await bridge.importLcc();
@@ -249,6 +406,93 @@ export const PluginsApp: React.FC = () => {
     } finally {
       setBusyId(null);
     }
+  };
+
+  const handleImportPluginFileWeb = (ev: React.ChangeEvent<HTMLInputElement>) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as Record<string, unknown>;
+        let installedPlugin: InstalledPlugin;
+        let files: Record<string, string> = {};
+
+        if (parsed.format === 'lcc-plugin') {
+          const check = validateLccPackage(parsed);
+          if (!check.valid || !check.pkg) {
+            setBanner({
+              kind: 'error',
+              text: `Invalid .lcc plugin file: ${check.errors[0] || 'validation failed.'}`,
+            });
+            return;
+          }
+          if (check.pkg.manifest.id === GAME_REVIEW_PLUGIN_ID) {
+            setBanner({
+              kind: 'error',
+              text: `"${GAME_REVIEW_PLUGIN_ID}" is reserved for the built-in Game Review plugin.`,
+            });
+            return;
+          }
+          files = check.pkg.files;
+          installedPlugin = {
+            manifest: check.pkg.manifest,
+            enabled: true,
+            builtin: false,
+            installedAt: new Date().toISOString(),
+            source: 'local',
+          };
+        } else {
+          const check = validatePluginManifest(parsed);
+          if (!check.valid || !check.manifest) {
+            setBanner({
+              kind: 'error',
+              text: `Could not import "${file.name}": ${check.errors[0] || 'expected a .lcc plugin file or manifest.json.'}`,
+            });
+            return;
+          }
+          if (check.manifest.id === GAME_REVIEW_PLUGIN_ID) {
+            setBanner({
+              kind: 'error',
+              text: `"${GAME_REVIEW_PLUGIN_ID}" is reserved for the built-in Game Review plugin.`,
+            });
+            return;
+          }
+          installedPlugin = {
+            manifest: check.manifest,
+            enabled: true,
+            builtin: false,
+            installedAt: new Date().toISOString(),
+            source: 'local',
+          };
+        }
+
+        const existing = loadLocalStoredPlugins().filter(
+          (item) => item.plugin.manifest.id !== installedPlugin.manifest.id
+        );
+        const nextLocal = [...existing, { plugin: installedPlugin, files }];
+        saveLocalStoredPlugins(nextLocal);
+
+        setPlugins((prev) => {
+          const builtins = prev.filter((p) => p.builtin);
+          return [...builtins, ...nextLocal.map((x) => x.plugin)];
+        });
+        setActiveSection('plugins');
+        setActiveTab('installed');
+        setBanner({
+          kind: 'success',
+          text: `Imported "${installedPlugin.manifest.name}" v${installedPlugin.manifest.version} and enabled it!`,
+        });
+      } catch {
+        setBanner({
+          kind: 'error',
+          text: `"${file.name}" is not a valid .lcc or JSON plugin file.`,
+        });
+      }
+    };
+    reader.readAsText(file);
   };
 
   const handleExportLcc = async (plugin: InstalledPlugin) => {
@@ -337,16 +581,25 @@ export const PluginsApp: React.FC = () => {
   };
 
   const handleUninstall = async (plugin: InstalledPlugin) => {
-    if (!bridge || plugin.builtin) return;
+    if (plugin.builtin) return;
     if (!window.confirm(`Uninstall "${plugin.manifest.name}"?`)) return;
     setBusyId(plugin.manifest.id);
     try {
-      const res = await bridge.uninstall(plugin.manifest.id);
-      setPlugins(res.plugins);
-      if (res.ok) {
+      if (bridge) {
+        const res = await bridge.uninstall(plugin.manifest.id);
+        setPlugins(res.plugins);
+        if (res.ok) {
+          setBanner({ kind: 'info', text: `Uninstalled "${plugin.manifest.name}".` });
+        } else if (res.error) {
+          setBanner({ kind: 'error', text: res.error });
+        }
+      } else {
+        const nextLocal = loadLocalStoredPlugins().filter(
+          (item) => item.plugin.manifest.id !== plugin.manifest.id
+        );
+        saveLocalStoredPlugins(nextLocal);
+        setPlugins((prev) => prev.filter((p) => p.manifest.id !== plugin.manifest.id));
         setBanner({ kind: 'info', text: `Uninstalled "${plugin.manifest.name}".` });
-      } else if (res.error) {
-        setBanner({ kind: 'error', text: res.error });
       }
     } finally {
       setBusyId(null);
@@ -540,7 +793,7 @@ export const PluginsApp: React.FC = () => {
             </button>
           )}
           <span className="pl-brand">
-            <IconKnight size={18} /> Lichess Client — Plugins
+            <IconKnight size={18} /> Lichess Client
           </span>
           {isDesktop && (
             lccAccount ? (
@@ -576,38 +829,56 @@ export const PluginsApp: React.FC = () => {
           )}
         </div>
 
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {isDesktop && (
-            <>
-              <button
-                type="button"
-                className="pl-btn"
-                onClick={handleImportLcc}
-                disabled={busyId === '__lcc__'}
-              >
-                + Import .lcc File
-              </button>
-              <button
-                type="button"
-                className="pl-btn"
-                onClick={handleInstallFolder}
-                disabled={busyId === '__folder__'}
-              >
-                + Install Folder
-              </button>
-            </>
-          )}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <input
+            ref={pluginFileImportRef}
+            type="file"
+            accept=".lcc,.json,application/json,*/*"
+            style={{ display: 'none' }}
+            onChange={handleImportPluginFileWeb}
+          />
           <button
             type="button"
-            className="pl-btn pl-btn-primary"
-            onClick={() => setActiveTab('submit')}
+            className="pl-plus-btn"
+            onClick={handleImportLcc}
+            disabled={busyId === '__lcc__'}
+            title="Import plugin from file (.lcc or manifest.json)"
+            aria-label="Import plugin from file"
           >
-            Create / Submit Plugin
+            <span className="pl-plus-symbol">+</span>
+            <span>Import Plugin</span>
           </button>
+          {activeSection === 'plugins' && isDesktop && (
+            <button
+              type="button"
+              className="pl-btn"
+              onClick={handleInstallFolder}
+              disabled={busyId === '__folder__'}
+            >
+              + Install Folder
+            </button>
+          )}
         </div>
       </header>
 
       <main className="pl-container">
+        <nav className="pl-sections" aria-label="Lichess Client Sections">
+          <button
+            type="button"
+            className={`pl-section-btn ${activeSection === 'plugins' ? 'active' : ''}`}
+            onClick={() => setActiveSection('plugins')}
+          >
+            <IconStar size={14} /> Plugin Manager
+          </button>
+          <button
+            type="button"
+            className={`pl-section-btn ${activeSection === 'settings' ? 'active' : ''}`}
+            onClick={() => setActiveSection('settings')}
+          >
+            <IconSliders size={14} /> Settings
+          </button>
+        </nav>
+
         {banner && (
           <div className={`pl-banner pl-banner-${banner.kind}`}>
             <span>{banner.text}</span>
@@ -622,6 +893,8 @@ export const PluginsApp: React.FC = () => {
           </div>
         )}
 
+        {activeSection === 'plugins' && (
+        <>
         <div className="pl-tabs">
           <button
             type="button"
@@ -757,7 +1030,7 @@ export const PluginsApp: React.FC = () => {
                         )}
                       </div>
 
-                      {!plugin.builtin && isDesktop && (
+                      {!plugin.builtin && (
                         <button
                           type="button"
                           className="pl-btn pl-btn-danger"
@@ -777,128 +1050,32 @@ export const PluginsApp: React.FC = () => {
 
         {/* PLUGIN BROWSER TAB */}
         {activeTab === 'directory' && (
-          <div>
-            <div className="pl-toolbar">
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flex: 1, minWidth: 240, flexWrap: 'wrap' }}>
-                <input
-                  className="pl-input"
-                  style={{ maxWidth: 320 }}
-                  value={browserSearch}
-                  onChange={(e) => setBrowserSearch(e.target.value)}
-                  placeholder="Search plugins by name, author, or description..."
-                />
-                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                  {(['all', ...ALLOWED_PLUGIN_CATEGORIES] as const).map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      className={`pl-btn ${browserCategory === cat ? 'pl-btn-primary' : ''}`}
-                      style={{ padding: '4px 10px', fontSize: 12 }}
-                      onClick={() => setBrowserCategory(cat)}
-                    >
-                      {cat === 'all' ? 'All' : cat.charAt(0).toUpperCase() + cat.slice(1)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                {isDesktop && (
-                  <button
-                    type="button"
-                    className="pl-btn pl-btn-primary"
-                    onClick={handleImportLcc}
-                    disabled={busyId === '__lcc__'}
-                  >
-                    + Import .lcc File
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="pl-btn"
-                  onClick={() => loadRegistry(true)}
-                  disabled={loadingRegistry}
-                >
-                  <IconRefresh size={13} /> {loadingRegistry ? 'Refreshing...' : 'Refresh'}
-                </button>
-              </div>
-            </div>
-
-            {!registry || filteredBrowserPlugins.length === 0 ? (
-              <div className="pl-card">
-                <p className="pl-card-desc">
-                  {loadingRegistry
-                    ? 'Loading Plugin Browser...'
-                    : 'No matching plugins found. Try another filter or import a .lcc plugin file directly!'}
-                </p>
-              </div>
-            ) : (
-              <div className="pl-grid">
-                {filteredBrowserPlugins.map((entry) => {
-                  const m = entry.manifest;
-                  const alreadyInstalled = installedIds.has(m.id);
-                  const isBusy = busyId === m.id;
-                  return (
-                    <article key={m.id} className="pl-card">
-                      <div className="pl-card-head">
-                        <div>
-                          <h3 className="pl-card-title">{m.name}</h3>
-                          <div className="pl-card-meta">
-                            v{m.version} · by {m.author}
-                          </div>
-                        </div>
-                        {entry.featured && <span className="pl-badge pl-badge-builtin">Featured</span>}
-                      </div>
-
-                      <p className="pl-card-desc">{m.description}</p>
-
-                      <div className="pl-chips">
-                        <span className="pl-badge">{m.category}</span>
-                        {m.fairPlaySafe && <span className="pl-badge pl-badge-safe">Fair Play Safe</span>}
-                        {m.permissions.map((perm) => (
-                          <span key={perm} className="pl-badge">
-                            {perm}
-                          </span>
-                        ))}
-                      </div>
-
-                      <div className="pl-card-actions">
-                        {m.repository && (
-                          <button
-                            type="button"
-                            className="pl-btn"
-                            onClick={() => {
-                              if (bridge) {
-                                void bridge.openExternal(m.repository!);
-                              } else {
-                                window.open(m.repository, '_blank', 'noopener,noreferrer');
-                              }
-                            }}
-                          >
-                            View Source
-                          </button>
-                        )}
-                        {isDesktop ? (
-                          <button
-                            type="button"
-                            className={`pl-btn ${alreadyInstalled ? '' : 'pl-btn-primary'}`}
-                            disabled={isBusy}
-                            onClick={() => handleInstallRegistry(entry)}
-                          >
-                            {isBusy
-                              ? 'Installing...'
-                              : alreadyInstalled
-                                ? 'Reinstall / Update'
-                                : 'Install Plugin'}
-                          </button>
-                        ) : (
-                          <span className="pl-badge">Desktop App Required to Install</span>
-                        )}
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
+          <div className="pl-coming-soon">
+            <span className="pl-badge pl-badge-builtin">Coming Soon</span>
+            <h2 style={{ margin: 0, fontSize: 19 }}>Plugin Browser</h2>
+            <p
+              style={{
+                margin: 0,
+                maxWidth: 460,
+                fontSize: 13.5,
+                color: '#bababa',
+                lineHeight: 1.5,
+              }}
+            >
+              The built-in Plugin Browser is coming soon so you can discover and install community plugins
+              with one tap. For now, tap the <strong style={{ color: '#ececec' }}>+</strong> button to import
+              any <code>.lcc</code> or <code>manifest.json</code> plugin file directly from your device.
+            </p>
+            <button
+              type="button"
+              className="pl-plus-btn"
+              style={{ marginTop: 6 }}
+              onClick={handleImportLcc}
+              disabled={busyId === '__lcc__'}
+            >
+              <span className="pl-plus-symbol">+</span>
+              <span>Import Plugin File</span>
+            </button>
           </div>
         )}
 
@@ -1243,7 +1420,155 @@ export const PluginsApp: React.FC = () => {
             </div>
           </div>
         )}
+        </>
+        )}
+
+        {/* SETTINGS SECTION */}
+        {activeSection === 'settings' && (
+          <div className="pl-settings-stack">
+            <section className="pl-form-panel">
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  marginBottom: 10,
+                }}
+              >
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 17 }}>Client Settings</h2>
+                  <div style={{ fontSize: 12.5, color: '#bababa', marginTop: 3 }}>
+                    Configure Lichess Client behavior and defaults. More client settings will be added here.
+                  </div>
+                </div>
+                {settingsSaved && (
+                  <span className="pl-badge pl-badge-builtin">
+                    <IconCheck size={12} /> Saved
+                  </span>
+                )}
+              </div>
+
+              <div className="pl-setting-row">
+                <div className="pl-setting-info">
+                  <div className="pl-setting-title">Default Coach &amp; Grading Mode</div>
+                  <div className="pl-setting-desc">
+                    Choose how the built-in Game Review plugin grades moves and explains mistakes.
+                  </div>
+                </div>
+                <select
+                  className="pl-select"
+                  style={{ maxWidth: 260 }}
+                  value={clientSettings.reviewMode}
+                  onChange={(e) => updateClientSettings({ reviewMode: e.target.value as ReviewMode })}
+                >
+                  <option value="classic">Classic (Chess.com Default)</option>
+                  <option value="elo-auto">Reasonable for Elo — Auto-Adapt</option>
+                  <option value="elo-manual">Reasonable for Elo — Manual Elo</option>
+                </select>
+              </div>
+
+              <div className="pl-setting-row">
+                <div className="pl-setting-info">
+                  <div className="pl-setting-title">Coach Explanation Style</div>
+                  <div className="pl-setting-desc">
+                    Switch between in-depth tactical explanations and concise beginner-friendly notes.
+                  </div>
+                </div>
+                <select
+                  className="pl-select"
+                  style={{ maxWidth: 260 }}
+                  value={clientSettings.explanationStyle}
+                  onChange={(e) =>
+                    updateClientSettings({ explanationStyle: e.target.value as ExplanationStyle })
+                  }
+                >
+                  <option value="detailed">Detailed (In-Depth Coach)</option>
+                  <option value="simple">Simple (Short Beginner-Friendly)</option>
+                </select>
+              </div>
+
+              {!isDesktop && typeof chrome !== 'undefined' && chrome.storage?.sync && (
+                <div className="pl-setting-row">
+                  <div className="pl-setting-info">
+                    <div className="pl-setting-title">Auto-open Game Review</div>
+                    <div className="pl-setting-desc">
+                      Automatically open Game Review in a new tab right when a Lichess game finishes.
+                    </div>
+                  </div>
+                  <label className="pl-switch">
+                    <input
+                      type="checkbox"
+                      checked={clientSettings.autoOpenReview}
+                      onChange={(e) => updateClientSettings({ autoOpenReview: e.target.checked })}
+                    />
+                    <span className="pl-switch-track">
+                      <span className="pl-switch-thumb" />
+                    </span>
+                    <span>{clientSettings.autoOpenReview ? 'On' : 'Off'}</span>
+                  </label>
+                </div>
+              )}
+            </section>
+
+            <section className="pl-form-panel">
+              <div className="pl-setting-row" style={{ borderTop: 'none', paddingTop: 0, paddingBottom: 0 }}>
+                <div className="pl-setting-info">
+                  <div className="pl-setting-title">Plugin Manager</div>
+                  <div className="pl-setting-desc">
+                    {plugins.length} plugin{plugins.length === 1 ? '' : 's'} installed. Tap{' '}
+                    <strong style={{ color: '#ececec' }}>+</strong> to import a <code>.lcc</code> or{' '}
+                    <code>manifest.json</code> plugin file from your device (Plugin Browser coming soon).
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="pl-plus-btn"
+                    onClick={handleImportLcc}
+                    disabled={busyId === '__lcc__'}
+                    title="Import plugin from file"
+                  >
+                    <span className="pl-plus-symbol">+</span>
+                    <span>Import Plugin</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="pl-btn"
+                    onClick={() => {
+                      setActiveSection('plugins');
+                      setActiveTab('installed');
+                    }}
+                  >
+                    Manage Plugins
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <section className="pl-form-panel">
+              <h3 style={{ margin: '0 0 6px 0', fontSize: 15 }}>Lichess Integration</h3>
+              <p style={{ margin: 0, fontSize: 13, color: '#bababa', lineHeight: 1.5 }}>
+                Lichess Client adds a quick-access <strong style={{ color: '#ececec' }}>Lichess Client</strong>{' '}
+                button directly below <strong style={{ color: '#ececec' }}>Preferences</strong> in your
+                Lichess username menu. Additional client preferences and customization options will be added
+                to this Settings page in upcoming updates.
+              </p>
+            </section>
+          </div>
+        )}
       </main>
+
+      <button
+        type="button"
+        className="pl-fab-plus"
+        onClick={handleImportLcc}
+        disabled={busyId === '__lcc__'}
+        title="Import plugin from file (.lcc or manifest.json)"
+        aria-label="Import plugin from file"
+      >
+        +
+      </button>
     </div>
   );
 };

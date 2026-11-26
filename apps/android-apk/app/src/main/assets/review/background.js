@@ -546,6 +546,10 @@ chrome.notifications.onClicked.addListener((notifId) => {
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.type === "OPEN_REVIEW" && typeof msg.gameId === "string") {
     openReviewTab(msg.gameId, Boolean(msg.auto));
+  } else if (msg?.type === "OPEN_CLIENT") {
+    const tab = msg.tab === "settings" || msg.tab === "directory" || msg.tab === "submit" ? `?tab=${encodeURIComponent(msg.tab)}` : "";
+    const url = chrome.runtime.getURL(`plugins.html${tab}`);
+    chrome.tabs.create({ url });
   }
 });
 /*! Bundled license information:

@@ -163,7 +163,10 @@ function rememberLichessUrl(): void {
   }
 }
 
-function openPluginsManager(tab?: 'installed' | 'directory' | 'submit', notice?: string): void {
+function openPluginsManager(
+  tab?: 'installed' | 'directory' | 'submit' | 'settings',
+  notice?: string
+): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createMainWindow();
   }
@@ -431,6 +434,10 @@ function buildAppMenu(): void {
           accelerator: 'CmdOrCtrl+Shift+P',
           click: () => openPluginsManager('installed'),
         },
+        {
+          label: 'Lichess Client Settings...',
+          click: () => openPluginsManager('settings'),
+        },
         { type: 'separator' },
         {
           label: 'Back',
@@ -494,6 +501,10 @@ function buildAppMenu(): void {
           label: 'Manage Plugins...',
           accelerator: 'CmdOrCtrl+Shift+P',
           click: () => openPluginsManager('installed'),
+        },
+        {
+          label: 'Lichess Client Settings...',
+          click: () => openPluginsManager('settings'),
         },
         {
           label: 'Plugin Browser...',
@@ -657,9 +668,11 @@ ipcMain.on('back-to-lichess', (event) => {
 });
 
 ipcMain.on('open-plugins', (event, tab: unknown) => {
-  if (!isAppOrigin(event)) return;
+  if (!isAppOrigin(event) && !isLichessOrigin(event)) return;
   const cleanTab =
-    tab === 'directory' || tab === 'submit' || tab === 'installed' ? tab : 'installed';
+    tab === 'directory' || tab === 'submit' || tab === 'installed' || tab === 'settings'
+      ? tab
+      : 'installed';
   openPluginsManager(cleanTab);
 });
 

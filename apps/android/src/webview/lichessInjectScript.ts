@@ -12,6 +12,35 @@ export const LICHESS_ANDROID_INJECT_JS = `
   window.__lichessReviewInjected = true;
 
   var BUTTON_ID = 'lichessreview-android-btn';
+  var DASHER_CLIENT_BTN_ID = 'lichessclient-dasher-btn';
+  function injectDasherClientButton() {
+    var links = document.querySelector('#dasher_app .links');
+    if (!links) return;
+    var prefs = links.querySelector('a[href="/account/profile"]') ||
+      links.querySelector('a[href^="/account/preferences"]');
+    if (!prefs) return;
+    var existing = document.getElementById(DASHER_CLIENT_BTN_ID);
+    if (existing) {
+      if (existing.previousElementSibling !== prefs) {
+        prefs.insertAdjacentElement('afterend', existing);
+      }
+      return;
+    }
+    var cbtn = document.createElement('button');
+    cbtn.id = DASHER_CLIENT_BTN_ID;
+    cbtn.type = 'button';
+    cbtn.className = 'text';
+    cbtn.setAttribute('data-icon', '\\ue05b');
+    cbtn.textContent = 'Lichess Client';
+    cbtn.addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'OPEN_CLIENT' }));
+      }
+    });
+    prefs.insertAdjacentElement('afterend', cbtn);
+  }
   var NON_GAME_SEGMENTS = {
     game: 1, export: 1, analysis: 1, white: 1, black: 1,
     login: 1, signup: 1, inbox: 1, learn: 1, practice: 1,
@@ -67,53 +96,63 @@ export const LICHESS_ANDROID_INJECT_JS = `
       return;
     }
 
-    if (document.getElementById(BUTTON_ID)) return;
+    var followUp = document.querySelector('.follow-up');
+    var existingBtn = document.getElementById(BUTTON_ID);
+    if (existingBtn) {
+      if (followUp && existingBtn.parentElement !== followUp) {
+        existingBtn.remove();
+      } else {
+        return;
+      }
+    }
 
     var btn = document.createElement('button');
     btn.id = BUTTON_ID;
     btn.type = 'button';
-
-    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('width', '16');
-    svg.setAttribute('height', '16');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('fill', 'currentColor');
-    svg.setAttribute('aria-hidden', 'true');
-    var poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
-    poly.setAttribute('points', '12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2');
-    svg.appendChild(poly);
-    btn.appendChild(svg);
-    btn.appendChild(document.createTextNode('Game Review'));
-
-    btn.addEventListener('click', function() {
+    btn.textContent = 'Game Review';
+    btn.addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
       if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'OPEN_REVIEW', gameId: gameId }));
       }
     });
 
-    btn.style.cssText =
-      'position:fixed;right:14px;bottom:20px;z-index:2147483647;padding:12px 18px;' +
-      'border:2px solid #c7f09b;border-radius:999px;background:#81b64c;color:#111;' +
-      'font-weight:900;cursor:pointer;font-size:15px;box-shadow:0 6px 20px rgba(0,0,0,0.5);' +
-      'display:inline-flex;align-items:center;gap:7px;font-family:system-ui,-apple-system,sans-serif;' +
-      'touch-action:manipulation;';
-
-    document.body.appendChild(btn);
+    if (followUp) {
+      btn.className = 'fbt';
+      followUp.appendChild(btn);
+    } else {
+      btn.className = 'button';
+      btn.style.cssText =
+        'position:fixed;right:14px;bottom:16px;z-index:2147483647;padding:9px 15px;' +
+        'border:1px solid var(--c-border, #403d39);border-radius:3px;' +
+        'background:var(--c-bg-box, #262421);color:var(--c-font-clear, #d8d4ce);' +
+        'font-weight:600;cursor:pointer;font-size:13px;letter-spacing:0.03em;' +
+        'text-transform:uppercase;box-shadow:0 2px 10px rgba(0,0,0,0.4);' +
+        'font-family:"Noto Sans",system-ui,-apple-system,sans-serif;touch-action:manipulation;';
+      document.body.appendChild(btn);
+    }
   }
 
   var timer = null;
   function scheduleCheck() {
+    injectDasherClientButton();
     if (timer !== null) return;
     timer = setTimeout(function() {
       timer = null;
       injectButtonIfReady();
+      injectDasherClientButton();
     }, 250);
   }
 
   var observer = new MutationObserver(scheduleCheck);
   observer.observe(document.documentElement, { childList: true, subtree: true });
-  window.addEventListener('popstate', injectButtonIfReady);
+  window.addEventListener('popstate', function() {
+    injectButtonIfReady();
+    injectDasherClientButton();
+  });
   injectButtonIfReady();
+  injectDasherClientButton();
 })();
 true;
 `;

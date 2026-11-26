@@ -8,6 +8,7 @@ import { extractLichessGameId } from '@lichessreview/review-core';
  */
 
 const BUTTON_ID = 'lichessreview-open-btn';
+const DASHER_CLIENT_BTN_ID = 'lichessclient-dasher-btn';
 
 function isLiveOngoingGame(): boolean {
   if (document.querySelector('.rclock.running')) return true;
@@ -61,35 +62,52 @@ function injectButtonIfReady(): void {
     return;
   }
 
-  if (document.getElementById(BUTTON_ID)) return;
+  const followUp = document.querySelector<HTMLElement>('.follow-up');
+  const existing = document.getElementById(BUTTON_ID);
+  if (existing) {
+    if (followUp && existing.parentElement !== followUp) {
+      existing.remove();
+    } else {
+      return;
+    }
+  }
 
   const btn = document.createElement('button');
   btn.id = BUTTON_ID;
   btn.type = 'button';
-  const iconSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  iconSvg.setAttribute('width', '15');
-  iconSvg.setAttribute('height', '15');
-  iconSvg.setAttribute('viewBox', '0 0 24 24');
-  iconSvg.setAttribute('fill', 'currentColor');
-  iconSvg.setAttribute('aria-hidden', 'true');
-  const starPoly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
-  starPoly.setAttribute(
-    'points',
-    '12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2'
-  );
-  iconSvg.appendChild(starPoly);
-  btn.appendChild(iconSvg);
-  btn.appendChild(document.createTextNode('Game Review'));
-  btn.title = 'Open Chess.com-style Game Review (with Clock & Elo-Reasonable Coach)';
-  btn.addEventListener('click', () => {
+  btn.title = 'Open Game Review (with Clock & Elo-Reasonable Coach)';
+  btn.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
     chrome.runtime.sendMessage({ type: 'OPEN_REVIEW', gameId });
   });
 
-  // Always visible floating pill in bottom-right so it never hides below the fold on half-screen layouts
-  btn.style.cssText =
-    'position:fixed;right:18px;bottom:18px;z-index:2147483647;padding:11px 18px;border:2px solid #c7f09b;border-radius:999px;background:#81b64c;color:#111;font-weight:900;cursor:pointer;font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,0.45);display:inline-flex;align-items:center;gap:6px;font-family:system-ui,-apple-system,sans-serif;';
-
-  document.body.appendChild(btn);
+  if (followUp) {
+    btn.className = 'fbt';
+    btn.textContent = 'Game Review';
+    followUp.appendChild(btn);
+  } else {
+    btn.className = 'button';
+    btn.textContent = 'Game Review';
+    btn.style.cssText =
+      'position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:8px 14px;' +
+      'border:1px solid var(--c-border, #403d39);border-radius:3px;' +
+      'background:var(--c-bg-box, #262421);color:var(--c-font-clear, #d8d4ce);' +
+      'font-weight:600;cursor:pointer;font-size:12.5px;letter-spacing:0.03em;' +
+      'text-transform:uppercase;box-shadow:0 2px 8px rgba(0,0,0,0.35);' +
+      'font-family:"Noto Sans",system-ui,-apple-system,sans-serif;transition:background 120ms,color 120ms;';
+    btn.addEventListener('mouseenter', () => {
+      btn.style.background = 'var(--c-primary, #3692e7)';
+      btn.style.color = '#fff';
+      btn.style.borderColor = 'var(--c-primary, #3692e7)';
+    });
+    btn.addEventListener('mouseleave', () => {
+      btn.style.background = 'var(--c-bg-box, #262421)';
+      btn.style.color = 'var(--c-font-clear, #d8d4ce)';
+      btn.style.borderColor = 'var(--c-border, #403d39)';
+    });
+    document.body.appendChild(btn);
+  }
 
   // Auto-open only for games that just finished (never surprise-open when browsing old games)
   const isJustFinished = Boolean(document.querySelector('.result-wrap, .follow-up'));
@@ -103,18 +121,57 @@ function injectButtonIfReady(): void {
   }
 }
 
+function injectDasherClientButton(): void {
+  const linksContainer = document.querySelector('#dasher_app .links');
+  if (!linksContainer) return;
+
+  const prefsLink =
+    linksContainer.querySelector<HTMLAnchorElement>('a[href="/account/profile"]') ??
+    linksContainer.querySelector<HTMLAnchorElement>('a[href^="/account/preferences"]');
+  if (!prefsLink) return;
+
+  const existing = document.getElementById(DASHER_CLIENT_BTN_ID);
+  if (existing) {
+    if (existing.previousElementSibling !== prefsLink) {
+      prefsLink.insertAdjacentElement('afterend', existing);
+    }
+    return;
+  }
+
+  const btn = document.createElement('button');
+  btn.id = DASHER_CLIENT_BTN_ID;
+  btn.type = 'button';
+  btn.className = 'text';
+  btn.setAttribute('data-icon', '\ue05b');
+  btn.textContent = 'Lichess Client';
+  btn.title = 'Open Lichess Client (Plugin Manager & Settings)';
+  btn.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    chrome.runtime.sendMessage({ type: 'OPEN_CLIENT' });
+  });
+
+  prefsLink.insertAdjacentElement('afterend', btn);
+}
+
 let injectTimer: number | null = null;
 function scheduleInjectCheck(): void {
+  injectDasherClientButton();
   if (injectTimer !== null) return;
   injectTimer = window.setTimeout(() => {
     injectTimer = null;
     injectButtonIfReady();
+    injectDasherClientButton();
   }, 250);
 }
 
 const observer = new MutationObserver(() => scheduleInjectCheck());
 observer.observe(document.documentElement, { childList: true, subtree: true });
-window.addEventListener('popstate', () => injectButtonIfReady());
+window.addEventListener('popstate', () => {
+  injectButtonIfReady();
+  injectDasherClientButton();
+});
+injectDasherClientButton();
 
 if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
   chrome.storage.sync.get(['gameReviewEnabled'], (res) => {

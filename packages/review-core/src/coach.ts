@@ -10,6 +10,7 @@ import type {
 import { formatClockSec, formatTimeSpent } from './clockAnalysis.js';
 import {
   ALL_SKILL_KEYS,
+  analyzePlayerHabits,
   computeGameSkillSnapshot,
   GAMEMODE_LABEL,
   getHistoricalBaselineForGame,
@@ -388,7 +389,7 @@ export function generateCoachGameReviewSummary(
     );
   }
 
-  // 3. What to work on next (comparing this game directly against PlayerProfile baseline)
+  // 3. What to work on next (comparing this game directly against PlayerProfile baseline & habits)
   let workOn: string;
   const usuallyGoodInOpening = Boolean(
     modeSummary && modeSummary.skills.opening_development.avg >= 72
@@ -396,7 +397,28 @@ export function generateCoachGameReviewSummary(
   const usuallySafePieces = Boolean(modeSummary && modeSummary.skills.piece_safety.avg >= 72);
   const usuallySharpTactics = Boolean(modeSummary && modeSummary.skills.tactical_vision.avg >= 74);
 
-  if (openingMistakes.length > 0 && (openingPhase?.accuracy ?? 100) < 76) {
+  const priorHabits = modeSummary
+    ? analyzePlayerHabits(profile, modeSummary.mode, report.gameId)
+    : [];
+  const premoveHabit = priorHabits.find((h) => h.id === 'premove_blunders');
+  const rushedHabit = priorHabits.find((h) => h.id === 'rushed_errors');
+  const conversionHabit = priorHabits.find((h) => h.id === 'converting_wins');
+  const premoveErrorsInGame =
+    currentSnap?.premoveErrors ??
+    focusSummary.premoveErrors ??
+    focusMoves.filter((m) => m.clockInfo?.usageTag === 'premove_error').length;
+
+  if (premoveErrorsInGame > 0) {
+    workOn = premoveHabit
+      ? `Watch ${poss} premoves — ${subj} had ${premoveErrorsInGame} premove error${
+          premoveErrorsInGame === 1 ? '' : 's'
+        } here, and this is a recurring habit (${premoveHabit.statLine}). Only premove forced recaptures or safe king moves, not sharp positions.`
+      : `Watch ${poss} premoves: ${subj} had ${premoveErrorsInGame} premove error${
+          premoveErrorsInGame === 1 ? '' : 's'
+        } in this game. Pause half a second in non-forced positions so ${subj} don't premove into a blunder.`;
+  } else if (currentSnap?.blewWinningPosition && conversionHabit) {
+    workOn = `Focus on converting winning positions — ${subj} had a winning edge here before it slipped, which has been a recurring pattern (${conversionHabit.statLine}). Trade pieces, stop opponent counterplay first, and keep it simple when ahead.`;
+  } else if (openingMistakes.length > 0 && (openingPhase?.accuracy ?? 100) < 76) {
     if (usuallyGoodInOpening || usuallySafePieces) {
       workOn = openingMissedFree
         ? `${Subj} usually manage to avoid mistakes and spot free pieces in the opening — something went wrong here, and that's okay. Review that early moment so it doesn't catch ${subj} again.`
@@ -417,7 +439,9 @@ export function generateCoachGameReviewSummary(
   } else if (focusSummary.rushedErrors > 0 || focusSummary.overthoughtMoves >= 2) {
     workOn =
       focusSummary.rushedErrors > 0
-        ? `Work on clock discipline: ${subj} rushed ${focusSummary.rushedErrors} error${focusSummary.rushedErrors === 1 ? '' : 's'} with plenty of time left. Take a few extra seconds in sharp positions.`
+        ? rushedHabit
+          ? `Work on clock discipline: ${subj} rushed ${focusSummary.rushedErrors} error${focusSummary.rushedErrors === 1 ? '' : 's'} with plenty of time left — a recurring habit (${rushedHabit.statLine}). Take 3 extra seconds in sharp positions.`
+          : `Work on clock discipline: ${subj} rushed ${focusSummary.rushedErrors} error${focusSummary.rushedErrors === 1 ? '' : 's'} with plenty of time left. Take a few extra seconds in sharp positions.`
         : `Work on time management: ${subj} spent long thinks on ${focusSummary.overthoughtMoves} routine moves. Save ${poss} clock for the critical turning points.`;
   } else if (endgamePhase && endgamePhase.accuracy < 72 && endgamePhase.moveCount >= 2) {
     workOn = `Work on endgame technique (${endgamePhase.accuracy}% accuracy): bring ${poss} king toward the center early and look to create or push passed pawns.`;
@@ -425,6 +449,9 @@ export function generateCoachGameReviewSummary(
     workOn = `Review the ${focusSummary.counts.mistake} middlegame mistake${
       focusSummary.counts.mistake === 1 ? '' : 's'
     } to see how to keep the initiative without giving ${oppName} counterplay.`;
+  } else if (priorHabits.some((h) => h.kind === 'leak')) {
+    const topLeak = priorHabits.find((h) => h.kind === 'leak')!;
+    workOn = `Clean game overall! Looking at ${poss} ${baselineModeLabel} habits, keep an eye on: ${topLeak.title} (${topLeak.statLine}) — ${topLeak.coachingTip}`;
   } else if (modeSummary && modeSummary.weaknesses.length > 0) {
     const profileWeak = modeSummary.weaknesses[0];
     workOn = `Clean game overall! Looking at ${poss} ${baselineModeLabel} profile, ${poss} best next focus is ${SKILL_META[profileWeak].label.toLowerCase()} (${modeSummary.skills[profileWeak].recentAvg}/100): ${SKILL_META[profileWeak].focusTip}`;

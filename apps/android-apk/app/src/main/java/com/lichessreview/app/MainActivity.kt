@@ -16,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
@@ -34,11 +35,29 @@ class MainActivity : AppCompatActivity() {
     private lateinit var lichessWebView: WebView
     private lateinit var reviewContainer: LinearLayout
     private lateinit var reviewWebView: WebView
+    private lateinit var overlayTitleView: TextView
     private lateinit var assetLoader: WebViewAssetLoader
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+
+    private val pluginFilePickerLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val cb = fileChooserCallback
+            fileChooserCallback = null
+            if (cb == null) return@registerForActivityResult
+            val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+            if (uris != null && uris.isNotEmpty()) {
+                cb.onReceiveValue(uris)
+            } else if (result.resultCode == RESULT_OK && result.data?.data != null) {
+                cb.onReceiveValue(arrayOf(result.data!!.data!!))
+            } else {
+                cb.onReceiveValue(null)
+            }
+        }
 
     companion object {
         private const val LICHESS_HOME = "https://lichess.org"
         private const val REVIEW_ORIGIN = "https://appassets.androidplatform.net/assets/review/review.html"
+        private const val CLIENT_ORIGIN = "https://appassets.androidplatform.net/assets/review/plugins.html"
         private const val GITHUB_LATEST_RELEASE_API =
             "https://api.github.com/repos/brizzad/lichess-client/releases/latest"
         private const val TRUSTED_APK_DOWNLOAD_PREFIX =
@@ -56,6 +75,35 @@ class MainActivity : AppCompatActivity() {
               if (window.__lichessReviewAndroidInjected) return;
               window.__lichessReviewAndroidInjected = true;
               var BUTTON_ID = 'lichessreview-apk-btn';
+              var DASHER_CLIENT_BTN_ID = 'lichessclient-dasher-btn';
+              function syncDasherClientBtn() {
+                var links = document.querySelector('#dasher_app .links');
+                if (!links) return;
+                var prefs = links.querySelector('a[href="/account/profile"]') ||
+                  links.querySelector('a[href^="/account/preferences"]');
+                if (!prefs) return;
+                var existing = document.getElementById(DASHER_CLIENT_BTN_ID);
+                if (existing) {
+                  if (existing.previousElementSibling !== prefs) {
+                    prefs.insertAdjacentElement('afterend', existing);
+                  }
+                  return;
+                }
+                var cbtn = document.createElement('button');
+                cbtn.id = DASHER_CLIENT_BTN_ID;
+                cbtn.type = 'button';
+                cbtn.className = 'text';
+                cbtn.setAttribute('data-icon', '\ue05b');
+                cbtn.textContent = 'Lichess Client';
+                cbtn.addEventListener('click', function(ev) {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  if (window.LichessReviewBridge && window.LichessReviewBridge.openClient) {
+                    window.LichessReviewBridge.openClient();
+                  }
+                });
+                prefs.insertAdjacentElement('afterend', cbtn);
+              }
               var NON_GAME = {
                 game:1,export:1,analysis:1,white:1,black:1,login:1,signup:1,
                 inbox:1,learn:1,practice:1,study:1,training:1,tv:1,watch:1,
@@ -104,40 +152,50 @@ class MainActivity : AppCompatActivity() {
                   if (ex) ex.remove();
                   return;
                 }
-                if (document.getElementById(BUTTON_ID)) return;
+                var followUp = document.querySelector('.follow-up');
+                var existingBtn = document.getElementById(BUTTON_ID);
+                if (existingBtn) {
+                  if (followUp && existingBtn.parentElement !== followUp) {
+                    existingBtn.remove();
+                  } else {
+                    return;
+                  }
+                }
                 var btn = document.createElement('button');
                 btn.id = BUTTON_ID;
                 btn.type = 'button';
-                var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-                svg.setAttribute('width', '16');
-                svg.setAttribute('height', '16');
-                svg.setAttribute('viewBox', '0 0 24 24');
-                svg.setAttribute('fill', 'currentColor');
-                var poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
-                poly.setAttribute('points', '12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2');
-                svg.appendChild(poly);
-                btn.appendChild(svg);
-                btn.appendChild(document.createTextNode('Game Review'));
-                btn.addEventListener('click', function() {
+                btn.textContent = 'Game Review';
+                btn.addEventListener('click', function(ev) {
+                  ev.preventDefault();
+                  ev.stopPropagation();
                   if (window.LichessReviewBridge && window.LichessReviewBridge.openReview) {
                     window.LichessReviewBridge.openReview(id);
                   }
                 });
-                btn.style.cssText =
-                  'position:fixed;right:14px;bottom:20px;z-index:2147483647;padding:12px 18px;' +
-                  'border:2px solid #c7f09b;border-radius:999px;background:#81b64c;color:#111;' +
-                  'font-weight:900;font-size:15px;box-shadow:0 6px 20px rgba(0,0,0,0.5);' +
-                  'display:inline-flex;align-items:center;gap:7px;font-family:system-ui,sans-serif;';
-                document.body.appendChild(btn);
+                if (followUp) {
+                  btn.className = 'fbt';
+                  followUp.appendChild(btn);
+                } else {
+                  btn.className = 'button';
+                  btn.style.cssText =
+                    'position:fixed;right:14px;bottom:16px;z-index:2147483647;padding:9px 15px;' +
+                    'border:1px solid var(--c-border, #403d39);border-radius:3px;' +
+                    'background:var(--c-bg-box, #262421);color:var(--c-font-clear, #d8d4ce);' +
+                    'font-weight:600;font-size:13px;letter-spacing:0.03em;text-transform:uppercase;' +
+                    'box-shadow:0 2px 10px rgba(0,0,0,0.4);font-family:"Noto Sans",system-ui,sans-serif;';
+                  document.body.appendChild(btn);
+                }
               }
               var t = null;
               function sched() {
+                syncDasherClientBtn();
                 if (t !== null) return;
-                t = setTimeout(function() { t = null; syncBtn(); }, 250);
+                t = setTimeout(function() { t = null; syncBtn(); syncDasherClientBtn(); }, 250);
               }
               new MutationObserver(sched).observe(document.documentElement, { childList: true, subtree: true });
-              window.addEventListener('popstate', syncBtn);
+              window.addEventListener('popstate', function() { syncBtn(); syncDasherClientBtn(); });
               syncBtn();
+              syncDasherClientBtn();
             })();
         """
     }
@@ -149,6 +207,69 @@ class MainActivity : AppCompatActivity() {
                 openBuiltInReview(gameId)
             }
         }
+
+        @JavascriptInterface
+        fun openClient() {
+            runOnUiThread {
+                openBuiltInClient()
+            }
+        }
+    }
+
+    inner class AndroidPluginsBridge {
+        @JavascriptInterface
+        fun syncActiveInjections(payloadJson: String) {
+            getSharedPreferences("lichess_client_plugins", MODE_PRIVATE)
+                .edit()
+                .putString("active_injections_json", payloadJson)
+                .apply()
+            runOnUiThread {
+                applyAndroidPluginInjections(lichessWebView)
+            }
+        }
+    }
+
+    private fun applyAndroidPluginInjections(webView: WebView?) {
+        val wv = webView ?: return
+        val raw = getSharedPreferences("lichess_client_plugins", MODE_PRIVATE)
+            .getString("active_injections_json", "[]") ?: "[]"
+        val js = """
+            (function() {
+              try {
+                var items = $raw;
+                if (!Array.isArray(items)) return;
+                var activeIds = {};
+                for (var i = 0; i < items.length; i++) {
+                  var item = items[i];
+                  if (!item || !item.id) continue;
+                  activeIds[item.id] = true;
+                  var styleId = 'lc-mobile-css-' + item.id;
+                  if (item.css) {
+                    var st = document.getElementById(styleId);
+                    if (!st) {
+                      st = document.createElement('style');
+                      st.id = styleId;
+                      (document.head || document.documentElement).appendChild(st);
+                    }
+                    st.textContent = item.css;
+                  }
+                  if (item.script) {
+                    window.__lcMobileLoaded = window.__lcMobileLoaded || {};
+                    if (!window.__lcMobileLoaded[item.id]) {
+                      window.__lcMobileLoaded[item.id] = true;
+                      try { new Function(item.script)(); } catch (e) {}
+                    }
+                  }
+                }
+                var styles = document.querySelectorAll('style[id^="lc-mobile-css-"]');
+                for (var j = 0; j < styles.length; j++) {
+                  var sid = styles[j].id.slice('lc-mobile-css-'.length);
+                  if (!activeIds[sid]) styles[j].remove();
+                }
+              } catch (e) {}
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -227,6 +348,7 @@ class MainActivity : AppCompatActivity() {
                     super.onPageFinished(view, url)
                     if (url != null && url.startsWith("https://lichess.org")) {
                         view?.evaluateJavascript(INJECT_LICHESS_BUTTON_JS, null)
+                        applyAndroidPluginInjections(view)
                     }
                 }
 
@@ -286,7 +408,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { closeBuiltInReview() }
         }
 
-        val titleView = TextView(this).apply {
+        overlayTitleView = TextView(this).apply {
             text = "  Game Review"
             setTextColor(Color.parseColor("#ececec"))
             textSize = 15f
@@ -294,7 +416,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val pluginsBtn = Button(this).apply {
-            text = "Plugins"
+            text = "Client"
             textSize = 12.5f
             setTextColor(Color.parseColor("#c7f09b"))
             setBackgroundColor(Color.parseColor("#2a3622"))
@@ -303,12 +425,12 @@ class MainActivity : AppCompatActivity() {
             minimumHeight = dp(32)
             setPadding(dp(10), dp(4), dp(10), dp(4))
             setOnClickListener {
-                reviewWebView.loadUrl("https://appassets.androidplatform.net/assets/review/plugins.html")
+                openBuiltInClient()
             }
         }
 
         topBar.addView(backBtn)
-        topBar.addView(titleView)
+        topBar.addView(overlayTitleView)
         topBar.addView(pluginsBtn)
 
         reviewWebView = WebView(this).apply {
@@ -322,7 +444,28 @@ class MainActivity : AppCompatActivity() {
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
-            webChromeClient = WebChromeClient()
+            addJavascriptInterface(AndroidPluginsBridge(), "LichessClientPluginsAndroid")
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    fileChooserCallback?.onReceiveValue(null)
+                    fileChooserCallback = filePathCallback
+                    return try {
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                        }
+                        pluginFilePickerLauncher.launch(intent)
+                        true
+                    } catch (_: Exception) {
+                        fileChooserCallback = null
+                        false
+                    }
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(
                     view: WebView?,
@@ -402,8 +545,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun openBuiltInReview(gameId: String) {
         if (!Regex("^[a-zA-Z0-9]{8}$").matches(gameId)) return
+        overlayTitleView.text = "  Game Review"
         reviewContainer.visibility = View.VISIBLE
         reviewWebView.loadUrl("$REVIEW_ORIGIN?gameId=$gameId&embed=android")
+    }
+
+    private fun openBuiltInClient() {
+        overlayTitleView.text = "  Lichess Client"
+        reviewContainer.visibility = View.VISIBLE
+        reviewWebView.loadUrl(CLIENT_ORIGIN)
     }
 
     private fun closeBuiltInReview() {

@@ -6,6 +6,7 @@ import {
   ALL_SKILL_KEYS,
   analyzeGame,
   analyzeGameStory,
+  analyzePlayerHabits,
   buildEasyPluginApiRuntimeScript,
   buildVisualCoachArrows,
   computeOpeningWinRates,
@@ -2700,6 +2701,99 @@ export const ReviewApp: React.FC = () => {
                                 No {GAMEMODE_LABEL[profileModeFilter]} games analyzed yet. Click{' '}
                                 <strong>Train on {trainBatchCount}</strong> above to build your{' '}
                                 {GAMEMODE_LABEL[profileModeFilter]} strengths & weaknesses!
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Coach Behavioral Habits & Patterns Built on You */}
+                    {(() => {
+                      const habits = analyzePlayerHabits(profile, profileModeFilter);
+                      const activeSummary = profile?.byMode?.[profileModeFilter];
+                      if (!activeSummary || activeSummary.gamesAnalyzed === 0) return null;
+                      return (
+                        <div className="coach-card" style={{ borderLeftColor: '#e58f2a', marginBottom: 10 }}>
+                          <CoachAvatar />
+                          <div style={{ width: '100%' }}>
+                            <h3 className="coach-title" style={{ marginBottom: 4 }}>
+                              Coach Notes &amp; Habits ({GAMEMODE_LABEL[profileModeFilter]})
+                            </h3>
+                            <div style={{ fontSize: 11, color: 'var(--li-muted)', marginBottom: 8 }}>
+                              Specific recurring patterns the Coach has spotted across your reviewed{' '}
+                              {GAMEMODE_LABEL[profileModeFilter]} games.
+                            </div>
+                            {habits.length > 0 ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                                {habits.map((h) => {
+                                  const isStrength = h.kind === 'strength';
+                                  const accent = isStrength
+                                    ? '#81b64c'
+                                    : h.severity === 'high'
+                                    ? '#e06c75'
+                                    : h.severity === 'medium'
+                                    ? '#e58f2a'
+                                    : '#d4b24c';
+                                  return (
+                                    <div
+                                      key={h.id}
+                                      style={{
+                                        padding: '7px 9px',
+                                        background: '#171512',
+                                        border: `1px solid ${isStrength ? '#2f4023' : '#332b24'}`,
+                                        borderLeft: `3px solid ${accent}`,
+                                        borderRadius: 3,
+                                      }}
+                                    >
+                                      <div
+                                        style={{
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          justifyContent: 'space-between',
+                                          gap: 8,
+                                          flexWrap: 'wrap',
+                                          marginBottom: 2,
+                                        }}
+                                      >
+                                        <strong style={{ fontSize: 12.5, color: 'var(--li-text-bright)' }}>
+                                          {h.title}
+                                        </strong>
+                                        <span
+                                          style={{
+                                            fontSize: 10,
+                                            fontWeight: 700,
+                                            textTransform: 'uppercase',
+                                            padding: '1px 6px',
+                                            borderRadius: 999,
+                                            background: isStrength
+                                              ? 'rgba(129,182,76,0.16)'
+                                              : 'rgba(229,143,42,0.16)',
+                                            color: accent,
+                                          }}
+                                        >
+                                          {isStrength
+                                            ? 'Strength'
+                                            : h.severity === 'high'
+                                            ? 'High Priority'
+                                            : 'Habit to Fix'}
+                                        </span>
+                                      </div>
+                                      <div style={{ fontSize: 11, color: '#a8a39d', marginBottom: 3 }}>
+                                        {h.statLine}
+                                      </div>
+                                      <div style={{ fontSize: 12, color: '#ddd9d3', lineHeight: 1.4 }}>
+                                        {h.coachingTip}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <p className="coach-text" style={{ margin: 0 }}>
+                                No major recurring habit leaks detected yet in {GAMEMODE_LABEL[profileModeFilter]}.
+                                Review a few more games so the Coach can build a deeper pattern profile on your
+                                premoves, clock discipline, conversion, and tactics.
                               </p>
                             )}
                           </div>
