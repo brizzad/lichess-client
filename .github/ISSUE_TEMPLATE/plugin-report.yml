@@ -1,0 +1,24 @@
+name: Report a Plugin
+description: Report a published community plugin that breaks the rules or harms users
+title: "[Plugin Report] "
+labels: ["plugin-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports trigger an immediate automated re-check of the plugin. If it breaks the rules it is removed from the directory and disabled for everyone who installed it. If the re-check finds nothing, a maintainer looks at your report by hand.
+  - type: input
+    id: plugin-id
+    attributes:
+      label: Plugin ID
+      description: Shown under the plugin's name in Lichess Client → Plugins.
+      placeholder: some-plugin
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What is wrong?
+      description: What did the plugin do, and where did you see it? (Read by the maintainer, not by the automated reviewer.)
+    validations:
+      required: true

@@ -24,6 +24,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -60,6 +61,8 @@ class MainActivity : AppCompatActivity() {
         private const val CLIENT_ORIGIN = "https://appassets.androidplatform.net/assets/review/plugins.html"
         private const val GITHUB_LATEST_RELEASE_API =
             "https://api.github.com/repos/brizzad/lichess-client/releases/latest"
+        private const val PLUGIN_REVOCATIONS_URL =
+            "https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/revoked.json"
         private const val TRUSTED_APK_DOWNLOAD_PREFIX =
             "https://github.com/brizzad/lichess-client/releases/download/"
         private val NON_GAME_SEGMENTS = setOf(
@@ -271,17 +274,39 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyAndroidPluginInjections(webView: WebView?) {
         val wv = webView ?: return
-        val raw = getSharedPreferences("lichess_client_plugins", MODE_PRIVATE)
-            .getString("active_injections_json", "[]") ?: "[]"
+        val prefs = getSharedPreferences("lichess_client_plugins", MODE_PRIVATE)
+        // Re-serialise both payloads so only well-formed JSON is ever spliced into the script.
+        val items = try {
+            JSONArray(prefs.getString("active_injections_json", "[]") ?: "[]").toString()
+        } catch (e: Exception) {
+            "[]"
+        }
+        val revoked = try {
+            JSONObject(prefs.getString("revoked_json", "{}") ?: "{}").optJSONArray("revoked")?.toString() ?: "[]"
+        } catch (e: Exception) {
+            "[]"
+        }
+        // Plugin scripts arrive already wrapped by buildPluginInjectionScript (fair-play gate +
+        // per-plugin API); the first item is the shared runtime. Revoked plugins are skipped.
         val js = """
             (function() {
               try {
-                var items = $raw;
+                var items = $items;
+                var revoked = $revoked;
                 if (!Array.isArray(items)) return;
+                function isRevoked(item) {
+                  for (var r = 0; r < revoked.length; r++) {
+                    var rv = revoked[r];
+                    if (!rv || rv.id !== item.id) continue;
+                    var versions = rv.versions;
+                    if (!Array.isArray(versions) || versions.indexOf('*') >= 0 || versions.indexOf(item.version) >= 0) return true;
+                  }
+                  return false;
+                }
                 var activeIds = {};
                 for (var i = 0; i < items.length; i++) {
                   var item = items[i];
-                  if (!item || !item.id) continue;
+                  if (!item || !item.id || isRevoked(item)) continue;
                   activeIds[item.id] = true;
                   var styleId = 'lc-mobile-css-' + item.id;
                   if (item.css) {
@@ -310,6 +335,33 @@ class MainActivity : AppCompatActivity() {
             })();
         """.trimIndent()
         wv.evaluateJavascript(js, null)
+    }
+
+    /** Downloads the moderation takedown list so revoked plugins stop running even if the Plugins screen is never opened. */
+    private fun refreshPluginRevocations() {
+        thread(isDaemon = true) {
+            try {
+                val conn = (URL(PLUGIN_REVOCATIONS_URL).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    useCaches = false
+                }
+                if (conn.responseCode != 200) {
+                    conn.disconnect()
+                    return@thread
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                val parsed = JSONObject(body)
+                getSharedPreferences("lichess_client_plugins", MODE_PRIVATE)
+                    .edit()
+                    .putString("revoked_json", parsed.toString())
+                    .apply()
+            } catch (e: Exception) {
+                // offline: keep the last saved list
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -572,6 +624,7 @@ class MainActivity : AppCompatActivity() {
 
         handleIncomingIntent(intent)
         checkForAppUpdate()
+        refreshPluginRevocations()
     }
 
     override fun onNewIntent(intent: Intent) {

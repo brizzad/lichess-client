@@ -1,48 +1,54 @@
 name: Plugin Submission
-description: Submit a Fair-Play-safe plugin to the Lichess Client community directory
+description: Submit a plugin to the Lichess Client community directory
 title: "[Plugin Submission] "
 labels: ["plugin-submission"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thank you for building a plugin for **Lichess Client**!
-        All community plugins must comply with [Lichess Fair Play rules](https://lichess.org/page/fair-play) (no live-game engine assistance, evaluation bars, or automated play).
-  - type: input
-    id: plugin-name
-    attributes:
-      label: Plugin Name
-      placeholder: Zen Focus Theme
-    validations:
-      required: true
+        Thanks for building a plugin for **Lichess Client**!
+
+        **How review works:** submissions are checked automatically about once an hour, first by fixed safety rules and then by an AI reviewer. Approved plugins are published to the directory with every file pinned by hash; rejected ones get a comment explaining why, with a case ID you can appeal. Plugins that can run during live games are also checked by a maintainer.
+
+        Read the rules first: [plugins/RULES.md](https://github.com/brizzad/lichess-client/blob/main/plugins/RULES.md). The main one: **a plugin must never give anyone an unfair advantage.**
+
+        Only the files in your repository are reviewed. Text you write in this form is not shown to the reviewer, so describe your plugin in its README instead.
   - type: input
     id: plugin-id
     attributes:
-      label: Plugin ID (lowercase slug)
+      label: Plugin ID
+      description: Must match "id" in your manifest.json.
       placeholder: zen-focus-theme
     validations:
       required: true
   - type: input
     id: repository
     attributes:
-      label: Public Repository URL (https://)
+      label: Repository URL
+      description: A public GitHub repository.
       placeholder: https://github.com/you/your-lichess-plugin
     validations:
       required: true
-  - type: textarea
-    id: manifest
+  - type: input
+    id: plugin-path
     attributes:
-      label: manifest.json
-      description: Paste your validated manifest.json (you can generate this inside Lichess Client → Plugins → Submit a Plugin).
-      render: json
-    validations:
-      required: true
+      label: Plugin folder in repository
+      description: Leave empty if manifest.json is at the root of the repository.
+      placeholder: plugins/my-plugin
+  - type: input
+    id: git-ref
+    attributes:
+      label: Branch, tag or commit
+      description: Leave empty to use the default branch. The exact commit reviewed is recorded, and later changes are not published until they are submitted and reviewed again.
+      placeholder: v1.0.0
   - type: checkboxes
-    id: fair-play
+    id: rules
     attributes:
-      label: Fair Play & Safety Confirmation
+      label: Rules
       options:
-        - label: This plugin NEVER provides engine moves, evaluations, or assistance during live ongoing games.
+        - label: My plugin never gives an unfair advantage (no engine help, move hints, position lookups, or automated play during games or competitive puzzles).
           required: true
-        - label: This plugin's source code is open and reviewable at the repository URL above.
+        - label: My plugin's code is readable source (not minified or obfuscated) and does not load code from elsewhere.
+          required: true
+        - label: I understand that every new version must be submitted and reviewed again before it is published.
           required: true

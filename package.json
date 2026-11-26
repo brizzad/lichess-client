@@ -25,6 +25,8 @@
     "package:android": "node apps/android-apk/scripts/syncAssets.mjs && JAVA_HOME=\"$HOME/.local/share/android-tools/jdk17\" ANDROID_HOME=\"$HOME/Android/Sdk\" PATH=\"$HOME/.local/share/android-tools/jdk17/bin:$HOME/.local/share/android-tools/gradle-8.11.1/bin:$PATH\" gradle -p apps/android-apk assembleRelease --no-daemon && VER=$(node -p \"require('./package.json').version\") && mkdir -p release/android && cp apps/android-apk/app/build/outputs/apk/release/app-release.apk \"release/android/LichessClient-${VER}-android.apk\"",
     "package:releases": "npm --workspace @lichessreview/desktop run package:all && node apps/pc-extension/scripts/packageRelease.mjs && npm run package:android && node scripts/assembleReleases.mjs",
     "build": "npm run build:core && npm run build:sdk && npm run build:daemon && npm run build:ext",
-    "test": "npm run test:core"
-  }
+    "test": "npm run test:core && npm run test:moderation",
+    "test:moderation": "npm run build:core && node --test moderation/test/"
+  },
+  "license": "GPL-3.0-or-later"
 }

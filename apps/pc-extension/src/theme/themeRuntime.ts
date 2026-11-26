@@ -1,7 +1,7 @@
 import {
   BUILTIN_THEMES,
   DEFAULT_THEME_ID,
-  compileThemeCss,
+  compileThemeStack,
   validateLichessTheme,
   type CompiledThemeBundle,
   type LichessTheme,
@@ -11,7 +11,10 @@ import {
 export type PieceScopeSetting = 'theme' | PieceScope;
 
 export interface StoredThemeState {
-  activeThemeId: string;
+  /** Ordered stack of active theme pack IDs: index 0 = TOP (highest priority). */
+  activeThemeIds: string[];
+  /** Catalog/official theme IDs the user has added to their Theme Manager library. */
+  installedCatalogIds: string[];
   pieceScopeOverride: PieceScopeSetting;
   customThemes: LichessTheme[];
 }
@@ -56,16 +59,17 @@ export function loadThemeState(): StoredThemeState {
     const raw = window.localStorage.getItem(THEME_STATE_STORAGE_KEY);
     if (!raw) {
       return {
-        activeThemeId: DEFAULT_THEME_ID,
+        activeThemeIds: [],
+        installedCatalogIds: [],
         pieceScopeOverride: 'theme',
         customThemes: [],
       };
     }
-    const parsed = JSON.parse(raw) as Partial<StoredThemeState>;
+    const parsed = JSON.parse(raw) as Partial<StoredThemeState> & { activeThemeId?: string };
     const customThemes: LichessTheme[] = [];
     if (Array.isArray(parsed.customThemes)) {
       for (const item of parsed.customThemes) {
-        const res = validateLichessTheme(item);
+        const res = validateLichessTheme(item, { allowPartialPalette: true });
         if (res.valid && res.theme && !res.theme.builtin) {
           customThemes.push({ ...res.theme, builtin: false });
         }
@@ -79,29 +83,77 @@ export function loadThemeState(): StoredThemeState {
         ? parsed.pieceScopeOverride
         : 'theme';
 
+    let activeThemeIds: string[] = [];
+    if (Array.isArray(parsed.activeThemeIds)) {
+      activeThemeIds = parsed.activeThemeIds.filter(
+        (id): id is string => typeof id === 'string' && id.trim().length > 0 && id !== DEFAULT_THEME_ID
+      );
+    } else if (typeof parsed.activeThemeId === 'string' && parsed.activeThemeId !== DEFAULT_THEME_ID) {
+      // Backward compatibility from single-theme storage
+      activeThemeIds = [parsed.activeThemeId];
+    }
+
+    const installedCatalogIds = Array.isArray(parsed.installedCatalogIds)
+      ? parsed.installedCatalogIds.filter((id): id is string => typeof id === 'string')
+      : [];
+
+    // Ensure any active catalog theme is also listed in installedCatalogIds
+    const builtinIds = new Set(BUILTIN_THEMES.map((t) => t.id));
+    for (const id of activeThemeIds) {
+      if (builtinIds.has(id) && !installedCatalogIds.includes(id)) {
+        installedCatalogIds.push(id);
+      }
+    }
+
     return {
-      activeThemeId: typeof parsed.activeThemeId === 'string' ? parsed.activeThemeId : DEFAULT_THEME_ID,
+      activeThemeIds,
+      installedCatalogIds,
       pieceScopeOverride,
       customThemes,
     };
   } catch {
     return {
-      activeThemeId: DEFAULT_THEME_ID,
+      activeThemeIds: [],
+      installedCatalogIds: [],
       pieceScopeOverride: 'theme',
       customThemes: [],
     };
   }
 }
 
-export function getAllThemes(state: StoredThemeState): LichessTheme[] {
+/** All known themes (official catalog + user-imported/created packs). */
+export function getAllKnownThemes(state: StoredThemeState): LichessTheme[] {
   const builtinIds = new Set(BUILTIN_THEMES.map((t) => t.id));
   const userThemes = state.customThemes.filter((t) => !builtinIds.has(t.id));
   return [...BUILTIN_THEMES, ...userThemes];
 }
 
-export function resolveActiveTheme(state: StoredThemeState): LichessTheme {
-  const all = getAllThemes(state);
-  return all.find((t) => t.id === state.activeThemeId) ?? BUILTIN_THEMES[0];
+/** Official downloadable/browsable catalog themes (excluding reset default). */
+export function getCatalogThemes(): LichessTheme[] {
+  return BUILTIN_THEMES.filter((t) => t.id !== DEFAULT_THEME_ID);
+}
+
+/** Themes installed in the user's Theme Manager (installed catalog packs + custom/imported packs). */
+export function getInstalledThemes(state: StoredThemeState): LichessTheme[] {
+  const installedCatalog = BUILTIN_THEMES.filter(
+    (t) => t.id !== DEFAULT_THEME_ID && state.installedCatalogIds.includes(t.id)
+  );
+  const installedIds = new Set(installedCatalog.map((t) => t.id));
+  const custom = state.customThemes.filter((t) => !installedIds.has(t.id));
+  return [...installedCatalog, ...custom];
+}
+
+/** Ordered active theme stack (index 0 = top / highest priority). */
+export function resolveActiveThemeStack(state: StoredThemeState): LichessTheme[] {
+  const byId = new Map(getAllKnownThemes(state).map((t) => [t.id, t]));
+  const stack: LichessTheme[] = [];
+  for (const id of state.activeThemeIds) {
+    const found = byId.get(id);
+    if (found && found.id !== DEFAULT_THEME_ID) {
+      stack.push(found);
+    }
+  }
+  return stack;
 }
 
 export function applyCompiledCssToDocument(css: string): void {
@@ -126,9 +178,9 @@ export function saveAndSyncThemeState(state: StoredThemeState): CompiledThemeBun
     // ignore storage quota errors
   }
 
-  const theme = resolveActiveTheme(state);
+  const stack = resolveActiveThemeStack(state);
   const scopeOverride = state.pieceScopeOverride === 'theme' ? undefined : state.pieceScopeOverride;
-  const compiled = compileThemeCss(theme, { pieceScopeOverride: scopeOverride });
+  const compiled = compileThemeStack(stack, { pieceScopeOverride: scopeOverride });
 
   // 1. Apply immediately to current Lichess Client GUI document
   applyCompiledCssToDocument(compiled.clientGuiCss);
@@ -180,18 +232,20 @@ export function applySavedThemeOnClientPage(): void {
   }
 
   const state = loadThemeState();
-  const theme = resolveActiveTheme(state);
+  const stack = resolveActiveThemeStack(state);
   const scopeOverride = state.pieceScopeOverride === 'theme' ? undefined : state.pieceScopeOverride;
-  const compiled = compileThemeCss(theme, { pieceScopeOverride: scopeOverride });
+  const compiled = compileThemeStack(stack, { pieceScopeOverride: scopeOverride });
   applyCompiledCssToDocument(compiled.clientGuiCss);
 
   // Listen for cross-tab localStorage updates
   window.addEventListener('storage', (ev) => {
     if (ev.key === THEME_STATE_STORAGE_KEY) {
       const next = loadThemeState();
-      const nextTheme = resolveActiveTheme(next);
+      const nextStack = resolveActiveThemeStack(next);
       const nextScope = next.pieceScopeOverride === 'theme' ? undefined : next.pieceScopeOverride;
-      applyCompiledCssToDocument(compileThemeCss(nextTheme, { pieceScopeOverride: nextScope }).clientGuiCss);
+      applyCompiledCssToDocument(
+        compileThemeStack(nextStack, { pieceScopeOverride: nextScope }).clientGuiCss
+      );
     }
   });
 

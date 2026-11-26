@@ -26,17 +26,21 @@ A plugin is a folder containing a `manifest.json` file plus any optional assets 
 ```
 
 ### Supported Permissions
-- `lichess-dom`: Inject `entry.css` and/or `entry.script` on `https://lichess.org` pages (including live games).
-- `live-game-qol`: Use live-game QoL hooks (`LC.onGameStart`, `LC.onMove`, `LC.onLowTime`, `LC.addGameButton`, `LC.setBoardStyle`).
-- `game-finished-hook`: React to finished/archived games.
+- `lichess-dom`: Inject `entry.css` and/or `entry.script` on `https://lichess.org` pages. CSS applies everywhere. **Scripts pause during live games and competitive puzzle modes, and start when the game is over.**
+- `live-game-qol`: Use the live-game hooks (`LC.onGameStart`, `LC.onMove`, `LC.onLowTime`) and run during live games. Only takes effect for directory plugins that passed moderation, including a maintainer check. Local and `.lcc` copies still pause during games.
+- `game-finished-hook`: React to finished games (`LC.onGameFinished`, `LC.addPostGameButton`).
+- `review-hook`: Change the built-in Game Review (coach notes, arrows, panels).
 - `custom-page`: Provide an in-app UI page (`entry.page`, served at `lichessclient://plugin/<id>/<page>`).
 - `storage`: Persist local settings/notes on the user's device.
 - `menu`: Appear in the Lichess Client **Plugins** menu.
 
 ## LCC Accounts & `.lcc` Plugin Packages
 
-- **LCC Account (Verified via Lichess OAuth2 PKCE):** Sign in with your Lichess account inside **Plugins** (`Sign in to LCC (Lichess)`). Your author identity (`@your_lichess_username`) is verified directly against Lichess so nobody can impersonate another player.
-- **`.lcc` Plugin Files:** Any installed user plugin can be exported as a single shareable `.lcc` file (**Export `.lcc`**) and imported in 1 click by any user via **Plugin Browser → + Import `.lcc` File**.
+- **LCC Account (Lichess sign-in):** Sign in with your Lichess account inside **Plugins** to put `@your_lichess_username` on plugins you create and export.
+- **`.lcc` Plugin Files:** Any installed user plugin can be exported as a single shareable `.lcc` file (**Export `.lcc`**) and imported by any user via **Plugin Browser → + Import File**.
+- `.lcc` files are **not reviewed**, and the author name inside them is not signed, so anyone could edit it. Imported plugins are marked "Not reviewed", and their scripts never run during live games. Plugins taken down by moderation are blocked even as renamed copies (matched by file hash).
+
+Calls to hooks your manifest didn't declare are ignored, with a console warning.
 
 ## Developing & Testing Locally
 
@@ -46,7 +50,12 @@ A plugin is a folder containing a `manifest.json` file plus any optional assets 
 
 ## Submitting Your Plugin to the Community Directory
 
-1. Host your plugin folder (including `manifest.json`) in a public GitHub repository.
-2. Open **Plugins → Submit a Plugin** inside Lichess Client (or open a **Plugin Submission** issue on `brizzad/lichess-client`).
-3. Verify your plugin is **Fair Play Safe** (never provides engine moves, evaluations, opening hints, or automation during live games).
-4. Once reviewed, your plugin is added to [`plugins/registry.json`](./registry.json) and becomes 1-click installable in Lichess Client's **Community Directory**.
+Read the **[Plugin Rules](./RULES.md)** first. The main rule is that a plugin must never give anyone an unfair advantage.
+
+1. Host your plugin folder (including `manifest.json`) in a public GitHub repository. Use readable source code, not minified.
+2. Click **Submit for Review** in **Plugins → Create / Submit**, or open a [Plugin Submission](https://github.com/brizzad/lichess-client/issues/new?template=plugin-submission.yml) issue.
+3. Within about an hour, automated moderation (fixed safety rules plus an AI reviewer) posts the result on your issue:
+   - **Approved:** published to [`plugins/registry.json`](./registry.json) with every file pinned by SHA-256, and installable from the **Plugin Browser**.
+   - **Rejected:** the reasons, file and line, plus a case ID for appeals (Lichess Client Discord ticket or the [appeal form](https://github.com/brizzad/lichess-client/issues/new?template=moderation-appeal.yml)).
+   - **Held for maintainer review:** for live-game plugins, plugins that contact non-Lichess servers, or anything the automated review couldn't decide.
+4. To update, bump `version` and submit again. Every version is reviewed.

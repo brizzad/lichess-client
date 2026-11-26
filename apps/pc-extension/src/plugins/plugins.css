@@ -570,6 +570,74 @@ code {
   gap: 10px;
 }
 
+/* Plugin directory */
+.pl-dir-toolbar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.pl-dir-toolbar .pl-input {
+  flex: 1 1 180px;
+  width: auto;
+}
+
+.pl-dir-toolbar select.pl-input {
+  flex: 0 1 170px;
+}
+
+.pl-dir-note {
+  margin: 0 0 12px 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--c-font-dim);
+}
+
+.pl-dir-note a,
+.pl-review-note a {
+  color: var(--c-link, var(--c-primary));
+}
+
+.pl-link-dim {
+  font-size: 12px;
+  color: var(--c-font-dim);
+  text-decoration: none;
+}
+
+.pl-link-dim:hover {
+  color: var(--c-bad);
+  text-decoration: underline;
+}
+
+.pl-badge-danger {
+  background: rgba(204, 51, 51, 0.16);
+  border-color: rgba(204, 51, 51, 0.45);
+  color: #f5a6a6;
+}
+
+.pl-revoked-note {
+  color: #f5a6a6;
+}
+
+.pl-review-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px;
+  border-radius: 3px;
+  border-left: 3px solid var(--c-primary);
+  background: rgba(54, 146, 231, 0.1);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--c-font);
+}
+
+.pl-review-note strong {
+  color: var(--c-font-clearer);
+}
+
 /* Forms (Lichess form3 style) */
 .pl-form-grid {
   display: grid;
@@ -924,4 +992,116 @@ code {
   width: 38px;
   height: 38px;
   object-fit: contain;
+}
+
+/* Minecraft Resource Pack-style Theme Manager Stack */
+.th-manager-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 820px) {
+  .th-manager-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.th-stack-col {
+  background: var(--c-bg-mid);
+  border: 1px solid var(--c-border-page);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.th-stack-col-head {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--c-border-page);
+  background: var(--c-bg-input);
+}
+
+.th-stack-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.th-stack-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--c-border-page);
+}
+
+.th-stack-item:last-child {
+  border-bottom: none;
+}
+
+.th-stack-item.active {
+  background: rgba(54, 146, 231, 0.06);
+}
+
+.th-stack-item.base {
+  background: var(--c-bg-input);
+  opacity: 0.85;
+}
+
+.th-stack-order {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 38px;
+}
+
+.th-priority-num {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--c-font-dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.th-order-btns {
+  display: flex;
+  gap: 2px;
+}
+
+.th-order-btn {
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border-radius: 2px;
+  border: 1px solid var(--c-border);
+  background: linear-gradient(to bottom, var(--c-metal-top), var(--c-metal-bottom));
+  color: var(--c-font-clearer);
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.th-order-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.th-stack-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.th-stack-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+  color: var(--c-font-clearer);
+}
+
+.th-stack-actions {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
 }

@@ -18,3 +18,4 @@ export * from './easyPluginApi.js';
 export * from './advancedInsights.js';
 export * from './coachArrows.js';
 export * from './themes.js';
+export * from './themePackZip.js';

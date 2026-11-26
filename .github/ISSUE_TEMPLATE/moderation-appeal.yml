@@ -1,0 +1,46 @@
+name: Moderation Appeal
+description: Appeal a plugin rejection or takedown (if you can't use the Lichess Client Discord)
+title: "[Appeal] "
+labels: ["moderation-appeal"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Appeals are reviewed by the maintainer personally. The fastest way is a support ticket in the Lichess Client Discord; use this form if you can't.
+  - type: input
+    id: case-id
+    attributes:
+      label: Case ID
+      placeholder: LCM-20261126-ABC123
+    validations:
+      required: true
+  - type: input
+    id: plugin-id
+    attributes:
+      label: Plugin ID
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+    validations:
+      required: true
+  - type: input
+    id: submission
+    attributes:
+      label: Submission link
+      placeholder: https://github.com/brizzad/lichess-client/issues/123
+    validations:
+      required: true
+  - type: input
+    id: rules
+    attributes:
+      label: Rule(s) cited
+      placeholder: Rule 1
+  - type: textarea
+    id: why
+    attributes:
+      label: Why do you believe this is a mistake?
+    validations:
+      required: true

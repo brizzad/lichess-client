@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-25T00:00:00.000Z",
+  "updatedAt": "2026-11-26T00:00:00.000Z",
   "plugins": [
     {
       "manifest": {
@@ -10,7 +10,9 @@
         "author": "Lichess Client",
         "description": "Calms the Lichess interface with subtle contrast tuning, softer borders, and reduced visual clutter while playing or studying.",
         "category": "theme",
-        "permissions": ["lichess-dom"],
+        "permissions": [
+          "lichess-dom"
+        ],
         "entry": {
           "css": "style.css"
         },
@@ -19,8 +21,19 @@
       },
       "bundlePath": "examples/zen-focus-theme",
       "rawBaseUrl": "https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/examples/zen-focus-theme",
-      "files": ["manifest.json", "style.css"],
-      "featured": true
+      "files": [
+        "manifest.json",
+        "style.css"
+      ],
+      "featured": true,
+      "fileHashes": {
+        "manifest.json": "22f88c16a65b4be6098210c2452370d38ec9629b319caded7bbc8feffd3fef72",
+        "style.css": "38d7ff1b60fdb58f4d17c11d137a93c8a4c12d40d7097d4a440662317782723d"
+      },
+      "moderation": {
+        "caseId": "first-party",
+        "by": "maintainer"
+      }
     },
     {
       "manifest": {
@@ -30,7 +43,11 @@
         "author": "Lichess Client",
         "description": "A dedicated in-app chess notebook for recording opening reminders, recurring mistakes, and study takeaways locally.",
         "category": "training",
-        "permissions": ["custom-page", "storage", "menu"],
+        "permissions": [
+          "custom-page",
+          "storage",
+          "menu"
+        ],
         "entry": {
           "page": "index.html"
         },
@@ -39,8 +56,19 @@
       },
       "bundlePath": "examples/postgame-notes",
       "rawBaseUrl": "https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/examples/postgame-notes",
-      "files": ["manifest.json", "index.html"],
-      "featured": true
+      "files": [
+        "manifest.json",
+        "index.html"
+      ],
+      "featured": true,
+      "fileHashes": {
+        "manifest.json": "3b4fe21f2a78125b9b33f4edce7db8013f1fe8b0bb0abf275fbf8443835a88b1",
+        "index.html": "a13d6060e4913fac2eb27e9c448774592acff35e78153d12ccc290712a15da30"
+      },
+      "moderation": {
+        "caseId": "first-party",
+        "by": "maintainer"
+      }
     },
     {
       "manifest": {
@@ -50,7 +78,10 @@
         "author": "Lichess Client",
         "description": "Built in 6 lines with the optional Easy Scripting API: plays a gentle chime and reminds you to reflect on your key turning point after every finished game.",
         "category": "training",
-        "permissions": ["lichess-dom", "game-finished-hook"],
+        "permissions": [
+          "lichess-dom",
+          "game-finished-hook"
+        ],
         "entry": {
           "script": "content.js"
         },
@@ -59,8 +90,19 @@
       },
       "bundlePath": "examples/postgame-reminder-easy",
       "rawBaseUrl": "https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/examples/postgame-reminder-easy",
-      "files": ["manifest.json", "content.js"],
-      "featured": true
+      "files": [
+        "manifest.json",
+        "content.js"
+      ],
+      "featured": true,
+      "fileHashes": {
+        "manifest.json": "9175cc88fe80147e39a8c20bcdf66061ce7e3b392063d393d6d2825105bddfb2",
+        "content.js": "e48ecdc94812b8bb88ed5d4fc30f992888b6a17112800598235e0607102c09e7"
+      },
+      "moderation": {
+        "caseId": "first-party",
+        "by": "maintainer"
+      }
     }
   ]
 }

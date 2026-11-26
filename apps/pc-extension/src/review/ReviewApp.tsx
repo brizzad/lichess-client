@@ -3114,7 +3114,7 @@ export const ReviewApp: React.FC = () => {
                                 setTimeout(() => setSummaryCopied(false), 2000);
                               });
                             }}
-                            title="Copy a shareable Chess.com-style Game Review summary"
+                            title="Copy a shareable Game Review summary"
                           >
                             {summaryCopied ? <><IconCheck size={11} /> Summary Copied</> : <><IconCopy size={11} /> Share Summary</>}
                           </button>

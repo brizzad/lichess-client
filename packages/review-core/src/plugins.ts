@@ -28,6 +28,10 @@ export interface LccPluginPackage {
     algorithm: 'sha256';
     files: Record<string, string>;
   };
+  /**
+   * Who exported the file, as claimed by the exporting client. NOT cryptographically signed:
+   * anyone can edit it, so never present it as verified. Only directory plugins are vetted.
+   */
   publisher?: {
     lichessId: string;
     username: string;
@@ -74,6 +78,19 @@ export interface InstalledPlugin {
   installedAt: string;
   source: 'builtin' | 'local' | 'registry';
   installPath?: string;
+  /** Set when moderation took this plugin down; it stays disabled and cannot be re-enabled. */
+  revoked?: { caseId: string; reason: string };
+  /** True when the plugin may run during live games (reviewed directory plugin with intact files). */
+  liveGameAllowed?: boolean;
+}
+
+export interface PluginModerationInfo {
+  caseId: string;
+  reviewedAt?: string;
+  rulesVersion?: number;
+  models?: string[];
+  /** "ai" or "maintainer:<login>" */
+  by?: string;
 }
 
 export interface PluginRegistryEntry {
@@ -82,9 +99,109 @@ export interface PluginRegistryEntry {
   bundlePath?: string;
   rawBaseUrl?: string;
   files?: string[];
-  /** Optional per-file SHA-256 hex hashes verified during remote registry install */
+  /** Per-file SHA-256 hex hashes. Required for remote installs; every file must match. */
   fileHashes?: Record<string, string>;
   featured?: boolean;
+  /** Present for community plugins that passed moderation. */
+  moderation?: PluginModerationInfo;
+  source?: { repository: string; commit: string; path?: string };
+  submittedBy?: string;
+  issueNumber?: number;
+}
+
+export interface PluginRevocation {
+  id: string;
+  /** Revoked versions ("*" = all versions). */
+  versions?: string[];
+  /** Reviewed file hashes of the revoked version; also matches copies shared as files. */
+  fileHashes?: Record<string, string>;
+  caseId: string;
+  reason: string;
+  revokedAt: string;
+  by?: string;
+}
+
+export interface PluginRevocationList {
+  schemaVersion: 1;
+  updatedAt: string;
+  revoked: PluginRevocation[];
+}
+
+export const PLUGIN_REGISTRY_URL =
+  'https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/registry.json';
+export const PLUGIN_REVOCATIONS_URL =
+  'https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/revoked.json';
+export const PLUGIN_RULES_URL = 'https://github.com/brizzad/lichess-client/blob/main/plugins/RULES.md';
+export const PLUGIN_REPORT_URL =
+  'https://github.com/brizzad/lichess-client/issues/new?template=plugin-report.yml';
+
+/** Parses revoked.json defensively (it comes from the network). */
+export function parseRevocationList(raw: unknown): PluginRevocation[] {
+  if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { revoked?: unknown }).revoked)) return [];
+  const out: PluginRevocation[] = [];
+  for (const r of (raw as { revoked: unknown[] }).revoked) {
+    if (!r || typeof r !== 'object') continue;
+    const o = r as Record<string, unknown>;
+    if (typeof o.id !== 'string' || !isValidPluginId(o.id)) continue;
+    const fileHashes: Record<string, string> = {};
+    if (o.fileHashes && typeof o.fileHashes === 'object') {
+      for (const [k, v] of Object.entries(o.fileHashes as Record<string, unknown>)) {
+        if (typeof v === 'string' && /^[a-f0-9]{64}$/i.test(v)) fileHashes[k] = v.toLowerCase();
+      }
+    }
+    out.push({
+      id: o.id,
+      versions: Array.isArray(o.versions) ? o.versions.filter((v): v is string => typeof v === 'string') : undefined,
+      fileHashes,
+      caseId: typeof o.caseId === 'string' ? o.caseId.slice(0, 40) : 'unknown',
+      reason: typeof o.reason === 'string' ? o.reason.slice(0, 280) : 'Removed by moderation.',
+      revokedAt: typeof o.revokedAt === 'string' ? o.revokedAt : '',
+      by: typeof o.by === 'string' ? o.by : undefined,
+    });
+  }
+  return out;
+}
+
+/**
+ * Finds the revocation that applies to an installed plugin: same id and a revoked version, or
+ * any file whose content hash matches a revoked file (catches copies shared as .lcc / folders).
+ */
+export function findRevocation(
+  manifest: Pick<PluginManifest, 'id' | 'version'>,
+  installedHashes: Record<string, string>,
+  revocations: PluginRevocation[]
+): PluginRevocation | null {
+  const hashes = new Set(Object.values(installedHashes).map((h) => h.toLowerCase()));
+  for (const r of revocations) {
+    if (r.id === manifest.id && (!r.versions || r.versions.includes('*') || r.versions.includes(manifest.version))) {
+      return r;
+    }
+    const revokedHashes = Object.entries(r.fileHashes || {})
+      .filter(([p]) => p !== 'manifest.json')
+      .map(([, h]) => h);
+    if (revokedHashes.length > 0 && revokedHashes.some((h) => hashes.has(h))) return r;
+  }
+  return null;
+}
+
+/**
+ * Plugins may only run scripts during live games when they come from the moderated directory,
+ * declared "live-game-qol", and every installed file still matches the reviewed hash.
+ */
+export function isLiveGameAllowed(params: {
+  manifest: PluginManifest;
+  source: InstalledPlugin['source'];
+  reviewedHashes?: Record<string, string>;
+  installedHashes: Record<string, string>;
+  moderated: boolean;
+}): boolean {
+  const { manifest, source, reviewedHashes, installedHashes, moderated } = params;
+  if (source !== 'registry' || !moderated) return false;
+  if (!manifest.permissions.includes('live-game-qol')) return false;
+  if (!reviewedHashes || Object.keys(reviewedHashes).length === 0) return false;
+  const installedPaths = Object.keys(installedHashes);
+  if (installedPaths.length === 0) return false;
+  return installedPaths.every((p) => reviewedHashes[p] && reviewedHashes[p].toLowerCase() === installedHashes[p].toLowerCase());
 }
 
 export interface PluginRegistry {
@@ -146,8 +263,10 @@ export const PLUGIN_PERMISSION_META: Record<
     elevated: true,
   },
   'live-game-qol': {
-    label: 'Live Game QoL Hooks',
-    description: 'Enhance live games with custom timers, board styling, move sounds, or focus overlays.',
+    label: 'Live Game Hooks',
+    description:
+      'Run during live games (clock alerts, focus overlays, sounds). Only works for directory plugins that passed moderation and a maintainer check; other plugins wait until the game ends.',
+    elevated: true,
   },
   'game-finished-hook': {
     label: 'Finished Game Hook',
@@ -177,7 +296,7 @@ export const BUILTIN_GAME_REVIEW_MANIFEST: PluginManifest = {
   version: '0.1.0',
   author: 'Lichess Client',
   description:
-    'Chess.com-style post-game analysis with local Stockfish 19, accuracy scoring, Elo-Reasonable Coach, key moments, and Lichess classic sounds.',
+    'Post-game analysis with local Stockfish 19: move grading, accuracy, an Elo-aware coach, key moments, and Lichess sounds. Only works on finished games.',
   category: 'analysis',
   permissions: ['game-finished-hook', 'custom-page', 'storage', 'menu'],
   entry: {
@@ -385,52 +504,18 @@ export function createDefaultBuiltinPlugins(installedAt = new Date().toISOString
 }
 
 export function buildPluginSubmissionIssueUrl(
-  input: PluginSubmissionInput,
+  input: Pick<PluginSubmissionInput, 'id' | 'name' | 'repository'> & { pluginPath?: string; gitRef?: string },
   repoSlug = 'brizzad/lichess-client'
 ): string {
-  const manifestObj: PluginManifest = {
-    id: input.id.trim(),
-    name: input.name.trim(),
-    version: input.version.trim(),
-    author: input.author.trim(),
-    description: input.description.trim(),
-    category: input.category,
-    permissions: input.permissions,
-    ...(input.entry && Object.keys(input.entry).length > 0 ? { entry: input.entry } : {}),
-    ...(input.homepage?.trim() ? { homepage: input.homepage.trim() } : {}),
-    repository: input.repository.trim(),
-    fairPlaySafe: input.fairPlaySafe,
-  };
-
-  const title = `[Plugin Submission] ${manifestObj.name} (${manifestObj.id})`;
-  const bodyLines = [
-    '### Plugin Submission',
-    '',
-    `- **Name:** ${manifestObj.name}`,
-    `- **ID:** \`${manifestObj.id}\``,
-    `- **Version:** ${manifestObj.version}`,
-    `- **Author:** ${manifestObj.author}`,
-    `- **Category:** ${manifestObj.category}`,
-    `- **Repository:** ${manifestObj.repository}`,
-    ...(manifestObj.homepage ? [`- **Homepage:** ${manifestObj.homepage}`] : []),
-    `- **Fair Play Safe:** ${manifestObj.fairPlaySafe ? 'Yes (no live-game engine assistance)' : 'No'}`,
-    '',
-    '### Description',
-    manifestObj.description,
-    '',
-    '### Manifest (`manifest.json`)',
-    '```json',
-    JSON.stringify(manifestObj, null, 2),
-    '```',
-  ];
-
+  // GitHub issue forms pre-fill fields from query parameters named after each field's id.
   const params = new URLSearchParams({
     template: 'plugin-submission.yml',
-    labels: 'plugin-submission',
-    title,
-    body: bodyLines.join('\n'),
+    title: `[Plugin Submission] ${input.name.trim()} (${input.id.trim()})`,
+    'plugin-id': input.id.trim(),
+    repository: input.repository.trim(),
   });
-
+  if (input.pluginPath?.trim()) params.set('plugin-path', input.pluginPath.trim());
+  if (input.gitRef?.trim()) params.set('git-ref', input.gitRef.trim());
   return `https://github.com/${repoSlug}/issues/new?${params.toString()}`;
 }
 

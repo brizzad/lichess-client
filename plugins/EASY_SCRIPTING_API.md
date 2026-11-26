@@ -155,10 +155,11 @@ LC.zenMode({
 
 ## Fair Play Rules (Important!)
 
-Lichess Client strictly respects [Lichess Fair Play](https://lichess.org/page/fair-play).
-- **Allowed:** Themes, hiding distractions, chimes, post-game reminders, study notes, shortcuts, and post-game analysis tools.
-- **Not Allowed:** Anything that suggests moves, evaluates positions, or assists you **during an ongoing live game**.
-- Notice that `LC.onGameFinished(...)` and `LC.addPostGameButton(...)` have built-in Fair Play protection and automatically refuse to activate during live games.
+Lichess Client follows [Lichess Fair Play](https://lichess.org/page/fair-play). The full rules are in [RULES.md](./RULES.md).
+- **Allowed:** themes, hiding distractions, chimes, post-game reminders, study notes, shortcuts, and post-game analysis tools.
+- **Not allowed:** anything that suggests moves, evaluates positions, looks up openings, or plays for you **during a game**.
+- **Built-in protection:** your script waits until the game is over before it starts. Only reviewed directory plugins with the `live-game-qol` permission run during live games.
+- **Permissions are enforced:** `LC.onGameStart`, `LC.onMove` and `LC.onLowTime` need `live-game-qol`, and `LC.onGameFinished` and `LC.addPostGameButton` need `game-finished-hook`. The **Create Local Starter Plugin** button adds these for you.
 
 ---
 
@@ -167,4 +168,4 @@ Lichess Client strictly respects [Lichess Fair Play](https://lichess.org/page/fa
 Once you've tested your plugin locally:
 1. Click **Open Folder** on your plugin card in **Plugins → Manage Plugins...** to view your `manifest.json` and `content.js`.
 2. Upload those files to a public GitHub repository.
-3. Open **Plugins → Submit a Plugin** inside Lichess Client, paste your repository URL, and click **Submit to GitHub Directory →**.
+3. Open **Plugins → Create / Submit** inside Lichess Client, paste your repository URL, and click **Submit for Review**. The automated reviewer posts its decision on your submission within about an hour.

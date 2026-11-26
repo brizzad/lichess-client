@@ -3,11 +3,16 @@ import {
   AMETHYST_MIST_THEME,
   BUILTIN_THEMES,
   LICHESS_DEFAULT_THEME,
+  OBSIDIAN_VIOLET_THEME,
   buildPieceOverrideCss,
   compileThemeCss,
+  compileThemeStack,
+  mergeThemeStack,
   sanitizeThemeCss,
   validateLichessTheme,
+  type LichessTheme,
 } from './themes.js';
+import { buildZipArchive, extractZipArchive, packThemeToZip, unpackThemeFromZip } from './themePackZip.js';
 
 describe('Custom Theme Engine', () => {
   it('includes Amethyst Mist light-purple showcase theme with all 12 custom SVG pieces', () => {
@@ -91,5 +96,59 @@ describe('Custom Theme Engine', () => {
     const compiled = compileThemeCss(LICHESS_DEFAULT_THEME);
     expect(compiled.lichessCss).toBe('');
     expect(compiled.clientGuiCss).toBe('');
+  });
+
+  it('merges a Minecraft-style theme stack with top priority winning and lower packs filling gaps', () => {
+    const topPieceOnlyPack: LichessTheme = {
+      id: 'gold-queen-only',
+      name: 'Gold Queen Only',
+      author: 'User',
+      version: '1.0.0',
+      description: 'Only replaces the white queen',
+      palette: {},
+      pieces: {
+        scope: 'both',
+        images: {
+          wQ: 'https://example.com/gold-wq.png',
+        },
+      },
+    };
+
+    // Stack: top = gold-queen-only, middle = obsidian-violet (dark palette & board, no pieces), bottom = amethyst-mist (12 pieces)
+    const merged = mergeThemeStack([topPieceOnlyPack, OBSIDIAN_VIOLET_THEME, AMETHYST_MIST_THEME]);
+    expect(merged).not.toBeNull();
+    // Palette comes from Obsidian Violet (higher than Amethyst Mist; top pack had empty palette)
+    expect(merged!.palette.bgPage).toBe(OBSIDIAN_VIOLET_THEME.palette.bgPage);
+    expect(merged!.mode).toBe('dark');
+    // White Queen comes from top pack, while White King falls through to Amethyst Mist!
+    expect(merged!.pieces?.images.wQ).toBe('https://example.com/gold-wq.png');
+    expect(merged!.pieces?.images.wK).toBe(AMETHYST_MIST_THEME.pieces?.images.wK);
+
+    const compiled = compileThemeStack([topPieceOnlyPack, OBSIDIAN_VIOLET_THEME, AMETHYST_MIST_THEME]);
+    expect(compiled.lichessCss).toContain('gold-wq.png');
+    expect(compiled.lichessCss).toContain(OBSIDIAN_VIOLET_THEME.palette.bgPage!);
+  });
+
+  it('packs and unpacks Minecraft-style .zip theme packs and respects deleted files', async () => {
+    const zipBytes = packThemeToZip(AMETHYST_MIST_THEME);
+    const extracted = await extractZipArchive(zipBytes);
+    expect(extracted.has('pack.json')).toBe(true);
+    expect(extracted.has('assets/palette.json')).toBe(true);
+    expect(extracted.has('assets/board.json')).toBe(true);
+    expect(extracted.has('assets/pieces/wK.svg')).toBe(true);
+    expect(extracted.has('assets/pieces/wP.svg')).toBe(true);
+
+    // Simulate a user opening the .zip and deleting assets/palette.json and assets/pieces/wP.svg!
+    const modifiedEntries = Array.from(extracted.entries())
+      .filter(([path]) => path !== 'assets/palette.json' && path !== 'assets/pieces/wP.svg')
+      .map(([path, bytes]) => ({ path, bytes }));
+    const editedZip = buildZipArchive(modifiedEntries);
+
+    const unpacked = await unpackThemeFromZip(editedZip, 'amethyst-mist.zip');
+    expect(unpacked.valid).toBe(true);
+    expect(Object.keys(unpacked.theme!.palette)).toHaveLength(0);
+    expect(unpacked.theme!.pieces?.images.wP).toBeUndefined();
+    expect(unpacked.theme!.pieces?.images.wK).toBeTruthy();
+    expect(unpacked.theme!.board?.lightSquare).toBe('#f2eaff');
   });
 });

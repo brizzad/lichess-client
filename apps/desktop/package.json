@@ -43,14 +43,19 @@
       }
     ],
     "linux": {
-      "target": ["AppImage"],
+      "target": [
+        "AppImage"
+      ],
       "category": "Game",
       "syncDesktopName": true,
       "icon": "app-assets/icon-512.png",
       "artifactName": "LichessClient-${version}-linux-${arch}.${ext}"
     },
     "win": {
-      "target": ["nsis", "portable"],
+      "target": [
+        "nsis",
+        "portable"
+      ],
       "signAndEditExecutable": false,
       "icon": "app-assets/icon.ico",
       "artifactName": "LichessClient-${version}-windows-${ext}"
@@ -64,5 +69,6 @@
     "portable": {
       "artifactName": "LichessClient-${version}-windows-portable.exe"
     }
-  }
+  },
+  "license": "GPL-3.0-or-later"
 }

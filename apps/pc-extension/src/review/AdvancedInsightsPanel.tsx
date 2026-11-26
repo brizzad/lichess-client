@@ -39,7 +39,7 @@ export const AdvancedInsightsPanel: React.FC<Props> = ({
   if (insights.totalGames === 0) {
     return (
       <div className="insights-empty">
-        Sync your Lichess games or review a few games to unlock <strong>Diamond+ Insights</strong>{' '}
+        Sync your Lichess games or review a few games to unlock <strong>Deep Insights</strong>{' '}
         (Accuracy Trend, Time-of-Day Peak Performance, White vs Black, Phase Mastery, and Opening Repertoire).
       </div>
     );
@@ -99,7 +99,7 @@ export const AdvancedInsightsPanel: React.FC<Props> = ({
   return (
     <div className="insights-wrap">
       <div className="insights-section-title">
-        Diamond+ Analytics ({insights.totalGames} games · {insights.reviewedGames} Stockfish-reviewed)
+        Deep Insights ({insights.totalGames} games · {insights.reviewedGames} Stockfish-reviewed)
       </div>
 
       {/* Headline Takeaways */}

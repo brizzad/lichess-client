@@ -6,8 +6,17 @@ import {
   EASY_SCRIPT_RECIPES,
   GAME_REVIEW_PLUGIN_ID,
   PLUGIN_PERMISSION_META,
+  PLUGIN_REGISTRY_URL,
+  PLUGIN_REPORT_URL,
+  PLUGIN_REVOCATIONS_URL,
+  PLUGIN_RULES_URL,
+  buildEasyPluginApiRuntimeScript,
+  buildPluginInjectionScript,
   buildPluginSubmissionIssueUrl,
   createDefaultBuiltinPlugins,
+  findRevocation,
+  isLiveGameAllowed,
+  parseRevocationList,
   slugifyPluginId,
   validateLccPackage,
   validatePluginManifest,
@@ -22,7 +31,7 @@ import {
   type ReviewMode,
 } from '@lichessreview/review-core';
 import { IconCheck, IconCopy, IconKnight, IconRefresh, IconSliders, IconStar } from '../components/Icons';
-import { ThemeBrowser } from './ThemeBrowser';
+import { ThemeBrowser, type ThemeViewMode } from './ThemeBrowser';
 import { applySavedThemeOnClientPage } from '../theme/themeRuntime';
 
 interface DesktopBridge {
@@ -65,7 +74,7 @@ declare global {
 
 type ActiveSection = 'plugins' | 'themes' | 'settings';
 type ActiveTab = 'installed' | 'directory' | 'submit';
-type ThemeTab = 'browser' | 'studio';
+type ThemeTab = ThemeViewMode;
 
 const FALLBACK_STORAGE_KEY = 'lichessclient.gameReviewEnabled';
 const CLIENT_SETTINGS_STORAGE_KEY = 'lichessclient.settings.v1';
@@ -74,6 +83,24 @@ const LOCAL_IMPORTED_PLUGINS_KEY = 'lichessclient.importedPlugins.v1';
 interface LocalStoredPlugin {
   plugin: InstalledPlugin;
   files: Record<string, string>;
+  /** Hashes moderation reviewed (directory installs only). */
+  reviewedHashes?: Record<string, string>;
+  moderated?: boolean;
+}
+
+const RUNTIME_INJECTION_ID = '__lc_runtime__';
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function hashFiles(files: Record<string, string>): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const [p, content] of Object.entries(files)) out[p] = await sha256Hex(content);
+  return out;
 }
 
 function loadLocalStoredPlugins(): LocalStoredPlugin[] {
@@ -100,19 +127,33 @@ function saveLocalStoredPlugins(items: LocalStoredPlugin[]): void {
   } catch {
     // ignore storage quota errors
   }
-  // Sync active CSS/script injections to Android WebView if running inside the APK
+  // Sync active CSS/script injections to Android WebView if running inside the APK.
+  // Scripts get the same fair-play gate and per-plugin API as on desktop.
   try {
-    const active = items
-      .filter((item) => item.plugin.enabled)
+    const active: Array<{ id: string; version?: string; css?: string; script?: string }> = items
+      .filter((item) => item.plugin.enabled && !item.plugin.revoked)
       .map((item) => {
-        const entry = item.plugin.manifest.entry;
+        const { manifest } = item.plugin;
+        const entry = manifest.entry;
+        const rawScript = entry?.script ? item.files[entry.script] : undefined;
         return {
-          id: item.plugin.manifest.id,
+          id: manifest.id,
+          version: manifest.version,
           css: entry?.css ? item.files[entry.css] : undefined,
-          script: entry?.script ? item.files[entry.script] : undefined,
+          script: rawScript
+            ? buildPluginInjectionScript({
+                id: manifest.id,
+                script: rawScript,
+                permissions: manifest.permissions,
+                allowDuringLiveGames: Boolean(item.plugin.liveGameAllowed),
+              })
+            : undefined,
         };
       })
       .filter((x) => Boolean(x.css || x.script));
+    if (active.some((x) => x.script)) {
+      active.unshift({ id: RUNTIME_INJECTION_ID, script: buildEasyPluginApiRuntimeScript() });
+    }
     window.LichessClientPluginsAndroid?.syncActiveInjections?.(JSON.stringify(active));
   } catch {
     // ignore bridge errors
@@ -163,9 +204,12 @@ export const PluginsApp: React.FC = () => {
 
   const [activeSection, setActiveSection] = useState<ActiveSection>(readInitialSection);
   const [activeTab, setActiveTab] = useState<ActiveTab>(readInitialTab);
-  const [themeTab, setThemeTab] = useState<ThemeTab>(() =>
-    new URLSearchParams(window.location.search).get('tab') === 'theme-studio' ? 'studio' : 'browser'
-  );
+  const [themeTab, setThemeTab] = useState<ThemeTab>(() => {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t === 'theme-studio') return 'studio';
+    if (t === 'theme-browser') return 'browser';
+    return 'manager';
+  });
 
   useEffect(() => {
     applySavedThemeOnClientPage();
@@ -197,6 +241,8 @@ export const PluginsApp: React.FC = () => {
   const [subHomepage, setSubHomepage] = useState('');
   const [subPermissions, setSubPermissions] = useState<PluginPermission[]>(['lichess-dom']);
   const [subFairPlay, setSubFairPlay] = useState(true);
+  const [subPluginPath, setSubPluginPath] = useState('');
+  const [subGitRef, setSubGitRef] = useState('');
   const [useEasyScript, setUseEasyScript] = useState(false);
   const [easyScriptCode, setEasyScriptCode] = useState(EASY_SCRIPT_RECIPES[0].code);
   const [copiedManifest, setCopiedManifest] = useState(false);
@@ -245,6 +291,42 @@ export const PluginsApp: React.FC = () => {
     }
   }, [bridge]);
 
+  // Browser extension / Android: apply the moderation takedown list to locally stored plugins.
+  useEffect(() => {
+    if (bridge) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const resp = await fetch(PLUGIN_REVOCATIONS_URL, { cache: 'no-store' });
+        if (!resp.ok) return;
+        const revocations = parseRevocationList(await resp.json());
+        if (revocations.length === 0) return;
+        const items = loadLocalStoredPlugins();
+        const disabled: string[] = [];
+        for (const item of items) {
+          if (item.plugin.revoked) continue;
+          const hit = findRevocation(item.plugin.manifest, await hashFiles(item.files), revocations);
+          if (hit) {
+            item.plugin = { ...item.plugin, enabled: false, revoked: { caseId: hit.caseId, reason: hit.reason } };
+            disabled.push(item.plugin.manifest.name);
+          }
+        }
+        if (cancelled || disabled.length === 0) return;
+        saveLocalStoredPlugins(items);
+        setPlugins((prev) => [...prev.filter((p) => p.builtin), ...items.map((x) => x.plugin)]);
+        setBanner({
+          kind: 'error',
+          text: `Disabled by Lichess Client moderation: ${disabled.join(', ')}. See the Installed tab for details.`,
+        });
+      } catch {
+        // offline: try again next time
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [bridge]);
+
   const loadRegistry = async (includeRemote = true) => {
     setLoadingRegistry(true);
     try {
@@ -252,9 +334,7 @@ export const PluginsApp: React.FC = () => {
         const reg = await bridge.getRegistry(includeRemote);
         setRegistry(reg);
       } else {
-        const resp = await fetch(
-          'https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/registry.json'
-        );
+        const resp = await fetch(PLUGIN_REGISTRY_URL, { cache: 'no-store' });
         if (resp.ok) {
           setRegistry((await resp.json()) as PluginRegistry);
         }
@@ -340,6 +420,13 @@ export const PluginsApp: React.FC = () => {
   const installedIds = useMemo(() => new Set(plugins.map((p) => p.manifest.id)), [plugins]);
 
   const handleToggle = async (plugin: InstalledPlugin, nextEnabled: boolean) => {
+    if (nextEnabled && plugin.revoked) {
+      setBanner({
+        kind: 'error',
+        text: `"${plugin.manifest.name}" was removed by Lichess Client moderation (case ${plugin.revoked.caseId}) and can't be turned back on.`,
+      });
+      return;
+    }
     setBusyId(plugin.manifest.id);
     try {
       if (bridge) {
@@ -567,9 +654,69 @@ export const PluginsApp: React.FC = () => {
     });
   }, [registry, browserSearch, browserCategory]);
 
+  /** Browser extension / Android install: download, verify every file against its moderation hash, store. */
+  const installRegistryEntryWeb = async (entry: PluginRegistryEntry) => {
+    const check = validatePluginManifest(entry.manifest);
+    if (!check.valid || !check.manifest) throw new Error('This directory entry has an invalid manifest.');
+    const pinned = entry.fileHashes ?? {};
+    const files = entry.files ?? [];
+    if (!entry.rawBaseUrl || files.length === 0 || files.some((f) => !pinned[f])) {
+      throw new Error('This plugin is not pinned to reviewed file hashes, so it cannot be installed.');
+    }
+    if (!entry.moderation?.caseId) throw new Error('This plugin has no moderation record, so it cannot be installed.');
+    const base = entry.rawBaseUrl.endsWith('/') ? entry.rawBaseUrl : `${entry.rawBaseUrl}/`;
+    if (!base.startsWith('https://raw.githubusercontent.com/')) throw new Error('Untrusted download location.');
+    const textFile = /\.(json|js|mjs|css|html|htm|md|txt|svg)$/i;
+    const downloaded: Record<string, string> = {};
+    for (const rel of files) {
+      if (!textFile.test(rel)) {
+        throw new Error(`"${rel}" is a binary asset; this plugin can only be installed in the desktop app.`);
+      }
+      const resp = await fetch(new URL(rel, base).toString(), { cache: 'no-store' });
+      if (!resp.ok) throw new Error(`Could not download ${rel} (HTTP ${resp.status}).`);
+      const text = await resp.text();
+      if ((await sha256Hex(text)) !== pinned[rel].toLowerCase()) {
+        throw new Error(`"${rel}" differs from the reviewed version; installation stopped.`);
+      }
+      downloaded[rel] = text;
+    }
+    const reviewedHashes = Object.fromEntries(files.map((f) => [f, pinned[f].toLowerCase()]));
+    const installedHashes = await hashFiles(downloaded);
+    const plugin: InstalledPlugin = {
+      manifest: check.manifest,
+      enabled: true,
+      builtin: false,
+      installedAt: new Date().toISOString(),
+      source: 'registry',
+      liveGameAllowed: isLiveGameAllowed({
+        manifest: check.manifest,
+        source: 'registry',
+        reviewedHashes,
+        installedHashes,
+        moderated: true,
+      }),
+    };
+    const nextLocal = [
+      ...loadLocalStoredPlugins().filter((item) => item.plugin.manifest.id !== plugin.manifest.id),
+      { plugin, files: downloaded, reviewedHashes, moderated: true },
+    ];
+    saveLocalStoredPlugins(nextLocal);
+    setPlugins((prev) => [...prev.filter((p) => p.builtin), ...nextLocal.map((x) => x.plugin)]);
+  };
+
   const handleInstallRegistry = async (entry: PluginRegistryEntry) => {
-    if (!bridge) return;
     setBusyId(entry.manifest.id);
+    if (!bridge) {
+      try {
+        await installRegistryEntryWeb(entry);
+        setBanner({ kind: 'success', text: `Installed "${entry.manifest.name}" v${entry.manifest.version}.` });
+      } catch (err) {
+        setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Install failed.' });
+      } finally {
+        setBusyId(null);
+      }
+      return;
+    }
     try {
       const res = await bridge.installFromRegistry(entry);
       setPlugins(res.plugins);
@@ -669,6 +816,8 @@ export const PluginsApp: React.FC = () => {
     }
     if (!submissionInput.repository) {
       errors.push('repository URL is required for community plugin submissions.');
+    } else if (!/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/?$/.test(submissionInput.repository)) {
+      errors.push('repository must be a public GitHub repository (https://github.com/owner/repo).');
     }
     return { valid: errors.length === 0, errors, manifest: base.manifest };
   }, [submissionInput, isDesktop, lccAccount]);
@@ -731,7 +880,13 @@ export const PluginsApp: React.FC = () => {
       setBanner({ kind: 'error', text: submissionValidation.errors[0] || 'Please fix form errors first.' });
       return;
     }
-    const url = buildPluginSubmissionIssueUrl(submissionInput);
+    const url = buildPluginSubmissionIssueUrl({
+      id: submissionInput.id,
+      name: submissionInput.name,
+      repository: submissionInput.repository,
+      pluginPath: subPluginPath,
+      gitRef: subGitRef,
+    });
     if (bridge) {
       await bridge.openExternal(url);
     } else {
@@ -739,7 +894,7 @@ export const PluginsApp: React.FC = () => {
     }
     setBanner({
       kind: 'success',
-      text: 'Opened pre-filled Plugin Submission form on GitHub!',
+      text: 'Opened the pre-filled submission form on GitHub. Your plugin is reviewed automatically within about an hour.',
     });
   };
 
@@ -905,6 +1060,16 @@ export const PluginsApp: React.FC = () => {
           <div className="pl-subnav-sep" />
           <button
             type="button"
+            className={`pl-subnav-item ${activeSection === 'themes' && themeTab === 'manager' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveSection('themes');
+              setThemeTab('manager');
+            }}
+          >
+            <span>Theme Manager</span>
+          </button>
+          <button
+            type="button"
             className={`pl-subnav-item ${activeSection === 'themes' && themeTab === 'browser' ? 'active' : ''}`}
             onClick={() => {
               setActiveSection('themes');
@@ -990,7 +1155,7 @@ export const PluginsApp: React.FC = () => {
                           <input
                             type="checkbox"
                             checked={plugin.enabled}
-                            disabled={isBusy}
+                            disabled={isBusy || Boolean(plugin.revoked)}
                             onChange={(e) => handleToggle(plugin, e.target.checked)}
                           />
                           <span className="pl-switch-track">
@@ -1000,11 +1165,32 @@ export const PluginsApp: React.FC = () => {
                       </div>
 
                       <p className="pl-row-desc">{manifest.description}</p>
+                      {plugin.revoked && (
+                        <p className="pl-row-desc pl-revoked-note">
+                          This plugin was removed from the directory by Lichess Client moderation and has been turned
+                          off: {plugin.revoked.reason}
+                        </p>
+                      )}
 
                       <div className="pl-chips">
+                        {plugin.revoked && (
+                          <span className="pl-badge pl-badge-danger" title={plugin.revoked.reason}>
+                            Removed by moderation · {plugin.revoked.caseId}
+                          </span>
+                        )}
                         {plugin.builtin && <span className="pl-badge pl-badge-builtin">Built-in</span>}
                         <span className="pl-badge">{manifest.category}</span>
-                        {manifest.fairPlaySafe && <span className="pl-badge pl-badge-safe">Fair Play Safe</span>}
+                        {plugin.source === 'registry' && <span className="pl-badge pl-badge-safe">Reviewed</span>}
+                        {plugin.source === 'local' && (
+                          <span className="pl-badge" title="Installed from a file or folder, so it was not reviewed. Its scripts never run during live games.">
+                            Not reviewed
+                          </span>
+                        )}
+                        {!plugin.builtin && manifest.entry?.script && !plugin.liveGameAllowed && (
+                          <span className="pl-badge" title="Fair-play protection: this plugin's script starts after the game ends.">
+                            Paused during live games
+                          </span>
+                        )}
                         {manifest.permissions.map((perm) => (
                           <span
                             key={perm}
@@ -1087,33 +1273,130 @@ export const PluginsApp: React.FC = () => {
                   </p>
                 </div>
               </div>
-              <div className="pl-coming-soon">
-                <span className="pl-badge pl-badge-warn">Coming Soon</span>
-                <h2 style={{ margin: '4px 0 0 0', fontSize: 18, fontWeight: 400, color: 'var(--c-font-clearer)' }}>
-                  Community Plugin Directory
-                </h2>
-                <p
-                  style={{
-                    margin: 0,
-                    maxWidth: 460,
-                    fontSize: 13.5,
-                    color: 'var(--c-font-dim)',
-                    lineHeight: 1.5,
-                  }}
-                >
-                  The built-in Plugin Browser is coming soon so you can discover and install community plugins
-                  with one click. In the meantime, import any <code>.lcc</code> or <code>manifest.json</code>{' '}
-                  plugin file directly from your device.
+              <div className="pl-box-body">
+                <div className="pl-dir-toolbar">
+                  <input
+                    className="pl-input"
+                    value={browserSearch}
+                    onChange={(e) => setBrowserSearch(e.target.value)}
+                    placeholder="Search plugins"
+                  />
+                  <select
+                    className="pl-input"
+                    value={browserCategory}
+                    onChange={(e) => setBrowserCategory(e.target.value as PluginCategory | 'all')}
+                  >
+                    <option value="all">All categories</option>
+                    {ALLOWED_PLUGIN_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" className="pl-btn" onClick={() => void loadRegistry(true)} disabled={loadingRegistry}>
+                    <IconRefresh size={13} /> {loadingRegistry ? 'Loading…' : 'Refresh'}
+                  </button>
+                  <button type="button" className="pl-btn" onClick={handleImportLcc} disabled={busyId === '__lcc__'}>
+                    + Import File
+                  </button>
+                </div>
+
+                <p className="pl-dir-note">
+                  Every plugin here passed moderation: fixed safety rules plus an AI review, and a maintainer check
+                  for anything that runs during live games. Each file is pinned to the reviewed version.{' '}
+                  <a
+                    href={PLUGIN_RULES_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={(e) => {
+                      if (bridge) {
+                        e.preventDefault();
+                        void bridge.openExternal(PLUGIN_RULES_URL);
+                      }
+                    }}
+                  >
+                    Plugin rules
+                  </a>
                 </p>
-                <button
-                  type="button"
-                  className="pl-btn pl-btn-primary"
-                  style={{ marginTop: 8 }}
-                  onClick={handleImportLcc}
-                  disabled={busyId === '__lcc__'}
-                >
-                  + Import Plugin File
-                </button>
+
+                {!registry && loadingRegistry && <p className="pl-dir-note">Loading the directory…</p>}
+                {registry && filteredBrowserPlugins.length === 0 && (
+                  <p className="pl-dir-note">No plugins match your search yet.</p>
+                )}
+
+                <div className="pl-list">
+                  {filteredBrowserPlugins.map((entry) => {
+                    const m = entry.manifest;
+                    const installed = plugins.find((p) => p.manifest.id === m.id);
+                    const isBusy = busyId === m.id;
+                    const hasUpdate = Boolean(installed && installed.manifest.version !== m.version);
+                    const reportUrl = `${PLUGIN_REPORT_URL}&plugin-id=${encodeURIComponent(m.id)}`;
+                    return (
+                      <article key={m.id} className="pl-row">
+                        <div className="pl-row-head">
+                          <div>
+                            <h3 className="pl-row-title">
+                              {entry.featured && <IconStar size={14} style={{ color: 'var(--c-brag)' }} />}
+                              {m.name}
+                            </h3>
+                            <div className="pl-row-meta">
+                              v{m.version} · by {entry.submittedBy ? `@${entry.submittedBy}` : m.author} · <code>{m.id}</code>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className={`pl-btn ${installed && !hasUpdate ? '' : 'pl-btn-primary'}`}
+                            disabled={isBusy || (Boolean(installed) && !hasUpdate)}
+                            onClick={() => void handleInstallRegistry(entry)}
+                          >
+                            {isBusy ? 'Installing…' : installed ? (hasUpdate ? 'Update' : 'Installed') : 'Install'}
+                          </button>
+                        </div>
+                        <p className="pl-row-desc">{m.description}</p>
+                        <div className="pl-chips">
+                          <span className="pl-badge">{m.category}</span>
+                          {(entry.moderation || entry.bundlePath) && (
+                            <span
+                              className="pl-badge pl-badge-safe"
+                              title={entry.moderation ? `Moderation case ${entry.moderation.caseId}` : 'Made by Lichess Client'}
+                            >
+                              {entry.moderation ? 'Reviewed' : 'Official'}
+                            </span>
+                          )}
+                          {m.permissions.includes('live-game-qol') && (
+                            <span className="pl-badge pl-badge-warn" title={PLUGIN_PERMISSION_META['live-game-qol'].description}>
+                              Runs during live games
+                            </span>
+                          )}
+                          {m.permissions
+                            .filter((perm) => perm !== 'live-game-qol')
+                            .map((perm) => (
+                              <span key={perm} className="pl-badge" title={PLUGIN_PERMISSION_META[perm]?.description}>
+                                {perm}
+                              </span>
+                            ))}
+                        </div>
+                        <div className="pl-row-actions">
+                          <span />
+                          <a
+                            className="pl-link-dim"
+                            href={reportUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={(e) => {
+                              if (bridge) {
+                                e.preventDefault();
+                                void bridge.openExternal(reportUrl);
+                              }
+                            }}
+                          >
+                            Report this plugin
+                          </a>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
@@ -1239,6 +1522,26 @@ export const PluginsApp: React.FC = () => {
                       value={subRepo}
                       onChange={(e) => setSubRepo(e.target.value)}
                       placeholder="https://github.com/you/your-lichess-plugin"
+                    />
+                  </div>
+
+                  <div className="pl-field">
+                    <label className="pl-label">Plugin folder in repository (optional)</label>
+                    <input
+                      className="pl-input"
+                      value={subPluginPath}
+                      onChange={(e) => setSubPluginPath(e.target.value)}
+                      placeholder="empty = repository root"
+                    />
+                  </div>
+
+                  <div className="pl-field">
+                    <label className="pl-label">Branch, tag or commit (optional)</label>
+                    <input
+                      className="pl-input"
+                      value={subGitRef}
+                      onChange={(e) => setSubGitRef(e.target.value)}
+                      placeholder="default branch"
                     />
                   </div>
 
@@ -1385,21 +1688,28 @@ export const PluginsApp: React.FC = () => {
                   </div>
 
                   <div className="pl-field full">
-                    <label className="pl-perm-item">
-                      <input
-                        type="checkbox"
-                        checked={subFairPlay}
-                        onChange={(e) => setSubFairPlay(e.target.checked)}
-                      />
-                      <div>
-                        <strong>Mark as Fair-Play Friendly (Optional Badge)</strong>
-                        <span>
-                          Check this if your plugin is purely visual, QoL, or post-game analysis. Plugins
-                          have full access to Lichess pages and live-game QoL hooks; any cheat plugins
-                          reported to the directory are removed by maintainers.
-                        </span>
-                      </div>
-                    </label>
+                    <div className="pl-review-note">
+                      <strong>How review works</strong>
+                      <span>
+                        After you submit, your plugin is checked automatically within about an hour: first by fixed
+                        safety rules, then by an AI reviewer. The main rule: <em>a plugin must never give anyone an
+                        unfair advantage</em>. Plugins that run during live games are also checked by a maintainer.
+                        If you think a decision is wrong, the result comment tells you how to appeal.{' '}
+                        <a
+                          href={PLUGIN_RULES_URL}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(e) => {
+                            if (bridge) {
+                              e.preventDefault();
+                              void bridge.openExternal(PLUGIN_RULES_URL);
+                            }
+                          }}
+                        >
+                          Read the plugin rules
+                        </a>
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -1440,7 +1750,7 @@ export const PluginsApp: React.FC = () => {
                     disabled={!submissionValidation.valid}
                     onClick={handleSubmitToGitHub}
                   >
-                    Submit to GitHub Directory
+                    Submit for Review
                   </button>
 
                   {isDesktop && (
@@ -1497,7 +1807,7 @@ export const PluginsApp: React.FC = () => {
                   value={clientSettings.reviewMode}
                   onChange={(e) => updateClientSettings({ reviewMode: e.target.value as ReviewMode })}
                 >
-                  <option value="classic">Classic (Chess.com Default)</option>
+                  <option value="classic">Classic (strict engine grading)</option>
                   <option value="elo-auto">Reasonable for Elo — Auto-Adapt</option>
                   <option value="elo-manual">Reasonable for Elo — Manual Elo</option>
                 </select>

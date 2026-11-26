@@ -186,6 +186,50 @@ export function buildEasyPluginApiRuntimeScript(): string {
     return false;
   }
 
+  // ---- Fair-play gate -------------------------------------------------------------------
+  // Plugin scripts only start once the page is known to be safe: not a live game and not a
+  // competitive puzzle mode. Unknown game-page states count as "not safe yet" (wait and re-check).
+  function isCompetitivePuzzlePage() {
+    const p = window.location.pathname;
+    return ['/storm', '/racer', '/streak', '/training'].some((prefix) => p === prefix || p.startsWith(prefix + '/'));
+  }
+
+  function gameIsOverInDom() {
+    if (document.querySelector('.rclock.running, .ricons .resign, .ricons .abort, .ricons .draw-yes')) return false;
+    if (document.querySelector('main.round')) {
+      return Boolean(document.querySelector('main.round .result-wrap, main.round .follow-up, main.round .rematch'));
+    }
+    if (document.querySelector('main.analyse')) return true;
+    return false;
+  }
+
+  function pageIsSafeForPlugins() {
+    if (isCompetitivePuzzlePage()) return false;
+    if (!extractGameId(window.location.href)) return true;
+    return gameIsOverInDom();
+  }
+
+  window.__lichessClientPageIsSafeForPlugins = pageIsSafeForPlugins;
+
+  window.__lichessClientRunWhenSafe = function(pluginId, allowLive, run) {
+    if (allowLive && !isCompetitivePuzzlePage()) {
+      try { run(); } catch (err) { console.error('[Lichess Client Plugin]', pluginId, err); }
+      return;
+    }
+    let started = false;
+    const tryStart = () => {
+      if (started || !pageIsSafeForPlugins()) return started;
+      started = true;
+      try { run(); } catch (err) { console.error('[Lichess Client Plugin]', pluginId, err); }
+      return true;
+    };
+    if (tryStart()) return;
+    console.info('[Lichess Client] Plugin "' + pluginId + '" will start after the live game ends (fair-play protection).');
+    const obs = new MutationObserver(() => { if (tryStart()) obs.disconnect(); });
+    obs.observe(document.documentElement, { childList: true, subtree: true });
+    registerCleanup(pluginId, () => obs.disconnect());
+  };
+
   function detectPageKind() {
     const p = window.location.pathname;
     if (p === '/' || p === '') return 'home';
@@ -316,8 +360,17 @@ export function buildEasyPluginApiRuntimeScript(): string {
     }
   };
 
-  window.__lichessClientCreateEasyApi = function(pluginId) {
+  window.__lichessClientCreateEasyApi = function(pluginId, permissions) {
     const storagePrefix = 'lc_easy_plugin:' + pluginId + ':';
+    const grantedPermissions = new Set(Array.isArray(permissions) ? permissions : []);
+
+    // Hooks are only available when the plugin's manifest declared the matching permission.
+    function requirePermission(permission, fnName) {
+      if (grantedPermissions.has(permission)) return true;
+      console.warn('[Lichess Client Plugin] "' + pluginId + '" called ' + fnName + '() without the "' + permission + '" permission in manifest.json; ignoring.');
+      return false;
+    }
+    const noopRemove = () => {};
 
     function addCSS(cssText) {
       const style = document.createElement('style');
@@ -455,6 +508,7 @@ export function buildEasyPluginApiRuntimeScript(): string {
     }
 
     function onGameFinished(handler) {
+      if (!requirePermission('game-finished-hook', 'onGameFinished')) return noopRemove;
       let lastNotifiedId = null;
       const check = () => {
         const id = extractGameId(window.location.href);
@@ -478,6 +532,7 @@ export function buildEasyPluginApiRuntimeScript(): string {
     }
 
     function addPostGameButton(label, onClick, opts) {
+      if (!requirePermission('game-finished-hook', 'addPostGameButton')) return noopRemove;
       let removeBtn = null;
       let currentId = null;
       const sync = () => {
@@ -560,6 +615,7 @@ export function buildEasyPluginApiRuntimeScript(): string {
     }
 
     function onGameStart(handler) {
+      if (!requirePermission('live-game-qol', 'onGameStart')) return noopRemove;
       let lastStartedId = null;
       const check = () => {
         const id = extractGameId(window.location.href);
@@ -582,6 +638,7 @@ export function buildEasyPluginApiRuntimeScript(): string {
     }
 
     function onMove(handler) {
+      if (!requirePermission('live-game-qol', 'onMove')) return noopRemove;
       let lastCount = -1;
       const check = () => {
         const nodes = document.querySelectorAll('l4x kwdb, .tview2 move');
@@ -610,6 +667,7 @@ export function buildEasyPluginApiRuntimeScript(): string {
     }
 
     function onLowTime(thresholdSeconds, handler) {
+      if (!requirePermission('live-game-qol', 'onLowTime')) return noopRemove;
       const limit = Number(thresholdSeconds) > 0 ? Number(thresholdSeconds) : 15;
       let firedForGameId = null;
       const tid = window.setInterval(() => {
@@ -754,6 +812,7 @@ export function buildEasyPluginApiRuntimeScript(): string {
     }
 
     function modifyReview(hooks) {
+      if (!requirePermission('review-hook', 'modifyReview')) return noopRemove;
       const reg = ensureReviewRegistry();
       reg.modifiers.set(pluginId, hooks || {});
       triggerReviewRefresh();
@@ -766,6 +825,7 @@ export function buildEasyPluginApiRuntimeScript(): string {
     }
 
     function onReviewMove(handler) {
+      if (!requirePermission('review-hook', 'onReviewMove')) return noopRemove;
       const reg = ensureReviewRegistry();
       if (!reg.moveListeners.has(pluginId)) reg.moveListeners.set(pluginId, []);
       reg.moveListeners.get(pluginId).push(handler);
@@ -778,6 +838,7 @@ export function buildEasyPluginApiRuntimeScript(): string {
     }
 
     function onReviewLoaded(handler) {
+      if (!requirePermission('review-hook', 'onReviewLoaded')) return noopRemove;
       const reg = ensureReviewRegistry();
       if (!reg.loadListeners.has(pluginId)) reg.loadListeners.set(pluginId, []);
       reg.loadListeners.get(pluginId).push(handler);
@@ -790,6 +851,7 @@ export function buildEasyPluginApiRuntimeScript(): string {
     }
 
     function drawArrow(orig, dest, brush) {
+      if (!requirePermission('review-hook', 'drawArrow')) return noopRemove;
       const reg = ensureReviewRegistry();
       const list = reg.customArrows.get(pluginId) || [];
       list.push({ orig: String(orig), dest: dest ? String(dest) : undefined, brush: brush || 'blue' });
@@ -841,12 +903,14 @@ export function buildEasyPluginApiRuntimeScript(): string {
       clearArrows,
     };
 
-    // Expose structured Standard Programming SDK facade alongside Easy API
-    window.LichessClientSDK = window.LichessClientSDK || {
+    // Standard Programming SDK facade, bound to THIS plugin (its id and permissions), never to
+    // whatever id the plugin code claims. The injection wrapper exposes it as window.LichessClientSDK
+    // only while this plugin's top-level code runs.
+    api.sdk = {
       definePlugin: (manifest, setup) => {
         try {
-          const id = (manifest && manifest.id) || pluginId;
-          const pApi = window.__lichessClientCreateEasyApi(id);
+          const id = pluginId;
+          const pApi = api;
           const ctx = {
             manifest,
             platform: pApi.getPlatform(),
@@ -907,4 +971,61 @@ export function buildEasyPluginApiRuntimeScript(): string {
     return api;
   };
 })();`;
+}
+
+export interface PluginInjectionInput {
+  id: string;
+  script: string;
+  permissions: readonly string[];
+  /**
+   * Only true for directory plugins that declared "live-game-qol", passed moderation, and whose
+   * files still match the reviewed hashes. Everything else waits until no live game is on screen.
+   */
+  allowDuringLiveGames: boolean;
+}
+
+/**
+ * Wraps a plugin script for injection into lichess.org (desktop and Android use the same wrapper).
+ * The script runs once per page, with its own Easy API instance (bound to its id and declared
+ * permissions), and only when the fair-play gate says the page is safe.
+ * Requires buildEasyPluginApiRuntimeScript() to have run in the page first.
+ */
+export function buildPluginInjectionScript(input: PluginInjectionInput): string {
+  const safeId = JSON.stringify(input.id);
+  const perms = JSON.stringify(Array.from(input.permissions));
+  const allowLive = input.allowDuringLiveGames ? 'true' : 'false';
+  return `(() => {
+  window.__lichessClientPluginsLoaded = window.__lichessClientPluginsLoaded || {};
+  if (window.__lichessClientPluginsLoaded[${safeId}]) return;
+  window.__lichessClientPluginsLoaded[${safeId}] = true;
+  if (!window.__lichessClientRunWhenSafe) return;
+  window.__lichessClientRunWhenSafe(${safeId}, ${allowLive}, () => {
+    const LC = window.__lichessClientCreateEasyApi(${safeId}, ${perms});
+    const LichessPlugin = LC;
+    const previousSdk = window.LichessClientSDK;
+    window.LichessClientSDK = LC.sdk;
+    try {
+      (function () {
+${input.script}
+      })();
+    } finally {
+      window.LichessClientSDK = previousSdk;
+    }
+  });
+})();`;
+}
+
+/** Permissions a script needs, based on the Easy API / SDK hooks it calls. */
+export function inferPermissionsFromScript(code: string): string[] {
+  const out = new Set<string>();
+  if (/\b(LC|LichessPlugin)\.(onMove|onGameStart|onLowTime)\b|\bctx\.lichess\.(onMove|onGameStart|onLowTime)\b/.test(code)) {
+    out.add('live-game-qol');
+  }
+  if (/\b(LC|LichessPlugin)\.(onGameFinished|addPostGameButton)\b|\bctx\.lichess\.onGameFinished\b|\bctx\.ui\.addPostGameButton\b/.test(code)) {
+    out.add('game-finished-hook');
+  }
+  if (/\b(LC|LichessPlugin)\.(modifyReview|onReviewMove|onReviewLoaded|drawArrow|clearArrows)\b|\bctx\.review\./.test(code)) {
+    out.add('review-hook');
+  }
+  return Array.from(out);
 }

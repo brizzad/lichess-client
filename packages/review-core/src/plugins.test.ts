@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+  findRevocation,
+  isLiveGameAllowed,
+  parseRevocationList,
   BUILTIN_GAME_REVIEW_MANIFEST,
   GAME_REVIEW_PLUGIN_ID,
   buildPluginSubmissionIssueUrl,
@@ -64,22 +67,61 @@ describe('Plugin Manifest & Submission Helpers', () => {
     expect(isSafeRelativePluginPath('C:\\Windows\\system.ini')).toBe(false);
   });
 
-  it('builds a GitHub submission issue URL with embedded manifest JSON', () => {
+  it('builds a pre-filled GitHub submission issue-form URL', () => {
     const url = buildPluginSubmissionIssueUrl({
       id: 'zen-focus-theme',
       name: 'Zen Focus Theme',
-      version: '1.0.0',
-      author: 'chessdev',
-      description: 'Clean distraction-free styling for Lichess boards and sidebars.',
-      category: 'theme',
-      permissions: ['lichess-dom'],
       repository: 'https://github.com/chessdev/zen-focus-theme',
-      fairPlaySafe: true,
-      entry: { css: 'style.css' },
+      pluginPath: 'plugin',
     });
+    const parsed = new URL(url);
     expect(url.startsWith('https://github.com/brizzad/lichess-client/issues/new?')).toBe(true);
-    expect(url).toContain('plugin-submission.yml');
-    expect(url).toContain('zen-focus-theme');
+    expect(parsed.searchParams.get('template')).toBe('plugin-submission.yml');
+    expect(parsed.searchParams.get('plugin-id')).toBe('zen-focus-theme');
+    expect(parsed.searchParams.get('repository')).toBe('https://github.com/chessdev/zen-focus-theme');
+    expect(parsed.searchParams.get('plugin-path')).toBe('plugin');
+    expect(parsed.searchParams.has('git-ref')).toBe(false);
+  });
+
+  it('matches revocations by id+version and by file hash, and parses revoked.json defensively', () => {
+    const hash = 'a'.repeat(64);
+    const list = parseRevocationList({
+      schemaVersion: 1,
+      revoked: [
+        { id: 'bad-plugin', versions: ['1.0.0'], fileHashes: { 'content.js': hash }, caseId: 'LCM-1', reason: 'cheating' },
+        { id: 'NOT VALID', caseId: 'x' },
+        null,
+      ],
+    });
+    expect(list).toHaveLength(1);
+    expect(findRevocation({ id: 'bad-plugin', version: '1.0.0' }, {}, list)?.caseId).toBe('LCM-1');
+    expect(findRevocation({ id: 'bad-plugin', version: '1.0.1' }, {}, list)).toBeNull();
+    // A renamed copy of the same code is still caught by its hash
+    expect(findRevocation({ id: 'renamed-copy', version: '9.9.9' }, { 'main.js': hash }, list)?.caseId).toBe('LCM-1');
+    expect(parseRevocationList('garbage')).toEqual([]);
+  });
+
+  it('only lets moderated, untampered directory plugins with live-game-qol run during live games', () => {
+    const manifest = validatePluginManifest({
+      id: 'low-time-chime',
+      name: 'Low Time Chime',
+      version: '1.0.0',
+      author: 'x',
+      description: 'Plays a chime when your clock is low.',
+      category: 'utility',
+      permissions: ['lichess-dom', 'live-game-qol'],
+      entry: { script: 'content.js' },
+    }).manifest!;
+    const reviewed = { 'content.js': 'b'.repeat(64), 'manifest.json': 'c'.repeat(64) };
+    const base = { manifest, source: 'registry' as const, reviewedHashes: reviewed, installedHashes: { ...reviewed }, moderated: true };
+    expect(isLiveGameAllowed(base)).toBe(true);
+    expect(isLiveGameAllowed({ ...base, source: 'local' })).toBe(false);
+    expect(isLiveGameAllowed({ ...base, moderated: false })).toBe(false);
+    expect(isLiveGameAllowed({ ...base, installedHashes: { ...reviewed, 'content.js': 'd'.repeat(64) } })).toBe(false);
+    expect(isLiveGameAllowed({ ...base, installedHashes: { ...reviewed, 'extra.js': 'e'.repeat(64) } })).toBe(false);
+    expect(
+      isLiveGameAllowed({ ...base, manifest: { ...manifest, permissions: ['lichess-dom'] } })
+    ).toBe(false);
   });
 
   it('creates and validates .lcc plugin packages and rejects unsafe paths', () => {

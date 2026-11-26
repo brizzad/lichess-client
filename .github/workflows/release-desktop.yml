@@ -1,9 +1,8 @@
 name: Release Lichess Client
 
+# Manual only: releases are built and published locally (see AGENTS.md). Running this on every tag
+# would race the local `gh release create` upload with electron-builder's own upload.
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
 
 permissions:

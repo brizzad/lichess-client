@@ -32,7 +32,11 @@ fs.copyFileSync(iconIcoSrc, path.join(appAssetsDir, 'icon.ico'));
 // 2b. Copy bundled community plugin catalog & examples into apps/desktop/app-assets/plugins-catalog
 fs.rmSync(pluginsCatalogOut, { recursive: true, force: true });
 if (fs.existsSync(pluginsCatalogSrc)) {
-  fs.cpSync(pluginsCatalogSrc, pluginsCatalogOut, { recursive: true });
+  fs.cpSync(pluginsCatalogSrc, pluginsCatalogOut, {
+    recursive: true,
+    // The moderation decision log is for maintainers/transparency, not for shipping in the app.
+    filter: (src) => !src.includes(`${path.sep}moderation-log`),
+  });
 }
 
 // 3. Bundle Electron main & preload scripts with esbuild (CJS for Electron)

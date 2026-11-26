@@ -1,0 +1,43 @@
+{
+  "rulesVersion": 1,
+  "nvidia": {
+    "baseUrl": "https://integrate.api.nvidia.com/v1",
+    "models": [
+      "z-ai/glm-5.3-flash",
+      "minimaxai/minimax-m3.1-flash",
+      "moonshotai/kimi-k3.1-pro",
+      "mistralai/mistral-large-4-1t-a52b",
+      "nvidia/nemotron-3-ultra-550b-a55b",
+      "nvidia/nemotron-3.5-lightning-30b-a3b"
+    ],
+    "autoDiscoverFallbacks": true,
+    "requestTimeoutMs": 180000,
+    "maxRetriesPerModel": 3,
+    "maxOutputTokens": 4096
+  },
+  "review": {
+    "requireTwoModelConsensusForApproval": true,
+    "minApprovalConfidence": 0.8,
+    "maxReviewableSourceChars": 120000,
+    "requireHumanForPermissions": ["live-game-qol"],
+    "maxSubmissionsPerRun": 10,
+    "maxReauditsPerRun": 5,
+    "maxDeferralsBeforeHuman": 24
+  },
+  "support": {
+    "discordTicketUrl": "",
+    "fallbackAppealUrl": "https://github.com/brizzad/lichess-client/issues/new?template=moderation-appeal.yml"
+  },
+  "registry": {
+    "branch": "main",
+    "communityDir": "plugins/community",
+    "registryFile": "plugins/registry.json",
+    "revokedFile": "plugins/revoked.json",
+    "logDir": "plugins/moderation-log"
+  },
+  "limits": {
+    "maxFiles": 24,
+    "maxFileBytes": 524288,
+    "maxTarballBytes": 20971520
+  }
+}

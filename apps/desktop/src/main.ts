@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   GAME_REVIEW_PLUGIN_ID,
   buildEasyPluginApiRuntimeScript,
+  buildPluginInjectionScript,
   isSafeHttpsUrl,
   type PluginRegistryEntry,
   type PluginSubmissionInput,
@@ -365,19 +366,13 @@ async function syncLichessPluginInjections(): Promise<void> {
       }
     }
     if (item.script) {
-      const safeId = JSON.stringify(item.id);
-      const wrapped = `(() => {
-        window.__lichessClientPluginsLoaded = window.__lichessClientPluginsLoaded || {};
-        if (window.__lichessClientPluginsLoaded[${safeId}]) return;
-        window.__lichessClientPluginsLoaded[${safeId}] = true;
-        const LC = window.__lichessClientCreateEasyApi ? window.__lichessClientCreateEasyApi(${safeId}) : undefined;
-        const LichessPlugin = LC;
-        try {
-          ${item.script}
-        } catch (err) {
-          console.error('[Lichess Client Plugin]', ${safeId}, err);
-        }
-      })();`;
+      // Fair-play gate + per-plugin API (permissions enforced) — see buildPluginInjectionScript.
+      const wrapped = buildPluginInjectionScript({
+        id: item.id,
+        script: item.script,
+        permissions: item.permissions,
+        allowDuringLiveGames: isLichess && item.allowDuringLiveGames,
+      });
       try {
         await mainWindow.webContents.executeJavaScript(wrapped);
         loadedScriptIds.add(item.id);
@@ -937,6 +932,7 @@ ipcMain.handle('plugins:open-folder', async (event, id: unknown) => {
 
 ipcMain.handle('plugins:get-registry', async (event, includeRemote: unknown) => {
   assertAppOrigin(event);
+  if (includeRemote !== false) void checkPluginRevocations();
   return getPluginManager().loadCatalogRegistry(includeRemote !== false);
 });
 
@@ -949,12 +945,40 @@ ipcMain.handle('plugins:open-external', async (event, rawUrl: unknown) => {
   return true;
 });
 
+const REVOCATION_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000;
+
+/** Applies the moderation takedown list and tells the user if any of their plugins were disabled. */
+async function checkPluginRevocations(): Promise<void> {
+  try {
+    const disabled = await getPluginManager().refreshRevocations();
+    if (disabled.length === 0) return;
+    notifyPluginsChanged();
+    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const opts: Electron.MessageBoxOptions = {
+      type: 'warning',
+      title: 'Plugin disabled by moderation',
+      message:
+        disabled.length === 1
+          ? `"${disabled[0].name}" was removed by Lichess Client moderation and has been disabled.`
+          : `${disabled.length} plugins were removed by Lichess Client moderation and have been disabled.`,
+      detail: disabled.map((d) => `${d.name} (case ${d.caseId}): ${d.reason}`).join('\n'),
+      buttons: ['OK'],
+    };
+    if (win) void dialog.showMessageBox(win, opts);
+    else void dialog.showMessageBox(opts);
+  } catch {
+    // never block startup on the takedown list
+  }
+}
+
 app.whenReady().then(() => {
   registerReviewProtocol();
   getPluginManager();
   buildAppMenu();
   createMainWindow();
   initAutoUpdater(() => mainWindow);
+  void checkPluginRevocations();
+  setInterval(() => void checkPluginRevocations(), REVOCATION_CHECK_INTERVAL_MS);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

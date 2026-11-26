@@ -5,8 +5,14 @@ import path from 'node:path';
 import {
   BUILTIN_GAME_REVIEW_MANIFEST,
   GAME_REVIEW_PLUGIN_ID,
+  PLUGIN_REGISTRY_URL,
+  PLUGIN_REVOCATIONS_URL,
   createLccPackage,
   escapeHtml,
+  findRevocation,
+  inferPermissionsFromScript,
+  isLiveGameAllowed,
+  parseRevocationList,
   isSafeRelativePluginPath,
   isTrustedRegistryRawUrl,
   isValidPluginId,
@@ -15,7 +21,9 @@ import {
   type InstalledPlugin,
   type LccAccount,
   type PluginManifest,
+  type PluginPermission,
   type PluginRegistry,
+  type PluginRevocation,
   type PluginRegistryEntry,
   type PluginSubmissionInput,
 } from '@lichessreview/review-core';
@@ -24,12 +32,18 @@ interface PersistedPluginRecord {
   id: string;
   installedAt: string;
   source: 'local' | 'registry';
+  /** SHA-256 of each file as reviewed by moderation (registry installs only). */
+  reviewedHashes?: Record<string, string>;
+  /** True when the registry entry carried a moderation record (or is a bundled first-party plugin). */
+  moderated?: boolean;
 }
 
 interface PersistedPluginsState {
   schemaVersion: 1;
   enabledMap: Record<string, boolean>;
   installed: PersistedPluginRecord[];
+  /** Plugins taken down by moderation: they stay disabled. */
+  revokedMap?: Record<string, { caseId: string; reason: string }>;
 }
 
 export interface ActiveLichessInjection {
@@ -37,10 +51,11 @@ export interface ActiveLichessInjection {
   name: string;
   css?: string;
   script?: string;
+  permissions: PluginPermission[];
+  allowDuringLiveGames: boolean;
 }
 
-const REMOTE_REGISTRY_URL =
-  'https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/registry.json';
+const REVOCATIONS_CACHE_FILE = 'plugin-revocations.json';
 const MAX_PLUGIN_FILE_BYTES = 512 * 1024;
 const MAX_PLUGIN_FILES = 24;
 
@@ -85,10 +100,13 @@ export class PluginManager {
               r.id !== GAME_REVIEW_PLUGIN_ID
           )
         : [];
+      const revokedMap =
+        raw.revokedMap && typeof raw.revokedMap === 'object' ? (raw.revokedMap as PersistedPluginsState['revokedMap']) : {};
       return {
         schemaVersion: 1,
         enabledMap,
         installed,
+        revokedMap,
       };
     } catch {
       return fallback;
@@ -130,13 +148,16 @@ export class PluginManager {
     for (const rec of this.state.installed) {
       const manifest = this.readInstalledManifest(rec.id);
       if (!manifest) continue;
+      const revoked = this.state.revokedMap?.[rec.id];
       plugins.push({
         manifest,
-        enabled: this.state.enabledMap[rec.id] !== false,
+        enabled: !revoked && this.state.enabledMap[rec.id] !== false,
         builtin: false,
         installedAt: rec.installedAt,
         source: rec.source,
         installPath: path.join(this.pluginsRootDir, rec.id),
+        ...(revoked ? { revoked } : {}),
+        liveGameAllowed: this.isLiveGameAllowedFor(rec, manifest),
       });
     }
 
@@ -156,6 +177,11 @@ export class PluginManager {
     const target = all.find((p) => p.manifest.id === id);
     if (!target) {
       throw new Error(`Plugin "${id}" is not installed.`);
+    }
+    if (enabled && target.revoked) {
+      throw new Error(
+        `"${target.manifest.name}" was removed by Lichess Client moderation (case ${target.revoked.caseId}) and can't be turned back on.`
+      );
     }
     this.state.enabledMap[id] = Boolean(enabled);
     this.saveState();
@@ -198,6 +224,86 @@ export class PluginManager {
     }
   }
 
+  /** SHA-256 of every file currently in an installed plugin's folder. */
+  computeInstalledHashes(id: string): Record<string, string> {
+    const dir = this.getPluginDir(id);
+    const out: Record<string, string> = {};
+    if (!dir) return out;
+    const walk = (abs: string, rel: string) => {
+      for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
+        if (entry.isSymbolicLink()) continue;
+        const childAbs = path.join(abs, entry.name);
+        const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) walk(childAbs, childRel);
+        else if (entry.isFile()) out[childRel] = crypto.createHash('sha256').update(fs.readFileSync(childAbs)).digest('hex');
+      }
+    };
+    walk(dir, '');
+    return out;
+  }
+
+  private isLiveGameAllowedFor(rec: PersistedPluginRecord, manifest: PluginManifest): boolean {
+    if (rec.source !== 'registry' || !manifest.permissions.includes('live-game-qol')) return false;
+    return isLiveGameAllowed({
+      manifest,
+      source: rec.source,
+      reviewedHashes: rec.reviewedHashes,
+      installedHashes: this.computeInstalledHashes(rec.id),
+      moderated: Boolean(rec.moderated),
+    });
+  }
+
+  private revocations: PluginRevocation[] = [];
+
+  private get revocationsCachePath(): string {
+    return path.join(path.dirname(this.statePath), REVOCATIONS_CACHE_FILE);
+  }
+
+  /**
+   * Downloads the moderation takedown list (falling back to the last cached copy and the bundled
+   * one), then disables every installed plugin it matches. Returns the plugins newly disabled.
+   */
+  async refreshRevocations(): Promise<Array<{ name: string; caseId: string; reason: string }>> {
+    const lists: PluginRevocation[][] = [];
+    const bundled = path.join(this.bundledCatalogDir, 'revoked.json');
+    for (const file of [bundled, this.revocationsCachePath]) {
+      try {
+        if (fs.existsSync(file)) lists.push(parseRevocationList(JSON.parse(fs.readFileSync(file, 'utf-8'))));
+      } catch {
+        // ignore corrupt cache
+      }
+    }
+    try {
+      const resp = await fetch(PLUGIN_REVOCATIONS_URL, { signal: AbortSignal.timeout(8000), cache: 'no-store' });
+      if (resp.ok) {
+        const raw = await resp.json();
+        lists.push(parseRevocationList(raw));
+        fs.writeFileSync(this.revocationsCachePath, JSON.stringify(raw), 'utf-8');
+      }
+    } catch {
+      // offline: cached/bundled lists still apply
+    }
+    this.revocations = lists.flat();
+    return this.applyRevocations();
+  }
+
+  applyRevocations(): Array<{ name: string; caseId: string; reason: string }> {
+    const newlyRevoked: Array<{ name: string; caseId: string; reason: string }> = [];
+    this.state.revokedMap = this.state.revokedMap ?? {};
+    for (const rec of this.state.installed) {
+      const manifest = this.readInstalledManifest(rec.id);
+      if (!manifest) continue;
+      const hit = findRevocation(manifest, this.computeInstalledHashes(rec.id), this.revocations);
+      if (hit && !this.state.revokedMap[rec.id]) {
+        this.state.revokedMap[rec.id] = { caseId: hit.caseId, reason: hit.reason };
+        this.state.enabledMap[rec.id] = false;
+        newlyRevoked.push({ name: manifest.name, caseId: hit.caseId, reason: hit.reason });
+      }
+    }
+    if (newlyRevoked.length > 0) this.saveState();
+    return newlyRevoked;
+  }
+
   private copyDirSafely(srcDir: string, destDir: string, countRef = { count: 0 }): void {
     fs.mkdirSync(destDir, { recursive: true });
     const entries = fs.readdirSync(srcDir, { withFileTypes: true });
@@ -226,7 +332,11 @@ export class PluginManager {
     }
   }
 
-  installFromFolder(folderPath: string, source: 'local' | 'registry' = 'local'): InstalledPlugin {
+  installFromFolder(
+    folderPath: string,
+    source: 'local' | 'registry' = 'local',
+    review?: { reviewedHashes?: Record<string, string>; moderated?: boolean }
+  ): InstalledPlugin {
     const manifestPath = path.join(folderPath, 'manifest.json');
     if (!fs.existsSync(manifestPath)) {
       throw new Error('Selected folder does not contain a manifest.json file.');
@@ -253,12 +363,24 @@ export class PluginManager {
     fs.rmSync(destDir, { recursive: true, force: true });
     this.copyDirSafely(folderPath, destDir);
 
+    // Never install something moderation has taken down (also catches renamed copies by hash).
+    const takedown = findRevocation(manifest, this.computeInstalledHashes(manifest.id), this.revocations);
+    if (takedown) {
+      fs.rmSync(destDir, { recursive: true, force: true });
+      throw new Error(
+        `This plugin was removed by Lichess Client moderation (case ${takedown.caseId}): ${takedown.reason}`
+      );
+    }
+    if (this.state.revokedMap?.[manifest.id]) delete this.state.revokedMap[manifest.id];
+
     const now = new Date().toISOString();
     const existingIdx = this.state.installed.findIndex((r) => r.id === manifest.id);
     const rec: PersistedPluginRecord = {
       id: manifest.id,
       installedAt: now,
       source,
+      ...(source === 'registry' && review?.reviewedHashes ? { reviewedHashes: review.reviewedHashes } : {}),
+      ...(source === 'registry' && review?.moderated ? { moderated: true } : {}),
     };
     if (existingIdx >= 0) {
       this.state.installed[existingIdx] = rec;
@@ -275,6 +397,7 @@ export class PluginManager {
       installedAt: now,
       source,
       installPath: destDir,
+      liveGameAllowed: this.isLiveGameAllowedFor(rec, manifest),
     };
   }
 
@@ -295,7 +418,18 @@ export class PluginManager {
         localExampleDir.startsWith(this.bundledCatalogDir + path.sep) &&
         fs.existsSync(path.join(localExampleDir, 'manifest.json'))
       ) {
-        return this.installFromFolder(localExampleDir, 'registry');
+        const bundledHashes: Record<string, string> = {};
+        const walk = (abs: string, rel: string) => {
+          for (const e of fs.readdirSync(abs, { withFileTypes: true })) {
+            if (e.name.startsWith('.') || e.isSymbolicLink()) continue;
+            const childAbs = path.join(abs, e.name);
+            const childRel = rel ? `${rel}/${e.name}` : e.name;
+            if (e.isDirectory()) walk(childAbs, childRel);
+            else if (e.isFile()) bundledHashes[childRel] = crypto.createHash('sha256').update(fs.readFileSync(childAbs)).digest('hex');
+          }
+        };
+        walk(localExampleDir, '');
+        return this.installFromFolder(localExampleDir, 'registry', { reviewedHashes: bundledHashes, moderated: true });
       }
     }
 
@@ -308,6 +442,17 @@ export class PluginManager {
     const files = Array.isArray(entry.files) && entry.files.length > 0 ? entry.files : ['manifest.json'];
     if (files.length > MAX_PLUGIN_FILES) {
       throw new Error(`Registry plugin lists too many files (max ${MAX_PLUGIN_FILES}).`);
+    }
+    // Every downloaded file must be pinned to the hash moderation reviewed.
+    const pinned = entry.fileHashes ?? {};
+    const unpinned = files.filter((f) => !/^[a-f0-9]{64}$/i.test(pinned[f] ?? ''));
+    if (unpinned.length > 0) {
+      throw new Error(
+        `Refusing to install "${manifest.name}": ${unpinned.join(', ')} ${unpinned.length === 1 ? 'is' : 'are'} not pinned by a moderation hash.`
+      );
+    }
+    if (!entry.moderation?.caseId) {
+      throw new Error(`Refusing to install "${manifest.name}": it has no moderation record.`);
     }
 
     const base = entry.rawBaseUrl.endsWith('/') ? entry.rawBaseUrl : `${entry.rawBaseUrl}/`;
@@ -331,12 +476,9 @@ export class PluginManager {
         if (buf.byteLength > MAX_PLUGIN_FILE_BYTES) {
           throw new Error(`File "${rel}" exceeds 512 KB plugin asset limit.`);
         }
-        const expectedHash = entry.fileHashes?.[rel];
-        if (expectedHash) {
-          const actualHash = crypto.createHash('sha256').update(buf).digest('hex');
-          if (actualHash !== expectedHash.toLowerCase()) {
-            throw new Error(`Integrity check failed for "${rel}" (SHA-256 mismatch).`);
-          }
+        const actualHash = crypto.createHash('sha256').update(buf).digest('hex');
+        if (actualHash !== pinned[rel].toLowerCase()) {
+          throw new Error(`Integrity check failed for "${rel}" (it differs from the reviewed version).`);
         }
         const target = path.join(tmpDir, rel);
         fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -350,10 +492,12 @@ export class PluginManager {
           throw new Error('Downloaded manifest.json does not match registry plugin ID.');
         }
       } else {
-        fs.writeFileSync(downloadedManifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
+        throw new Error('Registry plugin is missing manifest.json.');
       }
 
-      return this.installFromFolder(tmpDir, 'registry');
+      const reviewedHashes: Record<string, string> = {};
+      for (const rel of files) reviewedHashes[rel] = pinned[rel].toLowerCase();
+      return this.installFromFolder(tmpDir, 'registry', { reviewedHashes, moderated: true });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -361,9 +505,10 @@ export class PluginManager {
 
   scaffoldPlugin(input: PluginSubmissionInput): InstalledPlugin {
     const hasEasyScript = Boolean(input.easyScriptCode?.trim());
-    const permissions = hasEasyScript && !input.permissions.includes('lichess-dom')
-      ? [...input.permissions, 'lichess-dom' as const]
-      : input.permissions;
+    const inferred = hasEasyScript ? (inferPermissionsFromScript(input.easyScriptCode!) as PluginPermission[]) : [];
+    const permissions = Array.from(
+      new Set<PluginPermission>([...input.permissions, ...(hasEasyScript ? (['lichess-dom'] as const) : []), ...inferred])
+    );
 
     const entry = {
       ...(permissions.includes('lichess-dom')
@@ -470,6 +615,7 @@ export class PluginManager {
     fs.rmSync(dir, { recursive: true, force: true });
     this.state.installed = this.state.installed.filter((r) => r.id !== id);
     delete this.state.enabledMap[id];
+    if (this.state.revokedMap) delete this.state.revokedMap[id];
     this.saveState();
   }
 
@@ -565,7 +711,7 @@ export class PluginManager {
   ): ActiveLichessInjection[] {
     const result: ActiveLichessInjection[] = [];
     for (const plugin of this.listPlugins()) {
-      if (plugin.builtin || !plugin.enabled) continue;
+      if (plugin.builtin || !plugin.enabled || plugin.revoked) continue;
       if (!plugin.manifest.permissions.includes(permission)) continue;
       const entry = plugin.manifest.entry;
       if (!entry) continue;
@@ -591,6 +737,8 @@ export class PluginManager {
           name: plugin.manifest.name,
           css,
           script,
+          permissions: plugin.manifest.permissions,
+          allowDuringLiveGames: Boolean(plugin.liveGameAllowed),
         });
       }
     }
@@ -621,7 +769,7 @@ export class PluginManager {
     }
 
     try {
-      const resp = await fetch(REMOTE_REGISTRY_URL, { signal: AbortSignal.timeout(4500) });
+      const resp = await fetch(PLUGIN_REGISTRY_URL, { signal: AbortSignal.timeout(4500) });
       if (!resp.ok) return localRegistry;
       const remote = (await resp.json()) as PluginRegistry;
       if (!remote || !Array.isArray(remote.plugins)) return localRegistry;

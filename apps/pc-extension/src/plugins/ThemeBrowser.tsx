@@ -2,11 +2,12 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   ALL_PIECE_KEYS,
   AMETHYST_MIST_THEME,
-  DEFAULT_THEME_ID,
   LICHESS_DEFAULT_THEME,
   PIECE_KEY_META,
+  packThemeToZip,
   sanitizeThemeCss,
   slugifyPluginId,
+  unpackThemeFromZip,
   validateLichessTheme,
   type LichessTheme,
   type PieceKey,
@@ -15,16 +16,20 @@ import {
 } from '@lichessreview/review-core';
 import { IconCheck } from '../components/Icons';
 import {
-  getAllThemes,
+  getCatalogThemes,
+  getInstalledThemes,
   loadThemeState,
+  resolveActiveThemeStack,
   saveAndSyncThemeState,
   type PieceScopeSetting,
   type StoredThemeState,
 } from '../theme/themeRuntime';
 
+export type ThemeViewMode = 'manager' | 'browser' | 'studio';
+
 interface ThemeBrowserProps {
-  mode: 'browser' | 'studio';
-  onSwitchMode: (mode: 'browser' | 'studio') => void;
+  mode: ThemeViewMode;
+  onSwitchMode: (mode: ThemeViewMode) => void;
   onBanner: (banner: { kind: 'info' | 'success' | 'error'; text: string }) => void;
 }
 
@@ -54,34 +59,56 @@ function cloneThemeForEditing(src: LichessTheme): LichessTheme {
     id: isBuiltin ? `${src.id}-custom` : src.id,
     name: isBuiltin ? `${src.name} (Custom)` : src.name,
     builtin: false,
-    palette: { ...src.palette },
-    board: src.board ? { ...src.board } : { lightSquare: '#f0d9b5', darkSquare: '#b58863' },
+    palette: { ...(src.palette ?? {}) },
+    board: src.board ? { ...src.board } : undefined,
     pieces: src.pieces
       ? { scope: src.pieces.scope, images: { ...src.pieces.images } }
       : { scope: 'both', images: {} },
   };
 }
 
-function downloadJsonFile(filename: string, obj: unknown): void {
-  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+function downloadThemeZip(theme: LichessTheme): void {
+  const zipBytes = packThemeToZip(theme);
+  const blob = new Blob([new Uint8Array(zipBytes)], { type: 'application/zip' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = filename;
+  a.download = `${theme.id || 'lichess-theme-pack'}.zip`;
   document.body.appendChild(a);
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
 }
 
+function describePackLayers(theme: LichessTheme): string[] {
+  const layers: string[] = [];
+  const palKeys = Object.keys(theme.palette ?? {}).length;
+  if (palKeys > 0) layers.push(palKeys >= 12 ? 'Full Palette' : `${palKeys} Colors`);
+  if (theme.board && Object.keys(theme.board).length > 0) layers.push('Board');
+  const pieceCount = Object.keys(theme.pieces?.images ?? {}).length;
+  if (pieceCount > 0) layers.push(`${pieceCount} Piece${pieceCount === 1 ? '' : 's'}`);
+  if (theme.backgroundImageUrl) layers.push('Background');
+  if (theme.customCss && theme.customCss.trim()) layers.push('Custom CSS');
+  return layers;
+}
+
 export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, onBanner }) => {
   const [state, setState] = useState<StoredThemeState>(() => loadThemeState());
-  const [filter, setFilter] = useState<'all' | 'light' | 'dark' | 'pieces' | 'custom'>('all');
+  const [filter, setFilter] = useState<'all' | 'light' | 'dark' | 'pieces'>('all');
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState<LichessTheme>(() => cloneThemeForEditing(AMETHYST_MIST_THEME));
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
-  const allThemes = useMemo(() => getAllThemes(state), [state]);
+  const activeStack = useMemo(() => resolveActiveThemeStack(state), [state]);
+  const installedThemes = useMemo(() => getInstalledThemes(state), [state]);
+  const catalogThemes = useMemo(() => getCatalogThemes(), []);
+  const activeIdSet = useMemo(() => new Set(state.activeThemeIds), [state.activeThemeIds]);
+  const installedIdSet = useMemo(() => new Set(installedThemes.map((t) => t.id)), [installedThemes]);
+
+  const availableInactivePacks = useMemo(
+    () => installedThemes.filter((t) => !activeIdSet.has(t.id)),
+    [installedThemes, activeIdSet]
+  );
 
   const commitState = (next: StoredThemeState, notice?: string) => {
     setState(next);
@@ -96,17 +123,65 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
     }
   };
 
-  const applyTheme = (theme: LichessTheme) => {
+  // Stack operations (Minecraft Resource Pack hierarchy: index 0 = top / highest priority)
+  const activatePack = (theme: LichessTheme) => {
+    const nextInstalledCatalog =
+      theme.builtin && !state.installedCatalogIds.includes(theme.id)
+        ? [...state.installedCatalogIds, theme.id]
+        : state.installedCatalogIds;
+    const nextActive = [theme.id, ...state.activeThemeIds.filter((id) => id !== theme.id)];
     commitState(
-      { ...state, activeThemeId: theme.id },
-      `Applied "${theme.name}" across Lichess and Lichess Client.`
+      {
+        ...state,
+        installedCatalogIds: nextInstalledCatalog,
+        activeThemeIds: nextActive,
+      },
+      `Activated "${theme.name}" at the top of your Theme Stack (highest priority).`
     );
   };
 
-  const resetToDefault = () => {
+  const installCatalogPack = (theme: LichessTheme, alsoActivate: boolean) => {
+    const nextInstalled = state.installedCatalogIds.includes(theme.id)
+      ? state.installedCatalogIds
+      : [...state.installedCatalogIds, theme.id];
+    const nextActive = alsoActivate
+      ? [theme.id, ...state.activeThemeIds.filter((id) => id !== theme.id)]
+      : state.activeThemeIds;
     commitState(
-      { ...state, activeThemeId: DEFAULT_THEME_ID, pieceScopeOverride: 'theme' },
-      'Reset to official Lichess Default theme.'
+      {
+        ...state,
+        installedCatalogIds: nextInstalled,
+        activeThemeIds: nextActive,
+      },
+      alsoActivate
+        ? `Installed & activated "${theme.name}" at the top of your Theme Stack.`
+        : `Added "${theme.name}" to your Theme Manager.`
+    );
+  };
+
+  const deactivatePack = (themeId: string, themeName: string) => {
+    commitState(
+      {
+        ...state,
+        activeThemeIds: state.activeThemeIds.filter((id) => id !== themeId),
+      },
+      `Removed "${themeName}" from active stack.`
+    );
+  };
+
+  const movePackInStack = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= state.activeThemeIds.length) return;
+    const next = [...state.activeThemeIds];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    commitState({ ...state, activeThemeIds: next });
+  };
+
+  const clearStackToDefault = () => {
+    commitState(
+      { ...state, activeThemeIds: [], pieceScopeOverride: 'theme' },
+      'Cleared active theme stack — restored official Lichess Default.'
     );
   };
 
@@ -114,64 +189,83 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
     commitState(
       { ...state, pieceScopeOverride: nextScope },
       nextScope === 'theme'
-        ? 'Piece scope set to theme default.'
+        ? 'Piece scope set to pack default.'
         : nextScope === 'none'
         ? 'Custom piece images disabled.'
         : `Custom pieces now apply to: ${
-            nextScope === 'self' ? 'your pieces only' : nextScope === 'opponent' ? "opponent's pieces only" : 'both sides'
+            nextScope === 'self'
+              ? 'your pieces only'
+              : nextScope === 'opponent'
+              ? "opponent's pieces only"
+              : 'both sides'
           }.`
     );
   };
 
-  const handleImportThemeFile = (ev: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportPackFile = async (ev: React.ChangeEvent<HTMLInputElement>) => {
     const file = ev.target.files?.[0];
     ev.target.value = '';
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result));
-        const res = validateLichessTheme(parsed);
-        if (!res.valid || !res.theme) {
-          onBanner({
-            kind: 'error',
-            text: `Invalid theme file: ${res.errors[0] || 'validation failed.'}`,
-          });
-          return;
-        }
-        const imported: LichessTheme = { ...res.theme, builtin: false };
-        const existing = state.customThemes.filter((t) => t.id !== imported.id);
-        const next: StoredThemeState = {
-          ...state,
-          activeThemeId: imported.id,
-          customThemes: [...existing, imported],
-        };
-        commitState(next, `Imported and applied theme "${imported.name}".`);
-      } catch {
-        onBanner({ kind: 'error', text: `"${file.name}" is not a valid .lctheme JSON file.` });
+    try {
+      const lower = file.name.toLowerCase();
+      let res;
+      if (lower.endsWith('.zip') || file.type === 'application/zip') {
+        const buf = await file.arrayBuffer();
+        res = await unpackThemeFromZip(new Uint8Array(buf), file.name);
+      } else {
+        const text = await file.text();
+        res = validateLichessTheme(JSON.parse(text), { allowPartialPalette: true });
       }
-    };
-    reader.readAsText(file);
+      if (!res.valid || !res.theme) {
+        onBanner({
+          kind: 'error',
+          text: `Invalid theme pack: ${res.errors[0] || 'validation failed.'}`,
+        });
+        return;
+      }
+      const imported: LichessTheme = { ...res.theme, builtin: false };
+      const existing = state.customThemes.filter((t) => t.id !== imported.id);
+      const nextActive = [imported.id, ...state.activeThemeIds.filter((id) => id !== imported.id)];
+      commitState(
+        {
+          ...state,
+          activeThemeIds: nextActive,
+          customThemes: [...existing, imported],
+        },
+        `Imported "${imported.name}" (.zip pack) and placed it at the top of your Theme Stack.`
+      );
+      onSwitchMode('manager');
+    } catch {
+      onBanner({ kind: 'error', text: `Could not read "${file.name}". Expected a .zip theme pack or .lctheme JSON.` });
+    }
   };
 
-  const handleDeleteCustomTheme = (theme: LichessTheme) => {
-    if (theme.builtin) return;
-    if (!window.confirm(`Delete custom theme "${theme.name}"?`)) return;
-    const nextCustom = state.customThemes.filter((t) => t.id !== theme.id);
-    const nextActive = state.activeThemeId === theme.id ? DEFAULT_THEME_ID : state.activeThemeId;
+  const handleRemoveInstalledPack = (theme: LichessTheme) => {
+    if (!window.confirm(`Remove "${theme.name}" from your Theme Manager?`)) return;
+    const nextActive = state.activeThemeIds.filter((id) => id !== theme.id);
+    const nextCustom = theme.builtin
+      ? state.customThemes
+      : state.customThemes.filter((t) => t.id !== theme.id);
+    const nextCatalog = theme.builtin
+      ? state.installedCatalogIds.filter((id) => id !== theme.id)
+      : state.installedCatalogIds;
     commitState(
-      { ...state, activeThemeId: nextActive, customThemes: nextCustom },
-      `Deleted theme "${theme.name}".`
+      {
+        ...state,
+        activeThemeIds: nextActive,
+        customThemes: nextCustom,
+        installedCatalogIds: nextCatalog,
+      },
+      `Removed "${theme.name}" from Theme Manager.`
     );
   };
 
-  const filteredThemes = useMemo(() => {
+  const filteredCatalog = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return allThemes.filter((t) => {
+    return catalogThemes.filter((t) => {
       if (filter === 'light' && t.mode !== 'light') return false;
       if (filter === 'dark' && t.mode !== 'dark') return false;
       if (filter === 'pieces' && Object.keys(t.pieces?.images ?? {}).length === 0) return false;
-      if (filter === 'custom' && t.builtin) return false;
       if (!q) return true;
       return (
         t.name.toLowerCase().includes(q) ||
@@ -180,7 +274,7 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
         (t.tags ?? []).some((tag) => tag.toLowerCase().includes(q))
       );
     });
-  }, [allThemes, filter, search]);
+  }, [catalogThemes, filter, search]);
 
   const draftCssDiagnostics = useMemo(() => sanitizeThemeCss(draft.customCss ?? ''), [draft.customCss]);
 
@@ -207,24 +301,336 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
   };
 
   const handleSaveDraftTheme = () => {
-    const check = validateLichessTheme({ ...draft, builtin: false });
+    const check = validateLichessTheme({ ...draft, builtin: false }, { allowPartialPalette: true });
     if (!check.valid || !check.theme) {
       onBanner({ kind: 'error', text: check.errors[0] || 'Please fix theme fields before saving.' });
       return;
     }
     const savedTheme: LichessTheme = { ...check.theme, builtin: false };
     const existing = state.customThemes.filter((t) => t.id !== savedTheme.id);
+    const nextActive = [savedTheme.id, ...state.activeThemeIds.filter((id) => id !== savedTheme.id)];
     commitState(
       {
         ...state,
-        activeThemeId: savedTheme.id,
+        activeThemeIds: nextActive,
         customThemes: [...existing, savedTheme],
       },
-      `Saved and applied custom theme "${savedTheme.name}".`
+      `Saved "${savedTheme.name}" and added it to the top of your Theme Stack.`
     );
-    onSwitchMode('browser');
+    onSwitchMode('manager');
   };
 
+  const renderPreviewStrip = (theme: LichessTheme) => {
+    const pal = { ...(LICHESS_DEFAULT_THEME.palette as ThemePalette), ...(theme.palette ?? {}) };
+    const lightSq = theme.board?.lightSquare ?? '#f0d9b5';
+    const darkSq = theme.board?.darkSquare ?? '#b58863';
+    const sampleWK = theme.pieces?.images?.wK;
+    const sampleBQ = theme.pieces?.images?.bQ;
+
+    return (
+      <div
+        className="th-preview"
+        style={{
+          background: `linear-gradient(135deg, ${pal.bodyGradient}, ${pal.bgPage})`,
+          borderBottom: `1px solid ${pal.borderSubtle}`,
+        }}
+      >
+        <div
+          className="th-preview-mock"
+          style={{
+            background: pal.bgSurface,
+            borderColor: pal.border,
+            color: pal.textBright,
+          }}
+        >
+          <div className="th-preview-accent-bar" style={{ background: pal.accent }} />
+          <div style={{ padding: '8px 10px', flex: 1 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, color: pal.textBright }}>
+              lichess<span style={{ color: pal.textMuted }}>.client</span>
+            </div>
+            <div style={{ display: 'flex', gap: 5, marginTop: 6 }}>
+              <span className="th-swatch" style={{ background: pal.primary }} />
+              <span className="th-swatch" style={{ background: pal.secondary }} />
+              <span className="th-swatch" style={{ background: pal.accent }} />
+              <span className="th-swatch" style={{ background: pal.text }} />
+            </div>
+          </div>
+        </div>
+
+        <div className="th-preview-board" style={{ borderColor: pal.border }}>
+          <div className="th-sq" style={{ background: lightSq }}>
+            {sampleBQ && <img src={sampleBQ} alt="Black Queen" />}
+          </div>
+          <div className="th-sq" style={{ background: darkSq }} />
+          <div className="th-sq" style={{ background: darkSq }} />
+          <div className="th-sq" style={{ background: lightSq }}>
+            {sampleWK && <img src={sampleWK} alt="White King" />}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // ===== 1. THEME MANAGER (Minecraft Resource Pack Stack Hierarchy) =====
+  if (mode === 'manager') {
+    return (
+      <div>
+        <div className="pl-box-top">
+          <div>
+            <h1 className="pl-box-title">Theme Manager</h1>
+            <p className="pl-box-subtitle">
+              Stack multiple <code>.zip</code> Theme Packs just like Minecraft Resource Packs. Higher packs
+              take priority; lower packs fill in anything higher packs leave untouched.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".zip,.lctheme,.json,application/zip,application/json"
+              style={{ display: 'none' }}
+              onChange={(ev) => void handleImportPackFile(ev)}
+            />
+            <button
+              type="button"
+              className="pl-btn pl-btn-primary"
+              onClick={() => importInputRef.current?.click()}
+            >
+              + Import .zip Pack
+            </button>
+            <button type="button" className="pl-btn" onClick={() => onSwitchMode('browser')}>
+              Browse Themes
+            </button>
+            {activeStack.length > 0 && (
+              <button type="button" className="pl-btn" onClick={clearStackToDefault}>
+                Reset to Default
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="th-toolbar">
+          <div style={{ fontSize: 12.5, color: 'var(--c-font-dim)' }}>
+            Tip: Export any pack as a <code>.zip</code>, delete any file inside <code>assets/</code> you
+            dislike (e.g. a single piece SVG or <code>palette.json</code>), and re-import it.
+          </div>
+
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-font-dim)' }}>
+            <span>Custom Pieces:</span>
+            <select
+              className="pl-select"
+              style={{ width: 'auto', padding: '5px 8px', fontSize: 12 }}
+              value={state.pieceScopeOverride}
+              onChange={(e) => updatePieceScopeOverride(e.target.value as PieceScopeSetting)}
+            >
+              <option value="theme">Pack Default</option>
+              <option value="both">Both You &amp; Opponent</option>
+              <option value="self">Only Your Pieces</option>
+              <option value="opponent">Only Opponent&apos;s Pieces</option>
+              <option value="none">Off (Standard Pieces)</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="pl-box-body">
+          <div className="th-manager-split">
+            {/* LEFT/TOP: ACTIVE THEME STACK (Highest Priority First) */}
+            <section className="th-stack-col">
+              <div className="th-stack-col-head">
+                <div>
+                  <h2 className="th-section-heading" style={{ margin: 0 }}>
+                    Active Theme Stack ({activeStack.length})
+                  </h2>
+                  <div style={{ fontSize: 11.5, color: 'var(--c-font-dim)', marginTop: 2 }}>
+                    Top pack has highest priority · Lichess Default sits at the bottom
+                  </div>
+                </div>
+              </div>
+
+              <div className="th-stack-list">
+                {activeStack.map((pack, idx) => {
+                  const layers = describePackLayers(pack);
+                  return (
+                    <div key={pack.id} className="th-stack-item active">
+                      <div className="th-stack-order">
+                        <span className="th-priority-num">#{idx + 1}</span>
+                        <div className="th-order-btns">
+                          <button
+                            type="button"
+                            className="th-order-btn"
+                            disabled={idx === 0}
+                            title="Move up (higher priority)"
+                            onClick={() => movePackInStack(idx, -1)}
+                          >
+                            ▲
+                          </button>
+                          <button
+                            type="button"
+                            className="th-order-btn"
+                            disabled={idx === activeStack.length - 1}
+                            title="Move down (lower priority)"
+                            onClick={() => movePackInStack(idx, 1)}
+                          >
+                            ▼
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="th-stack-info">
+                        <div className="th-stack-title">
+                          <strong>{pack.name}</strong>
+                          {idx === 0 && <span className="pl-badge pl-badge-builtin">Top Priority</span>}
+                        </div>
+                        <div className="pl-chips" style={{ marginTop: 4 }}>
+                          {layers.map((l) => (
+                            <span key={l} className="pl-badge">
+                              {l}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="th-stack-actions">
+                        <button
+                          type="button"
+                          className="pl-btn"
+                          style={{ padding: '4px 8px', fontSize: 11 }}
+                          title="Download editable Minecraft-style .zip pack"
+                          onClick={() => downloadThemeZip(pack)}
+                        >
+                          .zip
+                        </button>
+                        <button
+                          type="button"
+                          className="pl-btn pl-btn-danger"
+                          style={{ padding: '4px 8px', fontSize: 11 }}
+                          title="Deactivate pack"
+                          onClick={() => deactivatePack(pack.id, pack.name)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Base Lichess Default Layer (always at bottom, just like Minecraft's Default pack) */}
+                <div className="th-stack-item base">
+                  <div className="th-stack-order">
+                    <span className="th-priority-num">BASE</span>
+                  </div>
+                  <div className="th-stack-info">
+                    <div className="th-stack-title">
+                      <strong>Lichess Default</strong>
+                      <span className="pl-badge">Built-in Base</span>
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--c-font-dim)', marginTop: 2 }}>
+                      Provides standard Lichess dark UI, board, and pieces for anything not overridden above.
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* RIGHT/BOTTOM: AVAILABLE INSTALLED PACKS */}
+            <section className="th-stack-col">
+              <div className="th-stack-col-head">
+                <div>
+                  <h2 className="th-section-heading" style={{ margin: 0 }}>
+                    Available Packs ({availableInactivePacks.length})
+                  </h2>
+                  <div style={{ fontSize: 11.5, color: 'var(--c-font-dim)', marginTop: 2 }}>
+                    Installed packs ready to activate, edit, or export as .zip
+                  </div>
+                </div>
+              </div>
+
+              {availableInactivePacks.length === 0 ? (
+                <div className="pl-coming-soon" style={{ padding: '26px 16px' }}>
+                  <p style={{ margin: 0, fontSize: 13, color: 'var(--c-font-dim)' }}>
+                    {installedThemes.length === 0
+                      ? 'No theme packs installed yet. Visit the Theme Browser to grab Amethyst Mist or import a .zip pack.'
+                      : 'All your installed packs are currently active in the stack!'}
+                  </p>
+                  <button
+                    type="button"
+                    className="pl-btn pl-btn-primary"
+                    onClick={() => onSwitchMode('browser')}
+                  >
+                    Open Theme Browser
+                  </button>
+                </div>
+              ) : (
+                <div className="th-stack-list">
+                  {availableInactivePacks.map((pack) => {
+                    const layers = describePackLayers(pack);
+                    return (
+                      <div key={pack.id} className="th-stack-item">
+                        <div className="th-stack-info">
+                          <div className="th-stack-title">
+                            <strong>{pack.name}</strong>
+                            <span className="pl-badge">{pack.mode === 'light' ? 'Light' : 'Dark'}</span>
+                          </div>
+                          <div className="pl-chips" style={{ marginTop: 4 }}>
+                            {layers.map((l) => (
+                              <span key={l} className="pl-badge">
+                                {l}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="th-stack-actions">
+                          <button
+                            type="button"
+                            className="pl-btn pl-btn-primary"
+                            style={{ padding: '4px 9px', fontSize: 11 }}
+                            onClick={() => activatePack(pack)}
+                          >
+                            + Activate
+                          </button>
+                          <button
+                            type="button"
+                            className="pl-btn"
+                            style={{ padding: '4px 8px', fontSize: 11 }}
+                            onClick={() => {
+                              setDraft(cloneThemeForEditing(pack));
+                              onSwitchMode('studio');
+                            }}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="pl-btn"
+                            style={{ padding: '4px 8px', fontSize: 11 }}
+                            title="Export as editable .zip pack"
+                            onClick={() => downloadThemeZip(pack)}
+                          >
+                            .zip
+                          </button>
+                          <button
+                            type="button"
+                            className="pl-btn pl-btn-danger"
+                            style={{ padding: '4px 8px', fontSize: 11 }}
+                            onClick={() => handleRemoveInstalledPack(pack)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ===== 2. THEME STUDIO (Create / Edit & Export .zip Pack) =====
   if (mode === 'studio') {
     const pieceScope: PieceScope = draft.pieces?.scope ?? 'both';
     return (
@@ -233,33 +639,28 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
           <div>
             <h1 className="pl-box-title">Theme Studio</h1>
             <p className="pl-box-subtitle">
-              Customize colors, board squares, custom piece images (for you, your opponent, or both), and raw CSS for Lichess &amp; Lichess Client.
+              Create or customize a Theme Pack. Leave any section blank to inherit from lower packs in your Theme Manager stack.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="pl-btn" onClick={() => onSwitchMode('browser')}>
-              ← Back to Theme Browser
+            <button type="button" className="pl-btn" onClick={() => onSwitchMode('manager')}>
+              ← Theme Manager
             </button>
-            <button
-              type="button"
-              className="pl-btn"
-              onClick={() => downloadJsonFile(`${draft.id || 'custom-theme'}.lctheme.json`, draft)}
-            >
-              Export .lctheme
+            <button type="button" className="pl-btn" onClick={() => downloadThemeZip(draft)}>
+              Export .zip Pack
             </button>
             <button type="button" className="pl-btn pl-btn-primary" onClick={handleSaveDraftTheme}>
-              Save &amp; Apply Theme
+              Save &amp; Add to Stack
             </button>
           </div>
         </div>
 
         <div className="pl-box-body" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-          {/* Basic metadata */}
           <section>
-            <h2 className="th-section-heading">Theme Identity</h2>
+            <h2 className="th-section-heading">Pack Metadata (pack.json)</h2>
             <div className="pl-form-grid">
               <div className="pl-field">
-                <label className="pl-label">Theme Name *</label>
+                <label className="pl-label">Pack Name *</label>
                 <input
                   className="pl-input"
                   value={draft.name}
@@ -275,7 +676,7 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                 />
               </div>
               <div className="pl-field">
-                <label className="pl-label">Theme ID (slug) *</label>
+                <label className="pl-label">Pack ID (slug) *</label>
                 <input
                   className="pl-input"
                   value={draft.id}
@@ -287,11 +688,20 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                 <label className="pl-label">Color Mode</label>
                 <select
                   className="pl-select"
-                  value={draft.mode}
+                  value={draft.mode ?? ''}
                   onChange={(e) =>
-                    setDraft((prev) => ({ ...prev, mode: e.target.value === 'light' ? 'light' : 'dark' }))
+                    setDraft((prev) => ({
+                      ...prev,
+                      mode:
+                        e.target.value === 'light'
+                          ? 'light'
+                          : e.target.value === 'dark'
+                          ? 'dark'
+                          : undefined,
+                    }))
                   }
                 >
+                  <option value="">Inherit from lower pack</option>
                   <option value="light">Light Theme</option>
                   <option value="dark">Dark Theme</option>
                 </select>
@@ -312,36 +722,29 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                   className="pl-input"
                   value={draft.description}
                   onChange={(e) => setDraft((prev) => ({ ...prev, description: e.target.value }))}
-                  placeholder="Describe your theme..."
-                />
-              </div>
-              <div className="pl-field">
-                <label className="pl-label">Custom Font Family (optional)</label>
-                <input
-                  className="pl-input"
-                  value={draft.fontFamily ?? ''}
-                  onChange={(e) => setDraft((prev) => ({ ...prev, fontFamily: e.target.value }))}
-                  placeholder="e.g. Inter, 'Noto Sans'"
-                />
-              </div>
-              <div className="pl-field">
-                <label className="pl-label">Background Image URL (optional, https://)</label>
-                <input
-                  className="pl-input"
-                  value={draft.backgroundImageUrl ?? ''}
-                  onChange={(e) => setDraft((prev) => ({ ...prev, backgroundImageUrl: e.target.value }))}
-                  placeholder="https://..."
+                  placeholder="Describe what this pack modifies..."
                 />
               </div>
             </div>
           </section>
 
-          {/* Palette */}
           <section>
-            <h2 className="th-section-heading">Site &amp; Client GUI Palette</h2>
+            <div className="pl-toolbar" style={{ marginBottom: 10 }}>
+              <h2 className="th-section-heading" style={{ margin: 0 }}>
+                Site &amp; Client GUI Palette (assets/palette.json)
+              </h2>
+              <button
+                type="button"
+                className="pl-btn"
+                style={{ padding: '4px 9px', fontSize: 11.5 }}
+                onClick={() => setDraft((prev) => ({ ...prev, palette: {} }))}
+              >
+                Clear Palette (Inherit Lower Pack)
+              </button>
+            </div>
             <div className="th-color-grid">
               {PALETTE_FIELDS.map(({ key, label }) => {
-                const val = draft.palette[key];
+                const val = draft.palette?.[key] ?? '';
                 const hexVal = /^#[0-9a-fA-F]{6}$/.test(val) ? val : '#6f3ce8';
                 return (
                   <label key={key} className="th-color-item">
@@ -351,13 +754,13 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                       onChange={(e) =>
                         setDraft((prev) => ({
                           ...prev,
-                          palette: { ...prev.palette, [key]: e.target.value },
+                          palette: { ...(prev.palette ?? {}), [key]: e.target.value },
                         }))
                       }
                     />
                     <div className="th-color-meta">
                       <span>{label}</span>
-                      <code>{val}</code>
+                      <code>{val || 'inherit'}</code>
                     </div>
                   </label>
                 );
@@ -365,9 +768,20 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
             </div>
           </section>
 
-          {/* Board */}
           <section>
-            <h2 className="th-section-heading">Chessboard Squares &amp; Highlights</h2>
+            <div className="pl-toolbar" style={{ marginBottom: 10 }}>
+              <h2 className="th-section-heading" style={{ margin: 0 }}>
+                Chessboard (assets/board.json)
+              </h2>
+              <button
+                type="button"
+                className="pl-btn"
+                style={{ padding: '4px 9px', fontSize: 11.5 }}
+                onClick={() => setDraft((prev) => ({ ...prev, board: undefined }))}
+              >
+                Clear Board (Inherit Lower Pack)
+              </button>
+            </div>
             <div className="pl-form-grid">
               <div className="pl-field">
                 <label className="pl-label">Light Squares</label>
@@ -391,6 +805,7 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                         board: { ...(prev.board ?? {}), lightSquare: e.target.value },
                       }))
                     }
+                    placeholder="inherit"
                   />
                 </div>
               </div>
@@ -416,11 +831,12 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                         board: { ...(prev.board ?? {}), darkSquare: e.target.value },
                       }))
                     }
+                    placeholder="inherit"
                   />
                 </div>
               </div>
               <div className="pl-field">
-                <label className="pl-label">Last Move Highlight (CSS color / rgba)</label>
+                <label className="pl-label">Last Move Highlight</label>
                 <input
                   className="pl-input"
                   value={draft.board?.lastMove ?? ''}
@@ -434,7 +850,7 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                 />
               </div>
               <div className="pl-field">
-                <label className="pl-label">Custom Board Image URL (overrides squares)</label>
+                <label className="pl-label">Custom Board Image URL</label>
                 <input
                   className="pl-input"
                   value={draft.board?.boardImageUrl ?? ''}
@@ -444,21 +860,20 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                       board: { ...(prev.board ?? {}), boardImageUrl: e.target.value },
                     }))
                   }
-                  placeholder="https://... or leave empty for colors"
+                  placeholder="https://... or leave empty"
                 />
               </div>
             </div>
           </section>
 
-          {/* Custom Pieces */}
           <section>
             <div className="pl-toolbar" style={{ marginBottom: 10 }}>
               <div>
                 <h2 className="th-section-heading" style={{ marginBottom: 2 }}>
-                  Custom Piece Images
+                  Custom Piece Images (assets/pieces/*)
                 </h2>
                 <div style={{ fontSize: 12.5, color: 'var(--c-font-dim)' }}>
-                  Upload PNG/SVG/WebP images or paste HTTPS URLs for any piece, and choose who they apply to.
+                  Only pieces you set here override lower packs. Leave any piece blank to inherit.
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -506,7 +921,7 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                     }))
                   }
                 >
-                  Clear All Pieces
+                  Clear All
                 </button>
               </div>
             </div>
@@ -576,24 +991,21 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
             </div>
           </section>
 
-          {/* Advanced Custom CSS */}
           <section>
-            <h2 className="th-section-heading">Advanced Custom CSS (Optional)</h2>
+            <h2 className="th-section-heading">Advanced Custom CSS (assets/custom.css)</h2>
             <p style={{ margin: '0 0 8px 0', fontSize: 12.5, color: 'var(--c-font-dim)' }}>
-              Style any element on <code>lichess.org</code> or custom Lichess Client GUIs. A built-in
-              safety sanitizer and feature-protection guardrail automatically prevent themes from hiding
-              or breaking custom Lichess Client buttons and controls.
+              A built-in sanitizer and feature-protection guardrail automatically prevent packs from breaking or hiding custom Lichess Client controls.
             </p>
             <textarea
               className="pl-textarea"
               style={{
-                minHeight: 130,
+                minHeight: 120,
                 fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
                 fontSize: 12,
               }}
               value={draft.customCss ?? ''}
               onChange={(e) => setDraft((prev) => ({ ...prev, customCss: e.target.value }))}
-              placeholder="/* Any safe CSS rules for lichess.org and Lichess Client */"
+              placeholder="/* Optional CSS rules layered onto lichess.org & Lichess Client */"
             />
             {draftCssDiagnostics.warnings.length > 0 && (
               <div className="pl-banner pl-banner-info" style={{ marginTop: 8, marginBottom: 0 }}>
@@ -608,25 +1020,19 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
     );
   }
 
+  // ===== 3. THEME BROWSER (Separate from Plugin Browser & Theme Manager) =====
   return (
     <div>
       <div className="pl-box-top">
         <div>
           <h1 className="pl-box-title">Theme Browser</h1>
           <p className="pl-box-subtitle">
-            Restyle lichess.org, custom Lichess Client GUIs, chessboards, and piece sets — completely separate from plugins, with automatic feature-protection guardrails.
+            Browse official and community <code>.zip</code> Theme Packs. Install packs into your Theme Manager to stack and combine them, or download any <code>.zip</code> to customize its files.
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <input
-            ref={importInputRef}
-            type="file"
-            accept=".lctheme,.json,application/json"
-            style={{ display: 'none' }}
-            onChange={handleImportThemeFile}
-          />
-          <button type="button" className="pl-btn" onClick={() => importInputRef.current?.click()}>
-            Import .lctheme
+          <button type="button" className="pl-btn" onClick={() => onSwitchMode('manager')}>
+            Theme Manager ({activeStack.length} Active)
           </button>
           <button
             type="button"
@@ -636,26 +1042,19 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
               onSwitchMode('studio');
             }}
           >
-            + Create Theme
+            + Create Pack
           </button>
-          {state.activeThemeId !== DEFAULT_THEME_ID && (
-            <button type="button" className="pl-btn" onClick={resetToDefault}>
-              Reset Default
-            </button>
-          )}
         </div>
       </div>
 
-      {/* Filter & Piece Scope Bar */}
       <div className="th-toolbar">
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           {(
             [
-              ['all', 'All'],
+              ['all', 'All Packs'],
               ['light', 'Light'],
               ['dark', 'Dark'],
               ['pieces', 'Custom Pieces'],
-              ['custom', 'My Themes'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -670,92 +1069,26 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
           ))}
         </div>
 
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-font-dim)' }}>
-            <span>Custom Pieces:</span>
-            <select
-              className="pl-select"
-              style={{ width: 'auto', padding: '5px 8px', fontSize: 12 }}
-              value={state.pieceScopeOverride}
-              onChange={(e) => updatePieceScopeOverride(e.target.value as PieceScopeSetting)}
-            >
-              <option value="theme">Theme Default</option>
-              <option value="both">Both You &amp; Opponent</option>
-              <option value="self">Only Your Pieces</option>
-              <option value="opponent">Only Opponent&apos;s Pieces</option>
-              <option value="none">Off (Standard Pieces)</option>
-            </select>
-          </label>
-
-          <input
-            className="pl-input"
-            style={{ width: 170, padding: '5px 9px', fontSize: 12.5 }}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search themes..."
-          />
-        </div>
+        <input
+          className="pl-input"
+          style={{ width: 190, padding: '5px 9px', fontSize: 12.5 }}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search theme packs..."
+        />
       </div>
 
       <div className="pl-box-body">
         <div className="th-grid">
-          {filteredThemes.map((theme) => {
-            const isActive = state.activeThemeId === theme.id;
-            const pieceCount = Object.keys(theme.pieces?.images ?? {}).length;
-            const lightSq = theme.board?.lightSquare ?? '#f0d9b5';
-            const darkSq = theme.board?.darkSquare ?? '#b58863';
-            const sampleWK = theme.pieces?.images?.wK;
-            const sampleBQ = theme.pieces?.images?.bQ;
+          {filteredCatalog.map((theme) => {
+            const isActive = activeIdSet.has(theme.id);
+            const isInstalled = installedIdSet.has(theme.id);
+            const layers = describePackLayers(theme);
 
             return (
               <article key={theme.id} className={`th-card ${isActive ? 'active' : ''}`}>
-                {/* Visual Mini-Preview */}
-                <div
-                  className="th-preview"
-                  style={{
-                    background: `linear-gradient(135deg, ${theme.palette.bodyGradient}, ${theme.palette.bgPage})`,
-                    borderBottom: `1px solid ${theme.palette.borderSubtle}`,
-                  }}
-                >
-                  <div
-                    className="th-preview-mock"
-                    style={{
-                      background: theme.palette.bgSurface,
-                      borderColor: theme.palette.border,
-                      color: theme.palette.textBright,
-                    }}
-                  >
-                    <div
-                      className="th-preview-accent-bar"
-                      style={{ background: theme.palette.accent }}
-                    />
-                    <div style={{ padding: '8px 10px', flex: 1 }}>
-                      <div style={{ fontSize: 12, fontWeight: 600, color: theme.palette.textBright }}>
-                        lichess<span style={{ color: theme.palette.textMuted }}>.client</span>
-                      </div>
-                      <div style={{ display: 'flex', gap: 5, marginTop: 6 }}>
-                        <span className="th-swatch" style={{ background: theme.palette.primary }} />
-                        <span className="th-swatch" style={{ background: theme.palette.secondary }} />
-                        <span className="th-swatch" style={{ background: theme.palette.accent }} />
-                        <span className="th-swatch" style={{ background: theme.palette.text }} />
-                      </div>
-                    </div>
-                  </div>
+                {renderPreviewStrip(theme)}
 
-                  {/* Mini 2x2 Board + Piece Preview */}
-                  <div className="th-preview-board" style={{ borderColor: theme.palette.border }}>
-                    <div className="th-sq" style={{ background: lightSq }}>
-                      {sampleBQ && <img src={sampleBQ} alt="Black Queen" />}
-                    </div>
-                    <div className="th-sq" style={{ background: darkSq }} />
-                    <div className="th-sq" style={{ background: darkSq }} />
-                    <div className="th-sq" style={{ background: lightSq }}>
-                      {sampleWK && <img src={sampleWK} alt="White King" />}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Card Body */}
                 <div className="th-card-body">
                   <div className="pl-row-head">
                     <div>
@@ -764,74 +1097,69 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                         v{theme.version} · by {theme.author}
                       </div>
                     </div>
-                    {isActive && (
+                    {isActive ? (
                       <span className="pl-badge pl-badge-builtin">
                         <IconCheck size={11} /> Active
                       </span>
-                    )}
+                    ) : isInstalled ? (
+                      <span className="pl-badge pl-badge-safe">Installed</span>
+                    ) : null}
                   </div>
 
                   <p className="pl-row-desc">{theme.description}</p>
 
                   <div className="pl-chips">
                     <span className="pl-badge">{theme.mode === 'light' ? 'Light' : 'Dark'}</span>
-                    {theme.builtin && <span className="pl-badge pl-badge-safe">Official</span>}
-                    {pieceCount > 0 && (
-                      <span className="pl-badge pl-badge-warn">{pieceCount} Custom Pieces</span>
-                    )}
-                    {theme.board && <span className="pl-badge">Custom Board</span>}
+                    {layers.map((l) => (
+                      <span key={l} className="pl-badge">
+                        {l}
+                      </span>
+                    ))}
                   </div>
 
                   <div className="pl-row-actions">
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className={`pl-btn ${isActive ? 'pl-btn-green' : 'pl-btn-primary'}`}
-                        onClick={() => applyTheme(theme)}
-                      >
-                        {isActive ? 'Active' : 'Apply Theme'}
-                      </button>
+                      {isActive ? (
+                        <button
+                          type="button"
+                          className="pl-btn pl-btn-green"
+                          onClick={() => onSwitchMode('manager')}
+                        >
+                          Manage Stack
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="pl-btn pl-btn-primary"
+                          onClick={() => installCatalogPack(theme, true)}
+                        >
+                          Install &amp; Activate
+                        </button>
+                      )}
+                      {!isInstalled && (
+                        <button
+                          type="button"
+                          className="pl-btn"
+                          onClick={() => installCatalogPack(theme, false)}
+                        >
+                          Add to Manager
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="pl-btn"
-                        onClick={() => {
-                          setDraft(cloneThemeForEditing(theme));
-                          onSwitchMode('studio');
-                        }}
+                        title="Download Minecraft-style editable .zip theme pack"
+                        onClick={() => downloadThemeZip(theme)}
                       >
-                        Customize
-                      </button>
-                      <button
-                        type="button"
-                        className="pl-btn"
-                        onClick={() => downloadJsonFile(`${theme.id}.lctheme.json`, theme)}
-                      >
-                        Export
+                        Download .zip
                       </button>
                     </div>
-                    {!theme.builtin && (
-                      <button
-                        type="button"
-                        className="pl-btn pl-btn-danger"
-                        onClick={() => handleDeleteCustomTheme(theme)}
-                      >
-                        Delete
-                      </button>
-                    )}
                   </div>
                 </div>
               </article>
             );
           })}
         </div>
-
-        {filteredThemes.length === 0 && (
-          <div className="pl-coming-soon">
-            <p style={{ margin: 0, color: 'var(--c-font-dim)' }}>
-              No themes match your current filter. Try clearing the search or creating a new theme in Theme Studio.
-            </p>
-          </div>
-        )}
       </div>
     </div>
   );

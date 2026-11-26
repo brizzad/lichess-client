@@ -14,3 +14,9 @@ apps/android-apk/build/
 android/build/
 *.tsbuildinfo
 .DS_Store
+moderation/.outbox.json
+
+# Android release signing (never commit keys)
+apps/android-apk/keystore.properties
+*.jks
+*.keystore

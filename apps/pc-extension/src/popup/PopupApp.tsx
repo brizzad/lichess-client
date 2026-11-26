@@ -386,7 +386,7 @@ export const PopupApp: React.FC = () => {
         value={mode}
         onChange={(e) => setMode(e.target.value as ReviewMode)}
       >
-        <option value="classic">Classic (Chess.com Default)</option>
+        <option value="classic">Classic (strict engine grading)</option>
         <option value="elo-auto">Reasonable for Elo — Auto-Adapt</option>
         <option value="elo-manual">Reasonable for Elo — Manual Elo</option>
       </select>

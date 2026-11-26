@@ -93,10 +93,10 @@ export interface LichessTheme {
   author: string;
   version: string;
   description: string;
-  mode: 'dark' | 'light';
+  mode?: 'dark' | 'light';
   builtin?: boolean;
   tags?: string[];
-  palette: ThemePalette;
+  palette: Partial<ThemePalette>;
   borderRadiusPx?: number;
   fontFamily?: string;
   backgroundImageUrl?: string;
@@ -237,7 +237,10 @@ export function sanitizeThemeCss(rawCss: string): { css: string; warnings: strin
   return { css, warnings };
 }
 
-export function validateLichessTheme(raw: unknown): ThemeValidationResult {
+export function validateLichessTheme(
+  raw: unknown,
+  options?: { allowPartialPalette?: boolean }
+): ThemeValidationResult {
   const errors: string[] = [];
   const warnings: string[] = [];
   if (!raw || typeof raw !== 'object') {
@@ -249,7 +252,8 @@ export function validateLichessTheme(raw: unknown): ThemeValidationResult {
   const author = typeof obj.author === 'string' ? obj.author.trim() : 'Community';
   const version = typeof obj.version === 'string' ? obj.version.trim() : '1.0.0';
   const description = typeof obj.description === 'string' ? obj.description.trim() : '';
-  const mode = obj.mode === 'light' ? 'light' : 'dark';
+  const mode: 'dark' | 'light' | undefined =
+    obj.mode === 'light' ? 'light' : obj.mode === 'dark' ? 'dark' : undefined;
 
   if (!id || !/^[a-z0-9][a-z0-9-]{1,48}$/.test(id)) {
     errors.push('Theme id must be 2–49 lowercase alphanumeric/hyphen characters.');
@@ -259,14 +263,15 @@ export function validateLichessTheme(raw: unknown): ThemeValidationResult {
   }
 
   const palRaw = (obj.palette ?? {}) as Record<string, unknown>;
-  const fallbackPal = mode === 'light' ? AMETHYST_MIST_THEME.palette : LICHESS_DEFAULT_THEME.palette;
-  const palette: ThemePalette = { ...fallbackPal };
+  const fallbackPal = (mode === 'light' ? AMETHYST_MIST_THEME.palette : LICHESS_DEFAULT_THEME.palette) as ThemePalette;
+  const allowPartial = Boolean(options?.allowPartialPalette);
+  const palette: Partial<ThemePalette> = allowPartial ? {} : { ...fallbackPal };
   for (const key of Object.keys(fallbackPal) as Array<keyof ThemePalette>) {
-    if (palRaw[key] !== undefined) {
+    if (palRaw[key] !== undefined && palRaw[key] !== '') {
       if (isSafeThemeColor(palRaw[key])) {
         palette[key] = palRaw[key].trim();
       } else {
-        warnings.push(`Invalid color for palette.${key}; fell back to default.`);
+        warnings.push(`Invalid color for palette.${key}; ignored.`);
       }
     }
   }
@@ -508,6 +513,111 @@ export function buildFeatureProtectionCss(): string {
 `.trim();
 }
 
+/**
+ * Merges an ordered stack of Theme Packs (index 0 = TOP / highest priority,
+ * just like Minecraft Resource Packs!).
+ * Lower packs supply any palette keys, board properties, piece images, or
+ * custom CSS that higher packs leave undefined.
+ */
+export function mergeThemeStack(activePacksTopFirst: LichessTheme[]): LichessTheme | null {
+  const effectivePacks = activePacksTopFirst.filter((t) => t.id !== DEFAULT_THEME_ID);
+  if (effectivePacks.length === 0) return null;
+
+  // Apply from bottom (lowest priority) to top (highest priority)
+  const bottomToTop = [...effectivePacks].reverse();
+  const basePalette: ThemePalette = { ...(LICHESS_DEFAULT_THEME.palette as ThemePalette) };
+  let resolvedMode: 'dark' | 'light' = 'dark';
+  let borderRadiusPx: number | undefined;
+  let fontFamily: string | undefined;
+  let backgroundImageUrl: string | undefined;
+  let backgroundOpacity: number | undefined;
+  const mergedBoard: ThemeBoardStyle = {};
+  const mergedPieceImages: Partial<Record<PieceKey, string>> = {};
+  let mergedPieceScope: PieceScope | undefined;
+  const cssLayers: string[] = [];
+
+  for (const pack of bottomToTop) {
+    if (pack.mode === 'light' || pack.mode === 'dark') {
+      resolvedMode = pack.mode;
+    }
+    if (pack.palette) {
+      for (const [k, v] of Object.entries(pack.palette)) {
+        if (typeof v === 'string' && isSafeThemeColor(v)) {
+          basePalette[k as keyof ThemePalette] = v;
+        }
+      }
+    }
+    if (typeof pack.borderRadiusPx === 'number') borderRadiusPx = pack.borderRadiusPx;
+    if (pack.fontFamily) fontFamily = pack.fontFamily;
+    if (pack.backgroundImageUrl) backgroundImageUrl = pack.backgroundImageUrl;
+    if (typeof pack.backgroundOpacity === 'number') backgroundOpacity = pack.backgroundOpacity;
+
+    if (pack.board) {
+      for (const [k, v] of Object.entries(pack.board)) {
+        if (typeof v === 'string' && v.trim()) {
+          mergedBoard[k as keyof ThemeBoardStyle] = v;
+        }
+      }
+    }
+
+    if (pack.pieces) {
+      if (pack.pieces.scope) {
+        mergedPieceScope = pack.pieces.scope;
+      }
+      if (pack.pieces.images) {
+        for (const pk of ALL_PIECE_KEYS) {
+          const img = pack.pieces.images[pk];
+          if (img && isSafeThemeImageUrl(img)) {
+            mergedPieceImages[pk] = img;
+          }
+        }
+      }
+    }
+
+    if (pack.customCss && pack.customCss.trim()) {
+      cssLayers.push(`/* Layer: ${pack.name} */\n${pack.customCss.trim()}`);
+    }
+  }
+
+  return {
+    format: 'lctheme',
+    id: effectivePacks.map((t) => t.id).join('+'),
+    name: effectivePacks.map((t) => t.name).join(' + '),
+    author: effectivePacks[0].author,
+    version: effectivePacks[0].version,
+    description: `Stacked theme (${effectivePacks.length} packs, top priority: ${effectivePacks[0].name})`,
+    mode: resolvedMode,
+    palette: basePalette,
+    borderRadiusPx,
+    fontFamily,
+    backgroundImageUrl,
+    backgroundOpacity,
+    board: Object.keys(mergedBoard).length > 0 ? mergedBoard : undefined,
+    pieces:
+      Object.keys(mergedPieceImages).length > 0
+        ? { scope: mergedPieceScope ?? 'both', images: mergedPieceImages }
+        : undefined,
+    customCss: cssLayers.length > 0 ? cssLayers.join('\n\n') : undefined,
+  };
+}
+
+export function compileThemeStack(
+  activePacksTopFirst: LichessTheme[],
+  options?: { pieceScopeOverride?: PieceScope }
+): CompiledThemeBundle {
+  const merged = mergeThemeStack(activePacksTopFirst);
+  if (!merged) {
+    return {
+      themeId: DEFAULT_THEME_ID,
+      mode: 'dark',
+      lichessCss: '',
+      clientGuiCss: '',
+      warnings: [],
+    };
+  }
+  return compileThemeCss(merged, options);
+}
+
 export function compileThemeCss(
   theme: LichessTheme,
   options?: { pieceScopeOverride?: PieceScope }
@@ -515,14 +625,17 @@ export function compileThemeCss(
   if (theme.id === DEFAULT_THEME_ID && !theme.customCss && !theme.board && !theme.pieces) {
     return {
       themeId: theme.id,
-      mode: theme.mode,
+      mode: theme.mode ?? 'dark',
       lichessCss: '',
       clientGuiCss: '',
       warnings: [],
     };
   }
 
-  const p = theme.palette;
+  const p: ThemePalette = {
+    ...(LICHESS_DEFAULT_THEME.palette as ThemePalette),
+    ...(theme.palette ?? {}),
+  };
   const radius =
     typeof theme.borderRadiusPx === 'number'
       ? `${Math.max(0, Math.min(12, Math.round(theme.borderRadiusPx)))}px`
@@ -693,7 +806,7 @@ ${guardCss}
 
   return {
     themeId: theme.id,
-    mode: theme.mode,
+    mode: theme.mode ?? 'dark',
     lichessCss,
     clientGuiCss,
     warnings,
