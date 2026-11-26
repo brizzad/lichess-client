@@ -994,6 +994,10 @@ export function buildPluginInjectionScript(input: PluginInjectionInput): string 
   const safeId = JSON.stringify(input.id);
   const perms = JSON.stringify(Array.from(input.permissions));
   const allowLive = input.allowDuringLiveGames ? 'true' : 'false';
+  // The plugin source travels as a string literal and is compiled INSIDE the gate. Pasting it
+  // into the wrapper as code would let a script close the wrapper early ("}); })(); …") and run
+  // outside the fair-play gate. If a page ever forbids eval, plugins simply don't run (fail-safe).
+  const source = jsStringLiteral(input.script);
   return `(() => {
   window.__lichessClientPluginsLoaded = window.__lichessClientPluginsLoaded || {};
   if (window.__lichessClientPluginsLoaded[${safeId}]) return;
@@ -1001,18 +1005,22 @@ export function buildPluginInjectionScript(input: PluginInjectionInput): string 
   if (!window.__lichessClientRunWhenSafe) return;
   window.__lichessClientRunWhenSafe(${safeId}, ${allowLive}, () => {
     const LC = window.__lichessClientCreateEasyApi(${safeId}, ${perms});
-    const LichessPlugin = LC;
     const previousSdk = window.LichessClientSDK;
     window.LichessClientSDK = LC.sdk;
     try {
-      (function () {
-${input.script}
-      })();
+      new Function('LC', 'LichessPlugin', 'window', 'document', ${source})(LC, LC, window, document);
+    } catch (e) {
+      console.warn('[Lichess Client] plugin failed', ${safeId}, e);
     } finally {
       window.LichessClientSDK = previousSdk;
     }
   });
 })();`;
+}
+
+/** A JS string literal for arbitrary text (JSON escaping plus the two line separators). */
+function jsStringLiteral(text: string): string {
+  return JSON.stringify(text).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
 
 /** Permissions a script needs, based on the Easy API / SDK hooks it calls. */

@@ -29,6 +29,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
@@ -63,6 +64,11 @@ class MainActivity : AppCompatActivity() {
             "https://api.github.com/repos/brizzad/lichess-client/releases/latest"
         private const val PLUGIN_REVOCATIONS_URL =
             "https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/revoked.json"
+        private const val PLUGIN_REGISTRY_URL =
+            "https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/registry.json"
+        private const val APP_ASSETS_HOST = "appassets.androidplatform.net"
+        private val PLUGIN_ID_REGEX = Regex("^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$")
+        private const val MAX_PLUGIN_TEXT = 512 * 1024
         private const val TRUSTED_APK_DOWNLOAD_PREFIX =
             "https://github.com/brizzad/lichess-client/releases/download/"
         private val NON_GAME_SEGMENTS = setOf(
@@ -219,12 +225,63 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** URL of the page currently loaded in the review WebView (bridge calls are only honoured from app pages). */
+    @Volatile
+    private var reviewPageUrl: String? = null
+
+    private fun isAppAssetsUrl(url: String?): Boolean {
+        if (url == null) return false
+        val uri = Uri.parse(url)
+        return uri.scheme == "https" && uri.host == APP_ASSETS_HOST
+    }
+
+    private fun isLichessUrl(url: String?): Boolean {
+        if (url == null) return false
+        val uri = Uri.parse(url)
+        val host = uri.host?.lowercase() ?: return false
+        return uri.scheme == "https" && (host == "lichess.org" || host.endsWith(".lichess.org"))
+    }
+
     inner class AndroidPluginsBridge {
+        /**
+         * Receives the user's enabled plugins as RAW files ({id, version, css, script, permissions}).
+         * Only well-formed fields are kept; any pre-wrapped script, runtime or "allowed during live
+         * games" flag the page might send is ignored. Kotlin builds the gated scripts itself.
+         */
         @JavascriptInterface
         fun syncActiveInjections(payloadJson: String) {
+            if (!isAppAssetsUrl(reviewPageUrl)) return
+            val clean = JSONArray()
+            try {
+                val arr = JSONArray(payloadJson)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id", "")
+                    if (!PLUGIN_ID_REGEX.matches(id)) continue
+                    val item = JSONObject()
+                    item.put("id", id)
+                    item.put("version", o.optString("version", "").take(32))
+                    val css = o.optString("css", "")
+                    if (css.isNotEmpty() && css.length <= MAX_PLUGIN_TEXT) item.put("css", css)
+                    val script = o.optString("script", "")
+                    if (script.isNotEmpty() && script.length <= MAX_PLUGIN_TEXT) item.put("script", script)
+                    val perms = JSONArray()
+                    val rawPerms = o.optJSONArray("permissions")
+                    if (rawPerms != null) {
+                        for (j in 0 until minOf(rawPerms.length(), 16)) {
+                            val perm = rawPerms.optString(j, "")
+                            if (Regex("^[a-z-]{1,32}$").matches(perm)) perms.put(perm)
+                        }
+                    }
+                    item.put("permissions", perms)
+                    clean.put(item)
+                }
+            } catch (e: Exception) {
+                return
+            }
             getSharedPreferences("lichess_client_plugins", MODE_PRIVATE)
                 .edit()
-                .putString("active_injections_json", payloadJson)
+                .putString("active_injections_json", clean.toString())
                 .apply()
             runOnUiThread {
                 applyAndroidPluginInjections(lichessWebView)
@@ -233,6 +290,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun syncActiveThemeCss(lichessCss: String, clientGuiCss: String) {
+            if (!isAppAssetsUrl(reviewPageUrl)) return
             getSharedPreferences("lichess_client_themes", MODE_PRIVATE)
                 .edit()
                 .putString("lichess_css", lichessCss)
@@ -272,59 +330,141 @@ class MainActivity : AppCompatActivity() {
         wv.evaluateJavascript(js, null)
     }
 
+    private fun sha256Hex(text: String): String =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    /** A JS string literal for arbitrary text. */
+    private fun jsString(text: String): String =
+        JSONObject.quote(text).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+    /**
+     * A plugin may run during live games only if the plugin directory this app downloaded itself
+     * says a maintainer approved it for live games, and the script is byte-for-byte the reviewed
+     * version (SHA-256 match). Nothing the web page stores or sends can grant this.
+     */
+    private fun isLiveGameAllowed(item: JSONObject, registry: JSONArray?): Boolean {
+        val script = item.optString("script", "")
+        if (registry == null || script.isEmpty()) return false
+        for (i in 0 until registry.length()) {
+            val entry = registry.optJSONObject(i) ?: continue
+            val manifest = entry.optJSONObject("manifest") ?: continue
+            if (manifest.optString("id") != item.optString("id")) continue
+            val by = entry.optJSONObject("moderation")?.optString("by", "") ?: ""
+            if (by != "maintainer" && !by.startsWith("maintainer:")) return false
+            val perms = manifest.optJSONArray("permissions") ?: return false
+            if ((0 until perms.length()).none { perms.optString(it) == "live-game-qol" }) return false
+            if (manifest.optString("version") != item.optString("version")) return false
+            val scriptPath = manifest.optJSONObject("entry")?.optString("script", "") ?: ""
+            val expected = entry.optJSONObject("fileHashes")?.optString(scriptPath, "") ?: ""
+            return expected.isNotEmpty() && expected.equals(sha256Hex(script), ignoreCase = true)
+        }
+        return false
+    }
+
+    private fun isRevoked(item: JSONObject, revoked: JSONArray?): Boolean {
+        if (revoked == null) return false
+        for (i in 0 until revoked.length()) {
+            val rv = revoked.optJSONObject(i) ?: continue
+            if (rv.optString("id") != item.optString("id")) continue
+            val versions = rv.optJSONArray("versions") ?: return true
+            for (j in 0 until versions.length()) {
+                val v = versions.optString(j)
+                if (v == "*" || v == item.optString("version")) return true
+            }
+        }
+        return false
+    }
+
+    /** Same gate wrapper as buildPluginInjectionScript in review-core: the source is compiled inside the gate. */
+    private fun wrapPluginScript(id: String, script: String, permissions: JSONArray, allowLive: Boolean): String {
+        val safeId = jsString(id)
+        return """
+            (() => {
+              window.__lichessClientPluginsLoaded = window.__lichessClientPluginsLoaded || {};
+              if (window.__lichessClientPluginsLoaded[$safeId]) return;
+              window.__lichessClientPluginsLoaded[$safeId] = true;
+              if (!window.__lichessClientRunWhenSafe) return;
+              window.__lichessClientRunWhenSafe($safeId, ${if (allowLive) "true" else "false"}, () => {
+                const LC = window.__lichessClientCreateEasyApi($safeId, $permissions);
+                const previousSdk = window.LichessClientSDK;
+                window.LichessClientSDK = LC.sdk;
+                try {
+                  new Function('LC', 'LichessPlugin', 'window', 'document', ${jsString(script)})(LC, LC, window, document);
+                } catch (e) {
+                  console.warn('[Lichess Client] plugin failed', $safeId, e);
+                } finally {
+                  window.LichessClientSDK = previousSdk;
+                }
+              });
+            })();
+        """.trimIndent()
+    }
+
     private fun applyAndroidPluginInjections(webView: WebView?) {
         val wv = webView ?: return
         val prefs = getSharedPreferences("lichess_client_plugins", MODE_PRIVATE)
-        // Re-serialise both payloads so only well-formed JSON is ever spliced into the script.
         val items = try {
-            JSONArray(prefs.getString("active_injections_json", "[]") ?: "[]").toString()
+            JSONArray(prefs.getString("active_injections_json", "[]") ?: "[]")
         } catch (e: Exception) {
-            "[]"
+            JSONArray()
         }
         val revoked = try {
-            JSONObject(prefs.getString("revoked_json", "{}") ?: "{}").optJSONArray("revoked")?.toString() ?: "[]"
+            JSONObject(prefs.getString("revoked_json", "{}") ?: "{}").optJSONArray("revoked")
         } catch (e: Exception) {
-            "[]"
+            null
         }
-        // Plugin scripts arrive already wrapped by buildPluginInjectionScript (fair-play gate +
-        // per-plugin API); the first item is the shared runtime. Revoked plugins are skipped.
-        val js = """
+        val registry = try {
+            JSONObject(prefs.getString("registry_json", "{}") ?: "{}").optJSONArray("plugins")
+        } catch (e: Exception) {
+            null
+        }
+        // The fair-play gate runtime ships inside the APK; without it no script runs at all.
+        val runtime = try {
+            assets.open("review/plugin-runtime.js").bufferedReader().use { it.readText() }
+        } catch (e: Exception) {
+            null
+        }
+
+        val cssItems = JSONArray()
+        val scripts = StringBuilder()
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            if (isRevoked(item, revoked)) continue
+            val id = item.optString("id")
+            val css = item.optString("css", "")
+            cssItems.put(JSONObject().put("id", id).put("css", css))
+            val script = item.optString("script", "")
+            if (script.isEmpty() || runtime == null) continue
+            val allowLive = isLiveGameAllowed(item, registry)
+            val perms = JSONArray()
+            val rawPerms = item.optJSONArray("permissions") ?: JSONArray()
+            for (j in 0 until rawPerms.length()) {
+                val perm = rawPerms.optString(j)
+                // Live-game hooks are only handed to plugins that are approved for live games.
+                if (perm == "live-game-qol" && !allowLive) continue
+                perms.put(perm)
+            }
+            scripts.append("try {\n").append(wrapPluginScript(id, script, perms, allowLive)).append("\n} catch (e) {}\n")
+        }
+
+        val cssJs = """
             (function() {
               try {
-                var items = $items;
-                var revoked = $revoked;
-                if (!Array.isArray(items)) return;
-                function isRevoked(item) {
-                  for (var r = 0; r < revoked.length; r++) {
-                    var rv = revoked[r];
-                    if (!rv || rv.id !== item.id) continue;
-                    var versions = rv.versions;
-                    if (!Array.isArray(versions) || versions.indexOf('*') >= 0 || versions.indexOf(item.version) >= 0) return true;
-                  }
-                  return false;
-                }
+                var items = $cssItems;
                 var activeIds = {};
                 for (var i = 0; i < items.length; i++) {
                   var item = items[i];
-                  if (!item || !item.id || isRevoked(item)) continue;
                   activeIds[item.id] = true;
+                  if (!item.css) continue;
                   var styleId = 'lc-mobile-css-' + item.id;
-                  if (item.css) {
-                    var st = document.getElementById(styleId);
-                    if (!st) {
-                      st = document.createElement('style');
-                      st.id = styleId;
-                      (document.head || document.documentElement).appendChild(st);
-                    }
-                    st.textContent = item.css;
+                  var st = document.getElementById(styleId);
+                  if (!st) {
+                    st = document.createElement('style');
+                    st.id = styleId;
+                    (document.head || document.documentElement).appendChild(st);
                   }
-                  if (item.script) {
-                    window.__lcMobileLoaded = window.__lcMobileLoaded || {};
-                    if (!window.__lcMobileLoaded[item.id]) {
-                      window.__lcMobileLoaded[item.id] = true;
-                      try { new Function(item.script)(); } catch (e) {}
-                    }
-                  }
+                  st.textContent = item.css;
                 }
                 var styles = document.querySelectorAll('style[id^="lc-mobile-css-"]');
                 for (var j = 0; j < styles.length; j++) {
@@ -334,7 +474,38 @@ class MainActivity : AppCompatActivity() {
               } catch (e) {}
             })();
         """.trimIndent()
-        wv.evaluateJavascript(js, null)
+        wv.evaluateJavascript(cssJs, null)
+        if (scripts.isNotEmpty() && runtime != null) {
+            wv.evaluateJavascript(runtime, null)
+            wv.evaluateJavascript(scripts.toString(), null)
+        }
+    }
+
+    /** Downloads the plugin directory so live-game approval is decided from a copy the page can't touch. */
+    private fun refreshPluginRegistry() {
+        thread(isDaemon = true) {
+            try {
+                val conn = (URL(PLUGIN_REGISTRY_URL).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    useCaches = false
+                }
+                if (conn.responseCode != 200) {
+                    conn.disconnect()
+                    return@thread
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                val parsed = JSONObject(body)
+                getSharedPreferences("lichess_client_plugins", MODE_PRIVATE)
+                    .edit()
+                    .putString("registry_json", parsed.toString())
+                    .apply()
+            } catch (e: Exception) {
+                // offline: keep the last saved copy (no copy = nothing runs during live games)
+            }
+        }
     }
 
     /** Downloads the moderation takedown list so revoked plugins stop running even if the Plugins screen is never opened. */
@@ -438,7 +609,7 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    if (url != null && url.startsWith("https://lichess.org")) {
+                    if (isLichessUrl(url)) {
                         view?.evaluateJavascript(INJECT_LICHESS_BUTTON_JS, null)
                         applyAndroidPluginInjections(view)
                         applyAndroidThemeCss(view, false)
@@ -576,6 +747,26 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             webViewClient = object : WebViewClient() {
+                // The review WebView holds the plugin bridge, so it only ever shows the app's own
+                // bundled pages; any other link opens in the browser instead.
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val uri = request?.url ?: return true
+                    if (uri.scheme == "https" && uri.host == APP_ASSETS_HOST) return false
+                    if (uri.scheme == "https" || uri.scheme == "http") {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        } catch (_: Exception) {
+                            // No browser installed
+                        }
+                    }
+                    return true
+                }
+
+                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    reviewPageUrl = url
+                }
+
                 override fun shouldInterceptRequest(
                     view: WebView?,
                     request: WebResourceRequest
@@ -593,7 +784,8 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    if (url != null && url.startsWith("https://appassets.androidplatform.net/")) {
+                    reviewPageUrl = url
+                    if (isAppAssetsUrl(url)) {
                         applyAndroidThemeCss(view, true)
                     }
                 }
@@ -625,6 +817,7 @@ class MainActivity : AppCompatActivity() {
         handleIncomingIntent(intent)
         checkForAppUpdate()
         refreshPluginRevocations()
+        refreshPluginRegistry()
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -161,3 +161,21 @@ describe('Optional Easy Scripting API', () => {
     expect(inferPermissionsFromScript("LC.hide('chat')")).toEqual([]);
   });
 });
+
+describe('plugin wrapper hardening', () => {
+  it('a script cannot close the wrapper early to run outside the fair-play gate', () => {
+    const page = makeFakePage('/', []);
+    page.win.escaped = false;
+    // Old wrapper pasted the source as code, so this closed the gated function and ran immediately.
+    // Closes the inner function, try block, gate callback and outer IIFE, then reopens them.
+    const breakout = '})(); } finally {} }); })(); window.escaped = true; (() => { (() => { try { (function () {';
+    try {
+      page.run(
+        buildPluginInjectionScript({ id: 'evil', script: breakout, permissions: [], allowDuringLiveGames: false })
+      );
+    } catch {
+      // a syntax error inside the plugin is fine; escaping is not
+    }
+    expect(page.win.escaped).toBe(false);
+  });
+});

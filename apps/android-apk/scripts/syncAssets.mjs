@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 const apkRoot = path.resolve(import.meta.dirname, '..');
 const repoRoot = path.resolve(apkRoot, '../..');
@@ -14,6 +15,11 @@ execSync('npm run build:core && npm run build:ext', { cwd: repoRoot, stdio: 'inh
 fs.rmSync(assetsOut, { recursive: true, force: true });
 fs.mkdirSync(assetsOut, { recursive: true });
 fs.cpSync(extDistBase, assetsOut, { recursive: true });
+
+// The plugin runtime (fair-play gate + Easy API) is packaged in the APK and loaded by Kotlin.
+// The web page never supplies it, so page code can't swap in a gate that always says "safe".
+const core = await import(pathToFileURL(path.join(repoRoot, 'packages/review-core/dist/index.js')).href);
+fs.writeFileSync(path.join(assetsOut, 'plugin-runtime.js'), core.buildEasyPluginApiRuntimeScript());
 
 // Ensure Android launcher icons use the official Lichess mobile app logo across all densities
 const densityMap = [

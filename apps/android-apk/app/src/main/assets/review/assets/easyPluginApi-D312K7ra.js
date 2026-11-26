@@ -1,4 +1,4 @@
-const r={chat:".mchat, .chat__members, .mchat__say",blog:".lobby__blog, .blog-card",spotlights:".lobby__spotlights, .lobby__streams","lobby-feed":".lobby__feed, .lobby__timeline",ratings:".user-link .rating, rating, .ruser-top rating, .ruser-bottom rating",footer:".site-footer, #footer","top-banner":".site-banner, .announcement",tournaments:".lobby__tournaments-simuls"},i=[{id:"distraction-free",title:"Distraction-Free Focus",category:"theme",description:"Hides chat, blog cards, and spotlights while darkening the background for deep focus.",code:`// Distraction-Free Focus (Easy Scripting API)
+const e={chat:".mchat, .chat__members, .mchat__say",blog:".lobby__blog, .blog-card",spotlights:".lobby__spotlights, .lobby__streams","lobby-feed":".lobby__feed, .lobby__timeline",ratings:".user-link .rating, rating, .ruser-top rating, .ruser-bottom rating",footer:".site-footer, #footer","top-banner":".site-banner, .announcement",tournaments:".lobby__tournaments-simuls"},n=[{id:"distraction-free",title:"Distraction-Free Focus",category:"theme",description:"Hides chat, blog cards, and spotlights while darkening the background for deep focus.",code:`// Distraction-Free Focus (Easy Scripting API)
 LC.setBackground('#121316');
 LC.hide('chat');
 LC.hide('blog');
@@ -55,11 +55,11 @@ LC.modifyReview({
     ],
   }),
 });
-`}];function s(){return`(() => {
+`}];function o(){return`(() => {
   if (window.__lichessClientEasyApiReady) return;
   window.__lichessClientEasyApiReady = true;
 
-  const HIDE_MAP = ${JSON.stringify(r)};
+  const HIDE_MAP = ${JSON.stringify(e)};
   const NON_GAME_SEGMENTS = new Set([
     'game','export','analysis','white','black','login','signup','inbox',
     'learn','practice','study','training','tv','watch','tournament','swiss',
@@ -888,22 +888,4 @@ LC.modifyReview({
 
     return api;
   };
-})();`}function a(e){const t=JSON.stringify(e.id),n=JSON.stringify(Array.from(e.permissions)),o=e.allowDuringLiveGames?"true":"false";return`(() => {
-  window.__lichessClientPluginsLoaded = window.__lichessClientPluginsLoaded || {};
-  if (window.__lichessClientPluginsLoaded[${t}]) return;
-  window.__lichessClientPluginsLoaded[${t}] = true;
-  if (!window.__lichessClientRunWhenSafe) return;
-  window.__lichessClientRunWhenSafe(${t}, ${o}, () => {
-    const LC = window.__lichessClientCreateEasyApi(${t}, ${n});
-    const LichessPlugin = LC;
-    const previousSdk = window.LichessClientSDK;
-    window.LichessClientSDK = LC.sdk;
-    try {
-      (function () {
-${e.script}
-      })();
-    } finally {
-      window.LichessClientSDK = previousSdk;
-    }
-  });
-})();`}export{i as E,r as a,a as b,s as c};
+})();`}export{n as E,e as a,o as b};

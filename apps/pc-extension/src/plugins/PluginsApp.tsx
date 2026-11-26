@@ -10,8 +10,6 @@ import {
   PLUGIN_REPORT_URL,
   PLUGIN_REVOCATIONS_URL,
   PLUGIN_RULES_URL,
-  buildEasyPluginApiRuntimeScript,
-  buildPluginInjectionScript,
   buildPluginSubmissionIssueUrl,
   createDefaultBuiltinPlugins,
   findRevocation,
@@ -88,7 +86,6 @@ interface LocalStoredPlugin {
   moderated?: boolean;
 }
 
-const RUNTIME_INJECTION_ID = '__lc_runtime__';
 
 async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -127,33 +124,25 @@ function saveLocalStoredPlugins(items: LocalStoredPlugin[]): void {
   } catch {
     // ignore storage quota errors
   }
-  // Sync active CSS/script injections to Android WebView if running inside the APK.
-  // Scripts get the same fair-play gate and per-plugin API as on desktop.
+  // Sync active plugins to the Android app if running inside the APK. Only RAW plugin files go
+  // to the app: Kotlin wraps each script in the fair-play gate itself and decides, from its own
+  // copy of the plugin directory, whether a plugin may run during live games. Nothing this page
+  // sends can switch the gate off.
   try {
-    const active: Array<{ id: string; version?: string; css?: string; script?: string }> = items
+    const active: Array<{ id: string; version: string; css?: string; script?: string; permissions: string[] }> = items
       .filter((item) => item.plugin.enabled && !item.plugin.revoked)
       .map((item) => {
         const { manifest } = item.plugin;
         const entry = manifest.entry;
-        const rawScript = entry?.script ? item.files[entry.script] : undefined;
         return {
           id: manifest.id,
           version: manifest.version,
           css: entry?.css ? item.files[entry.css] : undefined,
-          script: rawScript
-            ? buildPluginInjectionScript({
-                id: manifest.id,
-                script: rawScript,
-                permissions: manifest.permissions,
-                allowDuringLiveGames: Boolean(item.plugin.liveGameAllowed),
-              })
-            : undefined,
+          script: entry?.script ? item.files[entry.script] : undefined,
+          permissions: Array.from(manifest.permissions),
         };
       })
       .filter((x) => Boolean(x.css || x.script));
-    if (active.some((x) => x.script)) {
-      active.unshift({ id: RUNTIME_INJECTION_ID, script: buildEasyPluginApiRuntimeScript() });
-    }
     window.LichessClientPluginsAndroid?.syncActiveInjections?.(JSON.stringify(active));
   } catch {
     // ignore bridge errors
