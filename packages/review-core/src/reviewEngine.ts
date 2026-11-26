@@ -175,7 +175,11 @@ export async function analyzeGame(
       ? 'b'
       : null;
 
-  const moves: MoveReview[] = plies.map((p) => {
+  const moves: MoveReview[] = plies.map((p, idx) => {
+    const prevPly = idx > 0 ? plies[idx - 1] : undefined;
+    const prevMoveUci = prevPly?.uci;
+    const prevMoveWasCapture = prevPly ? prevPly.san.includes('x') : false;
+
     const evalBefore = evalByFen.get(p.fenBefore) ?? {
       fen: p.fenBefore,
       depth: 0,
@@ -231,6 +235,8 @@ export async function analyzeGame(
       mover: p.color,
       playedUci: p.uci,
       bestUci: bestMoveUci,
+      prevMoveUci,
+      prevMoveWasCapture,
       evalBefore,
       evalAfter,
       winPctBefore,
@@ -284,6 +290,9 @@ export async function analyzeGame(
       fenBefore: p.fenBefore,
       fenAfter: p.fenAfter,
       uci: p.uci,
+      prevMoveUci,
+      prevMoveWasCapture,
+      winPctBefore,
       refutationLineSan,
       explanationStyle: settings.explanationStyle,
     });
@@ -369,7 +378,11 @@ export function regradeReport(
       ? 'b'
       : null;
 
-  const updatedMoves: MoveReview[] = report.moves.map((m) => {
+  const updatedMoves: MoveReview[] = report.moves.map((m, idx) => {
+    const prevMove = idx > 0 ? report.moves[idx - 1] : undefined;
+    const prevMoveUci = prevMove?.uci;
+    const prevMoveWasCapture = prevMove ? prevMove.san.includes('x') : false;
+
     const effectiveElo = m.color === 'w' ? effectiveEloWhite : effectiveEloBlack;
     const baseClock = m.clockInfo ?? { pressure: 'none', isFastTimeControl: report.speed === 'bullet' || report.speed === 'ultraBullet' };
 
@@ -381,6 +394,8 @@ export function regradeReport(
       mover: m.color,
       playedUci: m.uci,
       bestUci: m.bestMoveUci,
+      prevMoveUci,
+      prevMoveWasCapture,
       evalBefore: m.evalBefore,
       evalAfter: m.evalAfter,
       winPctBefore: m.winPctBefore,
@@ -434,6 +449,9 @@ export function regradeReport(
       fenBefore: m.fenBefore,
       fenAfter: m.fenAfter,
       uci: m.uci,
+      prevMoveUci,
+      prevMoveWasCapture,
+      winPctBefore: m.winPctBefore,
       refutationLineSan: m.refutationLineSan,
       explanationStyle: settings.explanationStyle,
     });

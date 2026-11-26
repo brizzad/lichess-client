@@ -1,0 +1,178 @@
+import { describe, it, expect } from 'vitest';
+import { classifyMove, detectRoutineMoveContext } from './classifier.js';
+import { generateCoachNote } from './coach.js';
+import type { PositionEval, ReviewSettings } from './types.js';
+
+const DEFAULT_SETTINGS: ReviewSettings = {
+  mode: 'classic',
+  manualElo: 1400,
+  depth: 14,
+  useCloudEval: false,
+  explanationStyle: 'detailed',
+};
+
+function makeEval(cpBest: number, cpSecond: number, bestUci: string): PositionEval {
+  return {
+    fen: '',
+    depth: 14,
+    source: 'wasm',
+    lines: [
+      { multipv: 1, depth: 14, scoreCp: cpBest, pv: [bestUci] },
+      { multipv: 2, depth: 14, scoreCp: cpSecond, pv: ['a2a3'] },
+    ],
+  };
+}
+
+describe('Routine Move & Recapture Awareness', () => {
+  it('grades a normal same-square recapture as best (not great!) and explains it as a recapture', () => {
+    // After 1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 — Black recaptures 4... dxc6
+    const fenBefore = 'r1bqkbnr/1ppp1ppp/p1B5/4p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 0 4';
+    const fenAfter = 'r1bqkbnr/1pp2ppp/p1p5/4p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 5';
+    const evBefore = makeEval(0, 350, 'd7c6'); // Huge eval gap if Black does NOT recapture!
+    const evAfter = makeEval(0, 0, 'e1g1');
+
+    const ctx = detectRoutineMoveContext({
+      fenBefore,
+      fenAfter,
+      mover: 'b',
+      playedUci: 'd7c6',
+      prevMoveUci: 'b5c6',
+      prevMoveWasCapture: true,
+      motifs: [],
+    });
+    expect(ctx?.kind).toBe('recapture');
+
+    const graded = classifyMove({
+      ply: 8,
+      fenBefore,
+      fenAfter,
+      mover: 'b',
+      playedUci: 'd7c6',
+      bestUci: 'd7c6',
+      prevMoveUci: 'b5c6',
+      prevMoveWasCapture: true,
+      evalBefore: evBefore,
+      evalAfter: evAfter,
+      winPctBefore: 50,
+      winPctAfter: 50,
+      epLoss: 0,
+      motifs: [],
+      settings: DEFAULT_SETTINGS,
+      effectiveElo: 1400,
+    });
+    expect(graded.classificationClassic).toBe('best');
+
+    const coach = generateCoachNote({
+      san: 'dxc6',
+      bestMoveSan: 'dxc6',
+      classificationClassic: graded.classificationClassic,
+      classificationEffective: graded.classificationEffective,
+      wasForgivenByElo: false,
+      motifs: [],
+      mode: 'classic',
+      effectiveElo: 1400,
+      fenBefore,
+      fenAfter,
+      uci: 'd7c6',
+      prevMoveUci: 'b5c6',
+      prevMoveWasCapture: true,
+    });
+    expect(coach.headline).toBe('Natural Recapture');
+    expect(coach.explanation.toLowerCase()).toContain('recapture');
+  });
+
+  it('does not over-hype a simple queen promotion as great', () => {
+    const fenBefore = '4k3/4P3/8/8/8/8/8/4K3 w - - 0 40';
+    const fenAfter = '4k3/4Q3/8/8/8/8/8/4K3 b - - 0 40';
+    const evBefore = makeEval(900, 100, 'e7e8q');
+    const evAfter = makeEval(900, 900, 'e8f7');
+
+    const graded = classifyMove({
+      ply: 79,
+      fenBefore,
+      fenAfter,
+      mover: 'w',
+      playedUci: 'e7e8q',
+      bestUci: 'e7e8q',
+      evalBefore: evBefore,
+      evalAfter: evAfter,
+      winPctBefore: 85,
+      winPctAfter: 95,
+      epLoss: 0,
+      motifs: [],
+      settings: DEFAULT_SETTINGS,
+      effectiveElo: 1400,
+    });
+    expect(graded.classificationClassic).toBe('best');
+  });
+
+  it('does not over-hype a simple queen retreat from a pawn attack as great', () => {
+    // White queen on d4 attacked by Black pawn on c5; White retreats Qd4-d2
+    const fenBefore = 'rnbqkbnr/pp1ppppp/8/2p5/3Q4/8/PPP1PPPP/RNB1KBNR w KQkq - 0 3';
+    const fenAfter = 'rnbqkbnr/pp1ppppp/8/2p5/8/8/PPPQPPPP/RNB1KBNR b KQkq - 1 3';
+    const evBefore = makeEval(10, -800, 'd4d2');
+    const evAfter = makeEval(10, 10, 'b8c6');
+
+    const ctx = detectRoutineMoveContext({
+      fenBefore,
+      fenAfter,
+      mover: 'w',
+      playedUci: 'd4d2',
+      motifs: [],
+    });
+    expect(ctx?.kind).toBe('simple_retreat');
+
+    const graded = classifyMove({
+      ply: 5,
+      fenBefore,
+      fenAfter,
+      mover: 'w',
+      playedUci: 'd4d2',
+      bestUci: 'd4d2',
+      evalBefore: evBefore,
+      evalAfter: evAfter,
+      winPctBefore: 50,
+      winPctAfter: 50,
+      epLoss: 0,
+      motifs: [],
+      settings: DEFAULT_SETTINGS,
+      effectiveElo: 1400,
+    });
+    expect(graded.classificationClassic).toBe('best');
+  });
+
+  it('does not over-hype a routine <=3-move check escape as great', () => {
+    // Black king on h8 in check from White rook on a8; only 2 legal moves (Kh7 or Bg8)
+    const fenBefore = 'R6k/5b1p/6p1/8/8/8/8/4K3 b - - 0 30';
+    const fenAfter = 'R7/5b1k/6p1/8/8/8/8/4K3 w - - 1 31';
+    const evBefore = makeEval(-100, -900, 'h8h7');
+    const evAfter = makeEval(-100, -100, 'a8a7');
+
+    const ctx = detectRoutineMoveContext({
+      fenBefore,
+      fenAfter,
+      mover: 'b',
+      playedUci: 'h8h7',
+      motifs: [],
+    });
+    expect(ctx?.kind).toBe('routine_check_evasion');
+
+    const graded = classifyMove({
+      ply: 60,
+      fenBefore,
+      fenAfter,
+      mover: 'b',
+      playedUci: 'h8h7',
+      bestUci: 'h8h7',
+      evalBefore: evBefore,
+      evalAfter: evAfter,
+      winPctBefore: 45,
+      winPctAfter: 45,
+      epLoss: 0,
+      motifs: [],
+      settings: DEFAULT_SETTINGS,
+      effectiveElo: 1400,
+    });
+    expect(graded.classificationClassic).toBe('best');
+  });
+});

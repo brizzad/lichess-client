@@ -17,6 +17,7 @@ import {
   type PlayerProfile,
   type SkillKey,
 } from './playerProfile.js';
+import { detectRoutineMoveContext, type RoutineMoveContext } from './classifier.js';
 
 const PIECE_LABEL: Record<PieceSymbol, string> = {
   p: 'pawn',
@@ -449,6 +450,9 @@ export interface CoachInput {
   fenBefore?: string;
   fenAfter?: string;
   uci?: string;
+  prevMoveUci?: string;
+  prevMoveWasCapture?: boolean;
+  winPctBefore?: number;
   refutationLineSan?: string[];
   /** 'detailed' (default) or 'simple' (short beginner-friendly Chess.com style) */
   explanationStyle?: ExplanationStyle;
@@ -596,9 +600,25 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     fenBefore,
     fenAfter,
     uci,
+    prevMoveUci,
+    prevMoveWasCapture,
+    winPctBefore,
     refutationLineSan,
     explanationStyle = 'detailed',
   } = input;
+
+  const routineCtx: RoutineMoveContext | null =
+    fenBefore && fenAfter && uci
+      ? detectRoutineMoveContext({
+          fenBefore,
+          fenAfter,
+          mover: fenBefore.split(' ')[1] === 'b' ? 'b' : 'w',
+          playedUci: uci,
+          prevMoveUci,
+          prevMoveWasCapture,
+          motifs,
+        })
+      : null;
 
   const isSimple = explanationStyle === 'simple';
   const p = getPronouns(isUserMove, moverName, opponentName);
@@ -708,10 +728,67 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     };
   }
   if (classificationEffective === 'great') {
+    const isDefensiveSave = typeof winPctBefore === 'number' && winPctBefore < 45;
     return {
       headline,
-      explanation: `${san} is a great move! It was the only move that kept ${p.poss} advantage.${clockSuffix}`,
+      explanation: isDefensiveSave
+        ? `${san} is a great defensive find! It was the only move that keeps ${isUserMove ? 'you' : p.subj} in the game.${clockSuffix}`
+        : `${san} is a sharp find! It was the only move that maintains ${p.poss} advantage here.${clockSuffix}`,
     };
+  }
+
+  // Context-aware phrasing for routine recaptures, check escapes, simple retreats, and obvious free captures
+  if (
+    routineCtx &&
+    (classificationEffective === 'best' ||
+      classificationEffective === 'excellent' ||
+      classificationEffective === 'good')
+  ) {
+    if (routineCtx.kind === 'recapture') {
+      const capLabel = routineCtx.capturedPieceName ?? 'piece';
+      const sq = routineCtx.targetSquare ?? '';
+      return {
+        headline: 'Natural Recapture',
+        explanation: isSimple
+          ? `${san} is a natural recapture on ${sq}.${clockSuffix}`
+          : `${san} is a straightforward recapture, taking back the ${capLabel} on ${sq} to complete the trade and keep material balanced.${clockSuffix}`,
+      };
+    }
+    if (routineCtx.kind === 'routine_check_evasion') {
+      const sq = routineCtx.targetSquare ?? '';
+      if (routineCtx.capturedPieceName) {
+        return {
+          headline: 'Clean Response to Check',
+          explanation: `${san} gets out of check cleanly by removing the attacking ${routineCtx.capturedPieceName} on ${sq}.${clockSuffix}`,
+        };
+      }
+      if (routineCtx.pieceName === 'king') {
+        return {
+          headline: 'Safe King Escape',
+          explanation: `${san} answers the check sensibly, stepping the king to safety on ${sq}.${clockSuffix}`,
+        };
+      }
+      return {
+        headline: 'Solid Block',
+        explanation: `${san} cleanly blocks the check on ${sq}.${clockSuffix}`,
+      };
+    }
+    if (routineCtx.kind === 'obvious_free_capture') {
+      const capLabel = routineCtx.capturedPieceName ?? 'piece';
+      const sq = routineCtx.targetSquare ?? '';
+      return {
+        headline: 'Wins Free Material',
+        explanation: `${p.Subj} spotted the blunder and won the undefended ${capLabel} on ${sq} with ${san}.${clockSuffix}`,
+      };
+    }
+    if (routineCtx.kind === 'simple_retreat') {
+      const pLabel = routineCtx.pieceName ?? 'piece';
+      const sq = routineCtx.targetSquare ?? '';
+      return {
+        headline: 'Sensible Retreat',
+        explanation: `${san} moves ${p.poss} attacked ${pLabel} out of danger to ${sq}.${clockSuffix}`,
+      };
+    }
   }
   const isNegativeMove =
     classificationEffective === 'inaccuracy' ||
