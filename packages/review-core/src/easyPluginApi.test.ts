@@ -33,7 +33,10 @@ function makeFakePage(pathname: string, present: string[]) {
     observe() {}
     disconnect() {}
   }
-  const run = (code: string) => new Function('window', 'document', 'MutationObserver', code)(win, doc, FakeObserver);
+  // Pass our own navigator: Node 20 (CI) has no global one.
+  const nav = { userAgent: 'vitest', platform: 'Linux', language: 'en' };
+  const run = (code: string) =>
+    new Function('window', 'document', 'MutationObserver', 'navigator', code)(win, doc, FakeObserver, nav);
   run(buildEasyPluginApiRuntimeScript());
   return {
     win: win as Record<string, any>,
