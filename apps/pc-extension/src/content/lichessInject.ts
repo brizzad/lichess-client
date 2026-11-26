@@ -42,8 +42,14 @@ function isFinishedOrPastGameInDom(): boolean {
 
 let lastUrl = window.location.href;
 let autoOpenedGameId: string | null = null;
+let gameReviewPluginEnabled = true;
 
 function injectButtonIfReady(): void {
+  if (!gameReviewPluginEnabled) {
+    document.getElementById(BUTTON_ID)?.remove();
+    return;
+  }
+
   if (window.location.href !== lastUrl) {
     lastUrl = window.location.href;
     document.getElementById(BUTTON_ID)?.remove();
@@ -109,4 +115,18 @@ function scheduleInjectCheck(): void {
 const observer = new MutationObserver(() => scheduleInjectCheck());
 observer.observe(document.documentElement, { childList: true, subtree: true });
 window.addEventListener('popstate', () => injectButtonIfReady());
-injectButtonIfReady();
+
+if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
+  chrome.storage.sync.get(['gameReviewEnabled'], (res) => {
+    gameReviewPluginEnabled = res.gameReviewEnabled !== false;
+    injectButtonIfReady();
+  });
+  chrome.storage.onChanged?.addListener((changes, areaName) => {
+    if (areaName === 'sync' && 'gameReviewEnabled' in changes) {
+      gameReviewPluginEnabled = changes.gameReviewEnabled.newValue !== false;
+      injectButtonIfReady();
+    }
+  });
+} else {
+  injectButtonIfReady();
+}

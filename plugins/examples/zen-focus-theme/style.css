@@ -1,0 +1,22 @@
+/* Zen Focus Theme for Lichess Client */
+body {
+  background-color: #141311 !important;
+}
+
+.round__app .rclock .time,
+.analyse__round .rclock .time {
+  border-radius: 6px;
+}
+
+.chat__members,
+.lobby__spotlights,
+.lobby__blog {
+  opacity: 0.78;
+  transition: opacity 0.2s ease;
+}
+
+.chat__members:hover,
+.lobby__spotlights:hover,
+.lobby__blog:hover {
+  opacity: 1;
+}

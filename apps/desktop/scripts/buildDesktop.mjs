@@ -1,106 +1,39 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { execSync } from 'node:child_process';
 import { build as esbuild } from 'esbuild';
 
 const desktopRoot = path.resolve(import.meta.dirname, '..');
 const repoRoot = path.resolve(desktopRoot, '../..');
 const extDistBase = path.join(repoRoot, 'apps/pc-extension/dist-base');
+const pluginsCatalogSrc = path.join(repoRoot, 'plugins');
+const canonicalIconsDir = path.join(repoRoot, 'assets/icons');
 const appAssetsDir = path.join(desktopRoot, 'app-assets');
 const reviewAssetsOut = path.join(appAssetsDir, 'review');
-
-function generateIconPng(size) {
-  const rgba = Buffer.alloc(size * size * 4);
-  const cx = size / 2;
-  const cy = size / 2;
-  const radius = size * 0.46;
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const idx = (y * size + x) * 4;
-      const dx = x - cx;
-      const dy = y - cy;
-      const dist = Math.hypot(dx, dy);
-      if (dist > radius) {
-        rgba[idx + 3] = 0;
-        continue;
-      }
-      const qx = x < cx ? 0 : 1;
-      const qy = y < cy ? 0 : 1;
-      const isLight = (qx + qy) % 2 === 0;
-      const manhattan = Math.abs(dx) + Math.abs(dy);
-      if (manhattan < size * 0.22) {
-        rgba[idx] = 247;
-        rgba[idx + 1] = 198;
-        rgba[idx + 2] = 49;
-        rgba[idx + 3] = 255;
-      } else if (isLight) {
-        rgba[idx] = 129;
-        rgba[idx + 1] = 182;
-        rgba[idx + 2] = 76;
-        rgba[idx + 3] = 255;
-      } else {
-        rgba[idx] = 48;
-        rgba[idx + 1] = 46;
-        rgba[idx + 2] = 43;
-        rgba[idx + 3] = 255;
-      }
-    }
-  }
-
-  const rawScanlines = Buffer.alloc(size * (1 + size * 4));
-  for (let y = 0; y < size; y++) {
-    rawScanlines[y * (1 + size * 4)] = 0;
-    rgba.copy(rawScanlines, y * (1 + size * 4) + 1, y * size * 4, (y + 1) * size * 4);
-  }
-  const compressed = zlib.deflateSync(rawScanlines);
-
-  const crcTable = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    crcTable[n] = c >>> 0;
-  }
-  function crc32(buf) {
-    let c = 0xffffffff;
-    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
-    return (c ^ 0xffffffff) >>> 0;
-  }
-  function chunk(type, data) {
-    const len = Buffer.alloc(4);
-    len.writeUInt32BE(data.length, 0);
-    const typeBuf = Buffer.from(type, 'ascii');
-    const crcBuf = Buffer.alloc(4);
-    crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
-    return Buffer.concat([len, typeBuf, data, crcBuf]);
-  }
-
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(size, 0);
-  ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8;
-  ihdr[9] = 6;
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
-
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk('IHDR', ihdr),
-    chunk('IDAT', compressed),
-    chunk('IEND', Buffer.alloc(0)),
-  ]);
-}
+const pluginsCatalogOut = path.join(appAssetsDir, 'plugins-catalog');
 
 // 1. Ensure review-core and pc-extension dist-base (UI + Stockfish 19 WASM + Lichess sounds) are built
 execSync('npm run build:core && npm run build:ext', { cwd: repoRoot, stdio: 'inherit' });
 
-// 2. Copy built Review UI + Stockfish 19 WASM + Lichess sounds into apps/desktop/app-assets/review
+// 2. Copy built Review + Plugins UI + Stockfish 19 WASM + Lichess sounds into apps/desktop/app-assets/review
 fs.rmSync(reviewAssetsOut, { recursive: true, force: true });
 fs.mkdirSync(appAssetsDir, { recursive: true });
 fs.cpSync(extDistBase, reviewAssetsOut, { recursive: true });
-fs.writeFileSync(path.join(appAssetsDir, 'icon-512.png'), generateIconPng(512));
+
+// 2a. Copy official Lichess mobile app logo icons (PNG for Linux/window + ICO for Windows)
+const icon512Src = path.join(canonicalIconsDir, 'icon-512.png');
+const iconIcoSrc = path.join(canonicalIconsDir, 'icon.ico');
+if (!fs.existsSync(icon512Src) || !fs.existsSync(iconIcoSrc)) {
+  throw new Error(`Missing canonical Lichess mobile icons in ${canonicalIconsDir}`);
+}
+fs.copyFileSync(icon512Src, path.join(appAssetsDir, 'icon-512.png'));
+fs.copyFileSync(iconIcoSrc, path.join(appAssetsDir, 'icon.ico'));
+
+// 2b. Copy bundled community plugin catalog & examples into apps/desktop/app-assets/plugins-catalog
+fs.rmSync(pluginsCatalogOut, { recursive: true, force: true });
+if (fs.existsSync(pluginsCatalogSrc)) {
+  fs.cpSync(pluginsCatalogSrc, pluginsCatalogOut, { recursive: true });
+}
 
 // 3. Bundle Electron main & preload scripts with esbuild (CJS for Electron)
 const distDir = path.join(desktopRoot, 'dist');
@@ -126,4 +59,4 @@ await esbuild({
   outfile: path.join(distDir, 'preload-lichess.js'),
 });
 
-console.log('[desktop] Built Electron main + preload + embedded Game Review assets');
+console.log('[desktop] Built Electron main + preload + embedded Game Review assets + Lichess mobile logo');

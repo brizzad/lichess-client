@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-11-25T00:00:00.000Z",
+  "plugins": [
+    {
+      "manifest": {
+        "id": "zen-focus-theme",
+        "name": "Zen Focus Theme",
+        "version": "1.0.0",
+        "author": "Lichess Client",
+        "description": "Calms the Lichess interface with subtle contrast tuning, softer borders, and reduced visual clutter while playing or studying.",
+        "category": "theme",
+        "permissions": ["lichess-dom"],
+        "entry": {
+          "css": "style.css"
+        },
+        "repository": "https://github.com/brizzad/lichess-client",
+        "fairPlaySafe": true
+      },
+      "bundlePath": "examples/zen-focus-theme",
+      "rawBaseUrl": "https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/examples/zen-focus-theme",
+      "files": ["manifest.json", "style.css"],
+      "featured": true
+    },
+    {
+      "manifest": {
+        "id": "postgame-notes",
+        "name": "Post-Game Study Notes",
+        "version": "1.0.0",
+        "author": "Lichess Client",
+        "description": "A dedicated in-app chess notebook for recording opening reminders, recurring mistakes, and study takeaways locally.",
+        "category": "training",
+        "permissions": ["custom-page", "storage", "menu"],
+        "entry": {
+          "page": "index.html"
+        },
+        "repository": "https://github.com/brizzad/lichess-client",
+        "fairPlaySafe": true
+      },
+      "bundlePath": "examples/postgame-notes",
+      "rawBaseUrl": "https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/examples/postgame-notes",
+      "files": ["manifest.json", "index.html"],
+      "featured": true
+    },
+    {
+      "manifest": {
+        "id": "postgame-reminder-easy",
+        "name": "Post-Game Chime & Reminder",
+        "version": "1.0.0",
+        "author": "Lichess Client",
+        "description": "Built in 6 lines with the optional Easy Scripting API: plays a gentle chime and reminds you to reflect on your key turning point after every finished game.",
+        "category": "training",
+        "permissions": ["lichess-dom", "game-finished-hook"],
+        "entry": {
+          "script": "content.js"
+        },
+        "repository": "https://github.com/brizzad/lichess-client",
+        "fairPlaySafe": true
+      },
+      "bundlePath": "examples/postgame-reminder-easy",
+      "rawBaseUrl": "https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/examples/postgame-reminder-easy",
+      "files": ["manifest.json", "content.js"],
+      "featured": true
+    }
+  ]
+}

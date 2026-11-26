@@ -344,6 +344,9 @@
     return null;
   }
 
+  // ../../packages/review-core/dist/plugins.js
+  var MAX_LCC_FILE_CHARS = 512 * 1024;
+
   // src/content/lichessInject.ts
   var BUTTON_ID = "lichessreview-open-btn";
   function isLiveOngoingGame() {
@@ -370,7 +373,12 @@
   }
   var lastUrl = window.location.href;
   var autoOpenedGameId = null;
+  var gameReviewPluginEnabled = true;
   function injectButtonIfReady() {
+    if (!gameReviewPluginEnabled) {
+      document.getElementById(BUTTON_ID)?.remove();
+      return;
+    }
     if (window.location.href !== lastUrl) {
       lastUrl = window.location.href;
       document.getElementById(BUTTON_ID)?.remove();
@@ -425,7 +433,20 @@
   var observer = new MutationObserver(() => scheduleInjectCheck());
   observer.observe(document.documentElement, { childList: true, subtree: true });
   window.addEventListener("popstate", () => injectButtonIfReady());
-  injectButtonIfReady();
+  if (typeof chrome !== "undefined" && chrome.storage?.sync) {
+    chrome.storage.sync.get(["gameReviewEnabled"], (res) => {
+      gameReviewPluginEnabled = res.gameReviewEnabled !== false;
+      injectButtonIfReady();
+    });
+    chrome.storage.onChanged?.addListener((changes, areaName) => {
+      if (areaName === "sync" && "gameReviewEnabled" in changes) {
+        gameReviewPluginEnabled = changes.gameReviewEnabled.newValue !== false;
+        injectButtonIfReady();
+      }
+    });
+  } else {
+    injectButtonIfReady();
+  }
 })();
 /*! Bundled license information:
 

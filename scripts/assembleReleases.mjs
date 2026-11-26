@@ -37,11 +37,14 @@ function copyOptional(srcRel, destDir, destName) {
   return dest;
 }
 
-// 1. Windows 1-click portable executable
-const winSetup = copyRequired(
-  `release/desktop/LichessClient-${version}-windows-portable.exe`,
-  winOut
-);
+// 1. Windows installers (NSIS auto-updating setup + optional 1-click portable executable)
+const winSetup =
+  copyOptional(`release/desktop/LichessClient-${version}-windows-setup.exe`, winOut) ??
+  copyRequired(`release/desktop/LichessClient-${version}-windows-portable.exe`, winOut);
+const winPortable =
+  path.basename(winSetup).includes('portable')
+    ? null
+    : copyOptional(`release/desktop/LichessClient-${version}-windows-portable.exe`, winOut);
 
 // 2. Linux 1-click AppImage (supports automatic in-place updates via electron-updater) + launcher installer
 const linuxAppImage = copyRequired(
@@ -83,11 +86,14 @@ if ! ldconfig -p 2>/dev/null | grep -q 'libfuse\\.so\\.2' && [[ ! -e /usr/lib/li
   EXEC_CMD="\\"\${TARGET_APPIMAGE}\\" --appimage-extract-and-run"
 fi
 
-# Extract embedded icon if possible
+# Extract embedded Lichess mobile logo icon (prefer 512x512 icon)
 TMP_EXTRACT="$(mktemp -d)"
 trap 'rm -rf "\${TMP_EXTRACT}"' EXIT
 if (cd "\${TMP_EXTRACT}" && "\${TARGET_APPIMAGE}" --appimage-extract '*.png' >/dev/null 2>&1); then
-  ICON_FOUND="$(find "\${TMP_EXTRACT}/squashfs-root" -maxdepth 4 -name '*.png' | head -n 1 || true)"
+  ICON_FOUND="$(find "\${TMP_EXTRACT}/squashfs-root" -maxdepth 4 -name 'icon-512.png' -o -name 'lichess-client.png' | head -n 1 || true)"
+  if [[ -z "\${ICON_FOUND}" ]]; then
+    ICON_FOUND="$(find "\${TMP_EXTRACT}/squashfs-root" -maxdepth 4 -name '*.png' | head -n 1 || true)"
+  fi
   if [[ -n "\${ICON_FOUND}" ]]; then
     cp -f "\${ICON_FOUND}" "\${ICONS_DIR}/lichess-client.png"
   fi
@@ -128,6 +134,8 @@ const updaterFiles = [
   copyOptional(`release/desktop/LichessClient-${version}-linux-x86_64.AppImage`, updaterOut),
   copyOptional(`release/desktop/LichessClient-${version}-linux-x86_64.AppImage.blockmap`, updaterOut),
   copyOptional(`release/desktop/latest-linux.yml`, updaterOut),
+  copyOptional(`release/desktop/LichessClient-${version}-windows-setup.exe`, updaterOut),
+  copyOptional(`release/desktop/LichessClient-${version}-windows-setup.exe.blockmap`, updaterOut),
   copyOptional(`release/desktop/LichessClient-${version}-windows-portable.exe`, updaterOut),
   copyOptional(`release/desktop/latest.yml`, updaterOut),
   androidApk ? copyOptional(path.relative(repoRoot, androidApk), updaterOut) : null,
@@ -173,6 +181,7 @@ fs.writeFileSync(path.join(outRoot, 'README.md'), readme);
 // 7. Generate SHA256SUMS.txt
 const filesToHash = [
   winSetup,
+  winPortable,
   linuxAppImage,
   linuxInstallerPath,
   androidApk,

@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 const BUTTON_ID = 'lichessreview-desktop-btn';
+const GAME_REVIEW_PLUGIN_ID = 'game-review';
+
 const NON_GAME_SEGMENTS = new Set([
   'game',
   'export',
@@ -31,10 +33,41 @@ const NON_GAME_SEGMENTS = new Set([
   'api',
 ]);
 
-if (window.location.protocol === 'lichessclient:') {
+if (window.location.origin === 'lichessclient://app') {
   contextBridge.exposeInMainWorld('lichessReviewDesktop', {
     backToLichess: () => ipcRenderer.send('back-to-lichess'),
     openReview: (gameId?: string) => ipcRenderer.send('open-review', gameId),
+    openPlugins: (tab?: 'installed' | 'directory' | 'submit') => ipcRenderer.send('open-plugins', tab),
+    openPluginPage: (pluginId: string) => ipcRenderer.send('open-plugin-page', pluginId),
+  });
+
+  contextBridge.exposeInMainWorld('lichessClientPlugins', {
+    list: () => ipcRenderer.invoke('plugins:list'),
+    isEnabled: (id: string) => ipcRenderer.invoke('plugins:is-enabled', id),
+    toggle: (id: string, enabled: boolean) => ipcRenderer.invoke('plugins:toggle', id, enabled),
+    installFromFolder: () => ipcRenderer.invoke('plugins:install-folder'),
+    importLcc: () => ipcRenderer.invoke('plugins:import-lcc'),
+    exportLcc: (id: string) => ipcRenderer.invoke('plugins:export-lcc', id),
+    getLccAccount: () => ipcRenderer.invoke('lcc:get-account'),
+    signInWithLichess: () => ipcRenderer.invoke('lcc:sign-in'),
+    signOutLcc: () => ipcRenderer.invoke('lcc:sign-out'),
+    installFromRegistry: (entry: unknown) => ipcRenderer.invoke('plugins:install-registry', entry),
+    scaffoldPlugin: (input: unknown) => ipcRenderer.invoke('plugins:scaffold', input),
+    uninstall: (id: string) => ipcRenderer.invoke('plugins:uninstall', id),
+    openFolder: (id: string) => ipcRenderer.invoke('plugins:open-folder', id),
+    getRegistry: (includeRemote = true) => ipcRenderer.invoke('plugins:get-registry', includeRemote),
+    openExternal: (url: string) => ipcRenderer.invoke('plugins:open-external', url),
+    openPluginPage: (pluginId: string) => ipcRenderer.send('open-plugin-page', pluginId),
+    onPluginsChanged: (cb: (plugins: unknown[]) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, plugins: unknown[]) => cb(plugins);
+      ipcRenderer.on('plugins:state-changed', listener);
+      return () => ipcRenderer.removeListener('plugins:state-changed', listener);
+    },
+  });
+} else if (window.location.protocol === 'lichessclient:' && window.location.hostname === 'plugin') {
+  // Third-party plugin pages only receive a safe navigation return hook — never privileged plugin/auth IPC.
+  contextBridge.exposeInMainWorld('lichessReviewDesktop', {
+    backToLichess: () => ipcRenderer.send('back-to-lichess'),
   });
 }
 
@@ -81,10 +114,16 @@ function isFinishedOrPastGameInDom(): boolean {
 }
 
 let lastUrl = '';
+let gameReviewEnabled = true;
 
 function injectButtonIfReady(): void {
   if (window.location.hostname !== 'lichess.org') return;
   if (!document.body) return;
+
+  if (!gameReviewEnabled) {
+    document.getElementById(BUTTON_ID)?.remove();
+    return;
+  }
 
   if (window.location.href !== lastUrl) {
     lastUrl = window.location.href;
@@ -117,7 +156,7 @@ function injectButtonIfReady(): void {
   iconSvg.appendChild(starPoly);
   btn.appendChild(iconSvg);
   btn.appendChild(document.createTextNode('Game Review'));
-  btn.title = 'Open built-in Game Review for this finished game';
+  btn.title = 'Open built-in Game Review plugin for this finished game';
 
   btn.addEventListener('click', () => {
     ipcRenderer.send('open-review', gameId);
@@ -139,6 +178,29 @@ function scheduleCheck(): void {
 }
 
 if (window.location.hostname === 'lichess.org') {
+  ipcRenderer
+    .invoke('plugins:is-enabled', GAME_REVIEW_PLUGIN_ID)
+    .then((enabled) => {
+      gameReviewEnabled = Boolean(enabled);
+      injectButtonIfReady();
+    })
+    .catch(() => {
+      gameReviewEnabled = true;
+    });
+
+  ipcRenderer.on(
+    'plugins:state-changed',
+    (_event, plugins: Array<{ manifest?: { id?: string }; enabled?: boolean }>) => {
+      if (Array.isArray(plugins)) {
+        const gr = plugins.find((p) => p?.manifest?.id === GAME_REVIEW_PLUGIN_ID);
+        if (gr && typeof gr.enabled === 'boolean') {
+          gameReviewEnabled = gr.enabled;
+          injectButtonIfReady();
+        }
+      }
+    }
+  );
+
   window.addEventListener('DOMContentLoaded', () => {
     const observer = new MutationObserver(() => scheduleCheck());
     observer.observe(document.documentElement, { childList: true, subtree: true });

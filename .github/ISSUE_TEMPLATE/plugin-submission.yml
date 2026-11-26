@@ -1,0 +1,48 @@
+name: Plugin Submission
+description: Submit a Fair-Play-safe plugin to the Lichess Client community directory
+title: "[Plugin Submission] "
+labels: ["plugin-submission"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for building a plugin for **Lichess Client**!
+        All community plugins must comply with [Lichess Fair Play rules](https://lichess.org/page/fair-play) (no live-game engine assistance, evaluation bars, or automated play).
+  - type: input
+    id: plugin-name
+    attributes:
+      label: Plugin Name
+      placeholder: Zen Focus Theme
+    validations:
+      required: true
+  - type: input
+    id: plugin-id
+    attributes:
+      label: Plugin ID (lowercase slug)
+      placeholder: zen-focus-theme
+    validations:
+      required: true
+  - type: input
+    id: repository
+    attributes:
+      label: Public Repository URL (https://)
+      placeholder: https://github.com/you/your-lichess-plugin
+    validations:
+      required: true
+  - type: textarea
+    id: manifest
+    attributes:
+      label: manifest.json
+      description: Paste your validated manifest.json (you can generate this inside Lichess Client → Plugins → Submit a Plugin).
+      render: json
+    validations:
+      required: true
+  - type: checkboxes
+    id: fair-play
+    attributes:
+      label: Fair Play & Safety Confirmation
+      options:
+        - label: This plugin NEVER provides engine moves, evaluations, or assistance during live ongoing games.
+          required: true
+        - label: This plugin's source code is open and reviewable at the repository URL above.
+          required: true

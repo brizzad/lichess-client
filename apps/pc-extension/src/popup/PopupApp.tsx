@@ -23,6 +23,7 @@ export const PopupApp: React.FC = () => {
   const [explanationStyle, setExplanationStyle] = useState<ExplanationStyle>('detailed');
   const [manualElo, setManualElo] = useState(800);
   const [autoOpen, setAutoOpen] = useState(false);
+  const [gameReviewEnabled, setGameReviewEnabled] = useState(true);
   const [gameUrl, setGameUrl] = useState('');
   const [status, setStatus] = useState<EngineStatus | null>(null);
   const [recent, setRecent] = useState<GameReviewReport[]>([]);
@@ -50,7 +51,15 @@ export const PopupApp: React.FC = () => {
     }
     if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
       chrome.storage.sync.get(
-        ['lichessUsername', 'lichessToken', 'mode', 'manualElo', 'autoOpen', 'explanationStyle'],
+        [
+          'lichessUsername',
+          'lichessToken',
+          'mode',
+          'manualElo',
+          'autoOpen',
+          'gameReviewEnabled',
+          'explanationStyle',
+        ],
         (res) => {
           if (res.lichessUsername) {
             const clean = normalizeUsername(String(res.lichessUsername));
@@ -67,6 +76,7 @@ export const PopupApp: React.FC = () => {
           if (res.mode) setMode(res.mode);
           if (res.manualElo) setManualElo(res.manualElo);
           if (res.autoOpen) setAutoOpen(Boolean(res.autoOpen));
+          setGameReviewEnabled(res.gameReviewEnabled !== false);
           if (res.explanationStyle) setExplanationStyle(res.explanationStyle);
           setStorageLoaded(true);
         }
@@ -101,6 +111,7 @@ export const PopupApp: React.FC = () => {
           mode,
           manualElo,
           autoOpen,
+          gameReviewEnabled,
           explanationStyle,
         },
         () => {
@@ -383,6 +394,21 @@ export const PopupApp: React.FC = () => {
         <option value="simple">Simple (Short Beginner-Friendly)</option>
       </select>
 
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 8 }}>
+        <input
+          type="checkbox"
+          checked={gameReviewEnabled}
+          onChange={(e) => {
+            const next = e.target.checked;
+            setGameReviewEnabled(next);
+            if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
+              chrome.storage.sync.set({ gameReviewEnabled: next });
+            }
+          }}
+        />
+        Enable Game Review plugin (built-in)
+      </label>
+
       <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 10 }}>
         <input
           type="checkbox"
@@ -391,6 +417,28 @@ export const PopupApp: React.FC = () => {
         />
         Auto-open Game Review when a game finishes
       </label>
+
+      <button
+        type="button"
+        onClick={() => {
+          const url = chrome.runtime.getURL('plugins.html');
+          chrome.tabs.create({ url });
+        }}
+        style={{
+          width: '100%',
+          padding: 7,
+          borderRadius: 6,
+          border: '1px solid #3d3a36',
+          background: '#262421',
+          color: '#c7f09b',
+          fontWeight: 700,
+          cursor: 'pointer',
+          marginBottom: 10,
+          fontSize: 12.5,
+        }}
+      >
+        Manage & Submit Plugins...
+      </button>
 
       <details style={{ marginBottom: 10, fontSize: 12, color: '#a6a19a' }}>
         <summary style={{ cursor: 'pointer' }}>Optional: Lichess API Token</summary>

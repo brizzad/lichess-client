@@ -1,11 +1,21 @@
-import { app, BrowserWindow, ipcMain, Menu, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  GAME_REVIEW_PLUGIN_ID,
+  buildEasyPluginApiRuntimeScript,
+  isSafeHttpsUrl,
+  type PluginRegistryEntry,
+  type PluginSubmissionInput,
+} from '@lichessreview/review-core';
+import { LccAuthManager } from './lccAuth';
+import { PluginManager } from './pluginManager';
 import { checkForUpdatesManual, initAutoUpdater } from './updater';
 
 const APP_NAME = 'Lichess Client';
 const REVIEW_SCHEME = 'lichessclient';
 const REVIEW_HOST = 'app';
+const PLUGIN_HOST = 'plugin';
 const LICHESS_URL = 'https://lichess.org';
 const MAIN_PARTITION = 'persist:lichess';
 
@@ -38,13 +48,35 @@ const MIME_TYPES: Record<string, string> = {
 
 let mainWindow: BrowserWindow | null = null;
 let lastLichessUrl = LICHESS_URL;
+let pluginManager: PluginManager | null = null;
+let lccAuth: LccAuthManager | null = null;
+const insertedCssKeys = new Map<string, string>();
+const loadedScriptIds = new Set<string>();
 
 function getReviewAssetsDir(): string {
   return path.resolve(__dirname, '..', 'app-assets', 'review');
 }
 
+function getBundledPluginsCatalogDir(): string {
+  return path.resolve(__dirname, '..', 'app-assets', 'plugins-catalog');
+}
+
 function getAppIconPath(): string {
   return path.resolve(__dirname, '..', 'app-assets', 'icon-512.png');
+}
+
+function getPluginManager(): PluginManager {
+  if (!pluginManager) {
+    pluginManager = new PluginManager(getBundledPluginsCatalogDir());
+  }
+  return pluginManager;
+}
+
+function getLccAuth(): LccAuthManager {
+  if (!lccAuth) {
+    lccAuth = new LccAuthManager(MAIN_PARTITION);
+  }
+  return lccAuth;
 }
 
 function createReviewProtocolHandler(): (request: GlobalRequest) => Response {
@@ -53,6 +85,35 @@ function createReviewProtocolHandler(): (request: GlobalRequest) => Response {
   return (request: GlobalRequest): Response => {
     try {
       const url = new URL(request.url);
+
+      // Serve user-installed plugin assets via lichessclient://plugin/<pluginId>/<path>
+      if (url.hostname === PLUGIN_HOST) {
+        const segments = decodeURIComponent(url.pathname).split('/').filter(Boolean);
+        const pluginId = segments[0];
+        const relPath = segments.slice(1).join('/') || 'index.html';
+        if (!pluginId) {
+          return new Response('Not Found', { status: 404 });
+        }
+        const fullPath = getPluginManager().resolvePluginAssetFile(pluginId, relPath);
+        if (!fullPath) {
+          return new Response('Not Found', { status: 404 });
+        }
+        const ext = path.extname(fullPath).toLowerCase();
+        const mime = MIME_TYPES[ext] ?? 'application/octet-stream';
+        const data = fs.readFileSync(fullPath);
+        return new Response(data, {
+          status: 200,
+          headers: {
+            'Content-Type': mime,
+            'Cache-Control': 'no-cache',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy':
+              "default-src 'self' 'unsafe-inline' data:; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'",
+          },
+        });
+      }
+
+      // Built-in app pages via lichessclient://app/<path>
       let reqPath = decodeURIComponent(url.pathname);
       if (reqPath === '/' || !reqPath) {
         reqPath = '/review.html';
@@ -94,22 +155,75 @@ function registerReviewProtocol(): void {
   protocol.handle(REVIEW_SCHEME, handler);
 }
 
-function openReviewInMainWindow(gameId?: string): void {
+function rememberLichessUrl(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const currentUrl = mainWindow.webContents.getURL();
+  if (currentUrl.startsWith(LICHESS_URL)) {
+    lastLichessUrl = currentUrl;
+  }
+}
+
+function openPluginsManager(tab?: 'installed' | 'directory' | 'submit', notice?: string): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createMainWindow();
   }
   if (!mainWindow) return;
 
-  const currentUrl = mainWindow.webContents.getURL();
-  if (currentUrl.startsWith(LICHESS_URL)) {
-    lastLichessUrl = currentUrl;
+  rememberLichessUrl();
+
+  const params = new URLSearchParams();
+  if (tab) params.set('tab', tab);
+  if (notice) params.set('notice', notice);
+  const qs = params.toString();
+  const targetUrl = `${REVIEW_SCHEME}://${REVIEW_HOST}/plugins.html${qs ? `?${qs}` : ''}`;
+
+  mainWindow.loadURL(targetUrl);
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+}
+
+function openReviewInMainWindow(gameId?: string): void {
+  if (!getPluginManager().isPluginEnabled(GAME_REVIEW_PLUGIN_ID)) {
+    openPluginsManager('installed', 'game-review-disabled');
+    return;
   }
+
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+  }
+  if (!mainWindow) return;
+
+  rememberLichessUrl();
 
   const cleanId = gameId && /^[a-zA-Z0-9]{8}$/.test(gameId) ? gameId : '';
   const targetUrl = cleanId
     ? `${REVIEW_SCHEME}://${REVIEW_HOST}/review.html?gameId=${encodeURIComponent(cleanId)}`
     : `${REVIEW_SCHEME}://${REVIEW_HOST}/review.html`;
 
+  mainWindow.loadURL(targetUrl);
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+}
+
+function openPluginPage(pluginId: string): void {
+  if (pluginId === GAME_REVIEW_PLUGIN_ID) {
+    openReviewInMainWindow();
+    return;
+  }
+  const pm = getPluginManager();
+  const plugin = pm.listPlugins().find((p) => p.manifest.id === pluginId);
+  if (!plugin || !plugin.enabled || !plugin.manifest.entry?.page) {
+    return;
+  }
+
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+  }
+  if (!mainWindow) return;
+
+  rememberLichessUrl();
+  const pageRel = plugin.manifest.entry.page.replace(/^\/+/, '');
+  const targetUrl = `${REVIEW_SCHEME}://${PLUGIN_HOST}/${encodeURIComponent(pluginId)}/${pageRel}`;
   mainWindow.loadURL(targetUrl);
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.focus();
@@ -125,7 +239,169 @@ function backToLichess(): void {
   mainWindow.focus();
 }
 
+async function syncLichessPluginInjections(): Promise<void> {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const currentUrl = mainWindow.webContents.getURL();
+  if (!currentUrl.startsWith(LICHESS_URL)) return;
+
+  const active = getPluginManager().getActiveLichessInjections();
+  const activeIds = new Set(active.map((a) => a.id));
+
+  // Remove CSS for disabled/uninstalled plugins
+  for (const [id, key] of Array.from(insertedCssKeys.entries())) {
+    if (!activeIds.has(id)) {
+      try {
+        await mainWindow.webContents.removeInsertedCSS(key);
+      } catch {
+        // page may have navigated
+      }
+      insertedCssKeys.delete(id);
+    }
+  }
+
+  // Clean up Easy Scripting API resources for disabled/uninstalled script plugins
+  for (const id of Array.from(loadedScriptIds.values())) {
+    if (!activeIds.has(id)) {
+      try {
+        await mainWindow.webContents.executeJavaScript(
+          `window.__lichessClientCleanupEasyApi && window.__lichessClientCleanupEasyApi(${JSON.stringify(id)});`
+        );
+      } catch {
+        // page may have navigated
+      }
+      loadedScriptIds.delete(id);
+    }
+  }
+
+  // Ensure the optional Easy Scripting API runtime (LC / LichessPlugin) is available if any script plugin is active
+  if (active.some((a) => Boolean(a.script))) {
+    try {
+      await mainWindow.webContents.executeJavaScript(buildEasyPluginApiRuntimeScript());
+    } catch {
+      // ignore injection error on navigation
+    }
+  }
+
+  // Insert CSS & run scripts for active plugins
+  for (const item of active) {
+    if (item.css && !insertedCssKeys.has(item.id)) {
+      try {
+        const key = await mainWindow.webContents.insertCSS(item.css);
+        insertedCssKeys.set(item.id, key);
+      } catch {
+        // ignore injection error on navigation
+      }
+    }
+    if (item.script) {
+      const safeId = JSON.stringify(item.id);
+      const wrapped = `(() => {
+        window.__lichessClientPluginsLoaded = window.__lichessClientPluginsLoaded || {};
+        if (window.__lichessClientPluginsLoaded[${safeId}]) return;
+        window.__lichessClientPluginsLoaded[${safeId}] = true;
+        const LC = window.__lichessClientCreateEasyApi ? window.__lichessClientCreateEasyApi(${safeId}) : undefined;
+        const LichessPlugin = LC;
+        try {
+          ${item.script}
+        } catch (err) {
+          console.error('[Lichess Client Plugin]', ${safeId}, err);
+        }
+      })();`;
+      try {
+        await mainWindow.webContents.executeJavaScript(wrapped);
+        loadedScriptIds.add(item.id);
+      } catch {
+        // ignore execution error
+      }
+    }
+  }
+}
+
+function notifyPluginsChanged(): void {
+  buildAppMenu();
+  const plugins = getPluginManager().listPlugins();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('plugins:state-changed', plugins);
+    void syncLichessPluginInjections();
+  }
+}
+
+async function promptInstallPluginFolder(): Promise<{
+  ok: boolean;
+  canceled?: boolean;
+  error?: string;
+}> {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const pickerOpts: Electron.OpenDialogOptions = {
+    title: 'Select Plugin Folder (containing manifest.json)',
+    properties: ['openDirectory'],
+  };
+  const result = win
+    ? await dialog.showOpenDialog(win, pickerOpts)
+    : await dialog.showOpenDialog(pickerOpts);
+
+  if (result.canceled || !result.filePaths[0]) {
+    return { ok: false, canceled: true };
+  }
+
+  try {
+    getPluginManager().installFromFolder(result.filePaths[0], 'local');
+    notifyPluginsChanged();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to install plugin.' };
+  }
+}
+
+async function promptImportLccFile(): Promise<{
+  ok: boolean;
+  canceled?: boolean;
+  error?: string;
+}> {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const pickerOpts: Electron.OpenDialogOptions = {
+    title: 'Import .lcc Plugin File',
+    filters: [{ name: 'Lichess Client Plugin (*.lcc)', extensions: ['lcc'] }],
+    properties: ['openFile'],
+  };
+  const result = win
+    ? await dialog.showOpenDialog(win, pickerOpts)
+    : await dialog.showOpenDialog(pickerOpts);
+
+  if (result.canceled || !result.filePaths[0]) {
+    return { ok: false, canceled: true };
+  }
+
+  try {
+    getPluginManager().importFromLccFile(result.filePaths[0]);
+    notifyPluginsChanged();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to import .lcc plugin.' };
+  }
+}
+
 function buildAppMenu(): void {
+  const pm = getPluginManager();
+  const installedPlugins = pm.listPlugins();
+  const gameReviewEnabled = pm.isPluginEnabled(GAME_REVIEW_PLUGIN_ID);
+
+  const pluginToggleItems: Electron.MenuItemConstructorOptions[] = installedPlugins.map((p) => ({
+    label: p.builtin ? `${p.manifest.name} (Built-in)` : p.manifest.name,
+    type: 'checkbox',
+    checked: p.enabled,
+    click: (menuItem) => {
+      pm.togglePlugin(p.manifest.id, menuItem.checked);
+      notifyPluginsChanged();
+    },
+  }));
+
+  const pluginPageItems: Electron.MenuItemConstructorOptions[] = installedPlugins
+    .filter((p) => p.enabled && p.manifest.entry?.page && p.manifest.id !== GAME_REVIEW_PLUGIN_ID)
+    .map((p) => ({
+      label: `Open ${p.manifest.name}`,
+      click: () => openPluginPage(p.manifest.id),
+    }));
+
   const template: Electron.MenuItemConstructorOptions[] = [
     {
       label: APP_NAME,
@@ -141,9 +417,15 @@ function buildAppMenu(): void {
           click: () => backToLichess(),
         },
         {
-          label: 'Open Game Review',
+          label: gameReviewEnabled ? 'Open Game Review' : 'Open Game Review (Disabled)',
           accelerator: 'CmdOrCtrl+Shift+R',
+          enabled: gameReviewEnabled,
           click: () => openReviewInMainWindow(),
+        },
+        {
+          label: 'Manage Plugins...',
+          accelerator: 'CmdOrCtrl+Shift+P',
+          click: () => openPluginsManager('installed'),
         },
         { type: 'separator' },
         {
@@ -182,14 +464,74 @@ function buildAppMenu(): void {
       label: 'Game Review',
       submenu: [
         {
-          label: 'Open Game Review Hub',
+          label: gameReviewEnabled ? 'Open Game Review Hub' : 'Game Review Plugin Disabled',
           accelerator: 'CmdOrCtrl+Shift+G',
+          enabled: gameReviewEnabled,
           click: () => openReviewInMainWindow(),
         },
+        {
+          label: gameReviewEnabled ? 'Disable Game Review Plugin' : 'Enable Game Review Plugin',
+          click: () => {
+            pm.togglePlugin(GAME_REVIEW_PLUGIN_ID, !gameReviewEnabled);
+            notifyPluginsChanged();
+          },
+        },
+        { type: 'separator' },
         {
           label: 'Return to Lichess',
           click: () => backToLichess(),
         },
+      ],
+    },
+    {
+      label: 'Plugins',
+      submenu: [
+        {
+          label: 'Manage Plugins...',
+          accelerator: 'CmdOrCtrl+Shift+P',
+          click: () => openPluginsManager('installed'),
+        },
+        {
+          label: 'Plugin Browser...',
+          click: () => openPluginsManager('directory'),
+        },
+        {
+          label: 'Import .lcc Plugin File...',
+          click: () => {
+            void promptImportLccFile().then((res) => {
+              if (!res.ok && !res.canceled && res.error) {
+                void dialog.showMessageBox({
+                  type: 'error',
+                  title: '.lcc Import Failed',
+                  message: 'Could not import .lcc plugin.',
+                  detail: res.error,
+                });
+              }
+            });
+          },
+        },
+        {
+          label: 'Submit a Plugin...',
+          click: () => openPluginsManager('submit'),
+        },
+        {
+          label: 'Install Plugin from Folder...',
+          click: () => {
+            void promptInstallPluginFolder().then((res) => {
+              if (!res.ok && !res.canceled && res.error) {
+                void dialog.showMessageBox({
+                  type: 'error',
+                  title: 'Plugin Install Failed',
+                  message: 'Could not install plugin.',
+                  detail: res.error,
+                });
+              }
+            });
+          },
+        },
+        { type: 'separator' },
+        ...pluginToggleItems,
+        ...(pluginPageItems.length > 0 ? [{ type: 'separator' as const }, ...pluginPageItems] : []),
       ],
     },
     {
@@ -231,8 +573,15 @@ function createMainWindow(): void {
       lastLichessUrl = url;
     }
   };
-  mainWindow.webContents.on('did-navigate', trackLichessUrl);
+  mainWindow.webContents.on('did-navigate', (event, url) => {
+    trackLichessUrl(event, url);
+    insertedCssKeys.clear();
+    loadedScriptIds.clear();
+  });
   mainWindow.webContents.on('did-navigate-in-page', trackLichessUrl);
+  mainWindow.webContents.on('did-finish-load', () => {
+    void syncLichessPluginInjections();
+  });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith(LICHESS_URL) || url.startsWith(`${REVIEW_SCHEME}://`)) {
@@ -246,11 +595,51 @@ function createMainWindow(): void {
   });
 
   mainWindow.on('closed', () => {
+    insertedCssKeys.clear();
+    loadedScriptIds.clear();
     mainWindow = null;
   });
 }
 
-ipcMain.on('open-review', (_event, rawGameId: unknown) => {
+function getSenderUrl(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): string {
+  return event.senderFrame?.url || event.sender.getURL() || '';
+}
+
+function isAppOrigin(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  try {
+    const u = new URL(getSenderUrl(event));
+    return u.protocol === `${REVIEW_SCHEME}:` && u.hostname === REVIEW_HOST;
+  } catch {
+    return false;
+  }
+}
+
+function isPluginOrigin(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  try {
+    const u = new URL(getSenderUrl(event));
+    return u.protocol === `${REVIEW_SCHEME}:` && u.hostname === PLUGIN_HOST;
+  } catch {
+    return false;
+  }
+}
+
+function isLichessOrigin(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  try {
+    const u = new URL(getSenderUrl(event));
+    return u.origin === LICHESS_URL;
+  } catch {
+    return false;
+  }
+}
+
+function assertAppOrigin(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): void {
+  if (!isAppOrigin(event)) {
+    throw new Error('Forbidden: privileged IPC is restricted to built-in app pages.');
+  }
+}
+
+ipcMain.on('open-review', (event, rawGameId: unknown) => {
+  if (!isAppOrigin(event) && !isLichessOrigin(event)) return;
   if (typeof rawGameId === 'string') {
     openReviewInMainWindow(rawGameId);
   } else {
@@ -258,12 +647,197 @@ ipcMain.on('open-review', (_event, rawGameId: unknown) => {
   }
 });
 
-ipcMain.on('back-to-lichess', () => {
+ipcMain.on('back-to-lichess', (event) => {
+  if (!isAppOrigin(event) && !isPluginOrigin(event)) return;
   backToLichess();
+});
+
+ipcMain.on('open-plugins', (event, tab: unknown) => {
+  if (!isAppOrigin(event)) return;
+  const cleanTab =
+    tab === 'directory' || tab === 'submit' || tab === 'installed' ? tab : 'installed';
+  openPluginsManager(cleanTab);
+});
+
+ipcMain.on('open-plugin-page', (event, pluginId: unknown) => {
+  if (!isAppOrigin(event)) return;
+  if (typeof pluginId === 'string') {
+    openPluginPage(pluginId);
+  }
+});
+
+ipcMain.handle('plugins:list', (event) => {
+  assertAppOrigin(event);
+  return getPluginManager().listPlugins();
+});
+
+ipcMain.handle('plugins:is-enabled', (event, id: unknown) => {
+  if (!isAppOrigin(event) && !isLichessOrigin(event)) return false;
+  if (typeof id !== 'string') return false;
+  return getPluginManager().isPluginEnabled(id);
+});
+
+ipcMain.handle('plugins:toggle', (event, id: unknown, enabled: unknown) => {
+  assertAppOrigin(event);
+  if (typeof id !== 'string' || typeof enabled !== 'boolean') {
+    throw new Error('Invalid toggle arguments.');
+  }
+  getPluginManager().togglePlugin(id, enabled);
+  notifyPluginsChanged();
+  return getPluginManager().listPlugins();
+});
+
+ipcMain.handle('plugins:install-folder', async (event) => {
+  assertAppOrigin(event);
+  const res = await promptInstallPluginFolder();
+  return {
+    ...res,
+    plugins: getPluginManager().listPlugins(),
+  };
+});
+
+ipcMain.handle('plugins:import-lcc', async (event) => {
+  assertAppOrigin(event);
+  const res = await promptImportLccFile();
+  return {
+    ...res,
+    plugins: getPluginManager().listPlugins(),
+  };
+});
+
+ipcMain.handle('plugins:export-lcc', async (event, id: unknown) => {
+  assertAppOrigin(event);
+  if (typeof id !== 'string') {
+    return { ok: false, error: 'Invalid plugin ID.' };
+  }
+  const account = getLccAuth().getAccount();
+  if (!account) {
+    return { ok: false, error: 'Sign in to your LCC account with Lichess before exporting a .lcc plugin.' };
+  }
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const saveOpts: Electron.SaveDialogOptions = {
+    title: 'Export Plugin as .lcc File',
+    defaultPath: `${id}.lcc`,
+    filters: [{ name: 'Lichess Client Plugin (*.lcc)', extensions: ['lcc'] }],
+  };
+  const res = win ? await dialog.showSaveDialog(win, saveOpts) : await dialog.showSaveDialog(saveOpts);
+  if (res.canceled || !res.filePath) {
+    return { ok: false, canceled: true };
+  }
+  try {
+    const outPath = getPluginManager().exportToLccFile(id, res.filePath, account);
+    return { ok: true, path: outPath };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to export .lcc file.' };
+  }
+});
+
+ipcMain.handle('lcc:get-account', (event) => {
+  assertAppOrigin(event);
+  return getLccAuth().getAccount();
+});
+
+ipcMain.handle('lcc:sign-in', async (event) => {
+  assertAppOrigin(event);
+  try {
+    const account = await getLccAuth().signInWithLichess(mainWindow);
+    return { ok: true, account };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Lichess sign-in failed.' };
+  }
+});
+
+ipcMain.handle('lcc:sign-out', (event) => {
+  assertAppOrigin(event);
+  getLccAuth().signOut();
+  return { ok: true };
+});
+
+ipcMain.handle('plugins:install-registry', async (event, entry: unknown) => {
+  assertAppOrigin(event);
+  try {
+    const installed = await getPluginManager().installFromRegistry(entry as PluginRegistryEntry);
+    notifyPluginsChanged();
+    return {
+      ok: true,
+      plugin: installed,
+      plugins: getPluginManager().listPlugins(),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to install registry plugin.',
+      plugins: getPluginManager().listPlugins(),
+    };
+  }
+});
+
+ipcMain.handle('plugins:scaffold', (event, input: unknown) => {
+  assertAppOrigin(event);
+  try {
+    const installed = getPluginManager().scaffoldPlugin(input as PluginSubmissionInput);
+    notifyPluginsChanged();
+    return {
+      ok: true,
+      plugin: installed,
+      plugins: getPluginManager().listPlugins(),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to create starter plugin.',
+      plugins: getPluginManager().listPlugins(),
+    };
+  }
+});
+
+ipcMain.handle('plugins:uninstall', (event, id: unknown) => {
+  assertAppOrigin(event);
+  if (typeof id !== 'string') {
+    return { ok: false, error: 'Invalid plugin ID.', plugins: getPluginManager().listPlugins() };
+  }
+  try {
+    getPluginManager().uninstallPlugin(id);
+    notifyPluginsChanged();
+    return {
+      ok: true,
+      plugins: getPluginManager().listPlugins(),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to uninstall plugin.',
+      plugins: getPluginManager().listPlugins(),
+    };
+  }
+});
+
+ipcMain.handle('plugins:open-folder', async (event, id: unknown) => {
+  assertAppOrigin(event);
+  if (typeof id !== 'string') return false;
+  const dir = getPluginManager().getPluginDir(id);
+  if (!dir) return false;
+  await shell.openPath(dir);
+  return true;
+});
+
+ipcMain.handle('plugins:get-registry', async (event, includeRemote: unknown) => {
+  assertAppOrigin(event);
+  return getPluginManager().loadCatalogRegistry(includeRemote !== false);
+});
+
+ipcMain.handle('plugins:open-external', async (event, rawUrl: unknown) => {
+  assertAppOrigin(event);
+  if (typeof rawUrl !== 'string' || !isSafeHttpsUrl(rawUrl)) {
+    return false;
+  }
+  await shell.openExternal(rawUrl);
+  return true;
 });
 
 app.whenReady().then(() => {
   registerReviewProtocol();
+  getPluginManager();
   buildAppMenu();
   createMainWindow();
   initAutoUpdater(() => mainWindow);

@@ -1,0 +1,14 @@
+{
+  "id": "zen-focus-theme",
+  "name": "Zen Focus Theme",
+  "version": "1.0.0",
+  "author": "Lichess Client",
+  "description": "Calms the Lichess interface with subtle contrast tuning, softer borders, and reduced visual clutter while playing or studying.",
+  "category": "theme",
+  "permissions": ["lichess-dom"],
+  "entry": {
+    "css": "style.css"
+  },
+  "repository": "https://github.com/brizzad/lichess-client",
+  "fairPlaySafe": true
+}

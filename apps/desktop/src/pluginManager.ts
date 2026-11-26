@@ -1,0 +1,642 @@
+import { app } from 'electron';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  BUILTIN_GAME_REVIEW_MANIFEST,
+  GAME_REVIEW_PLUGIN_ID,
+  createLccPackage,
+  escapeHtml,
+  isSafeRelativePluginPath,
+  isTrustedRegistryRawUrl,
+  isValidPluginId,
+  validateLccPackage,
+  validatePluginManifest,
+  type InstalledPlugin,
+  type LccAccount,
+  type PluginManifest,
+  type PluginRegistry,
+  type PluginRegistryEntry,
+  type PluginSubmissionInput,
+} from '@lichessreview/review-core';
+
+interface PersistedPluginRecord {
+  id: string;
+  installedAt: string;
+  source: 'local' | 'registry';
+}
+
+interface PersistedPluginsState {
+  schemaVersion: 1;
+  enabledMap: Record<string, boolean>;
+  installed: PersistedPluginRecord[];
+}
+
+export interface ActiveLichessInjection {
+  id: string;
+  name: string;
+  css?: string;
+  script?: string;
+}
+
+const REMOTE_REGISTRY_URL =
+  'https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/registry.json';
+const MAX_PLUGIN_FILE_BYTES = 512 * 1024;
+const MAX_PLUGIN_FILES = 24;
+
+export class PluginManager {
+  private readonly statePath: string;
+  private readonly pluginsRootDir: string;
+  private readonly bundledCatalogDir: string;
+  private state: PersistedPluginsState;
+
+  constructor(bundledCatalogDir: string, userDataDir?: string) {
+    const userData = userDataDir ?? app.getPath('userData');
+    this.statePath = path.join(userData, 'plugins-state.json');
+    this.pluginsRootDir = path.join(userData, 'plugins');
+    this.bundledCatalogDir = bundledCatalogDir;
+    fs.mkdirSync(this.pluginsRootDir, { recursive: true });
+    this.state = this.loadState();
+  }
+
+  private loadState(): PersistedPluginsState {
+    const fallback: PersistedPluginsState = {
+      schemaVersion: 1,
+      enabledMap: {
+        [GAME_REVIEW_PLUGIN_ID]: true,
+      },
+      installed: [],
+    };
+    try {
+      if (!fs.existsSync(this.statePath)) {
+        return fallback;
+      }
+      const raw = JSON.parse(fs.readFileSync(this.statePath, 'utf-8')) as Partial<PersistedPluginsState>;
+      const enabledMap: Record<string, boolean> = {
+        [GAME_REVIEW_PLUGIN_ID]: true,
+        ...(raw.enabledMap && typeof raw.enabledMap === 'object' ? raw.enabledMap : {}),
+      };
+      const installed = Array.isArray(raw.installed)
+        ? raw.installed.filter(
+            (r): r is PersistedPluginRecord =>
+              Boolean(r) &&
+              typeof r.id === 'string' &&
+              isValidPluginId(r.id) &&
+              r.id !== GAME_REVIEW_PLUGIN_ID
+          )
+        : [];
+      return {
+        schemaVersion: 1,
+        enabledMap,
+        installed,
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  private saveState(): void {
+    fs.mkdirSync(path.dirname(this.statePath), { recursive: true });
+    fs.writeFileSync(this.statePath, JSON.stringify(this.state, null, 2), 'utf-8');
+  }
+
+  private readInstalledManifest(id: string): PluginManifest | null {
+    if (!isValidPluginId(id)) return null;
+    const manifestPath = path.join(this.pluginsRootDir, id, 'manifest.json');
+    if (!fs.existsSync(manifestPath)) return null;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+      const validated = validatePluginManifest(parsed);
+      if (!validated.valid || !validated.manifest || validated.manifest.id !== id) {
+        return null;
+      }
+      return validated.manifest;
+    } catch {
+      return null;
+    }
+  }
+
+  listPlugins(): InstalledPlugin[] {
+    const plugins: InstalledPlugin[] = [
+      {
+        manifest: BUILTIN_GAME_REVIEW_MANIFEST,
+        enabled: this.state.enabledMap[GAME_REVIEW_PLUGIN_ID] !== false,
+        builtin: true,
+        installedAt: 'builtin',
+        source: 'builtin',
+      },
+    ];
+
+    for (const rec of this.state.installed) {
+      const manifest = this.readInstalledManifest(rec.id);
+      if (!manifest) continue;
+      plugins.push({
+        manifest,
+        enabled: this.state.enabledMap[rec.id] !== false,
+        builtin: false,
+        installedAt: rec.installedAt,
+        source: rec.source,
+        installPath: path.join(this.pluginsRootDir, rec.id),
+      });
+    }
+
+    return plugins;
+  }
+
+  isPluginEnabled(id: string): boolean {
+    if (id === GAME_REVIEW_PLUGIN_ID) {
+      return this.state.enabledMap[GAME_REVIEW_PLUGIN_ID] !== false;
+    }
+    const found = this.listPlugins().find((p) => p.manifest.id === id);
+    return Boolean(found?.enabled);
+  }
+
+  togglePlugin(id: string, enabled: boolean): InstalledPlugin {
+    const all = this.listPlugins();
+    const target = all.find((p) => p.manifest.id === id);
+    if (!target) {
+      throw new Error(`Plugin "${id}" is not installed.`);
+    }
+    this.state.enabledMap[id] = Boolean(enabled);
+    this.saveState();
+    return {
+      ...target,
+      enabled: Boolean(enabled),
+    };
+  }
+
+  getPluginDir(id: string): string | null {
+    if (!isValidPluginId(id) || id === GAME_REVIEW_PLUGIN_ID) return null;
+    const dir = path.join(this.pluginsRootDir, id);
+    if (!fs.existsSync(dir)) return null;
+    return dir;
+  }
+
+  resolvePluginAssetFile(pluginId: string, reqPath: string): string | null {
+    const pluginDir = this.getPluginDir(pluginId);
+    if (!pluginDir) return null;
+
+    const cleanReq = reqPath.replace(/^\/+/, '');
+    if (!cleanReq) return null;
+    const normalized = path.normalize(cleanReq).replace(/^(\.\.[/\\])+/, '');
+    const fullPath = path.join(pluginDir, normalized);
+    if (!fullPath.startsWith(pluginDir + path.sep) && fullPath !== pluginDir) {
+      return null;
+    }
+    if (!fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+      return null;
+    }
+    try {
+      const realPluginDir = fs.realpathSync(pluginDir);
+      const realFullPath = fs.realpathSync(fullPath);
+      if (!realFullPath.startsWith(realPluginDir + path.sep)) {
+        return null;
+      }
+      return realFullPath;
+    } catch {
+      return null;
+    }
+  }
+
+  private copyDirSafely(srcDir: string, destDir: string, countRef = { count: 0 }): void {
+    fs.mkdirSync(destDir, { recursive: true });
+    const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name === '.git' || entry.name === 'node_modules' || entry.name.startsWith('.')) {
+        continue;
+      }
+      if (entry.isSymbolicLink()) continue;
+
+      const srcPath = path.join(srcDir, entry.name);
+      const destPath = path.join(destDir, entry.name);
+
+      if (entry.isDirectory()) {
+        this.copyDirSafely(srcPath, destPath, countRef);
+      } else if (entry.isFile()) {
+        countRef.count += 1;
+        if (countRef.count > MAX_PLUGIN_FILES) {
+          throw new Error(`Plugin exceeds maximum allowed file count (${MAX_PLUGIN_FILES}).`);
+        }
+        const stat = fs.statSync(srcPath);
+        if (stat.size > MAX_PLUGIN_FILE_BYTES) {
+          throw new Error(`File "${entry.name}" exceeds 512 KB plugin asset limit.`);
+        }
+        fs.copyFileSync(srcPath, destPath);
+      }
+    }
+  }
+
+  installFromFolder(folderPath: string, source: 'local' | 'registry' = 'local'): InstalledPlugin {
+    const manifestPath = path.join(folderPath, 'manifest.json');
+    if (!fs.existsSync(manifestPath)) {
+      throw new Error('Selected folder does not contain a manifest.json file.');
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+    } catch {
+      throw new Error('manifest.json is not valid JSON.');
+    }
+
+    const validation = validatePluginManifest(parsed);
+    if (!validation.valid || !validation.manifest) {
+      throw new Error(`Invalid manifest.json:\n- ${validation.errors.join('\n- ')}`);
+    }
+
+    const manifest = validation.manifest;
+    if (manifest.id === GAME_REVIEW_PLUGIN_ID) {
+      throw new Error(`Plugin ID "${GAME_REVIEW_PLUGIN_ID}" is reserved for the built-in Game Review plugin.`);
+    }
+
+    const destDir = path.join(this.pluginsRootDir, manifest.id);
+    fs.rmSync(destDir, { recursive: true, force: true });
+    this.copyDirSafely(folderPath, destDir);
+
+    const now = new Date().toISOString();
+    const existingIdx = this.state.installed.findIndex((r) => r.id === manifest.id);
+    const rec: PersistedPluginRecord = {
+      id: manifest.id,
+      installedAt: now,
+      source,
+    };
+    if (existingIdx >= 0) {
+      this.state.installed[existingIdx] = rec;
+    } else {
+      this.state.installed.push(rec);
+    }
+    this.state.enabledMap[manifest.id] = manifest.defaultEnabled !== false;
+    this.saveState();
+
+    return {
+      manifest,
+      enabled: this.state.enabledMap[manifest.id],
+      builtin: false,
+      installedAt: now,
+      source,
+      installPath: destDir,
+    };
+  }
+
+  async installFromRegistry(entry: PluginRegistryEntry): Promise<InstalledPlugin> {
+    const validation = validatePluginManifest(entry.manifest);
+    if (!validation.valid || !validation.manifest) {
+      throw new Error(`Invalid registry plugin manifest: ${validation.errors.join('; ')}`);
+    }
+    const manifest = validation.manifest;
+    if (manifest.id === GAME_REVIEW_PLUGIN_ID) {
+      throw new Error('Game Review is already installed as a built-in plugin.');
+    }
+
+    // 1. Prefer bundled local catalog example when available
+    if (entry.bundlePath && isSafeRelativePluginPath(entry.bundlePath)) {
+      const localExampleDir = path.resolve(this.bundledCatalogDir, entry.bundlePath);
+      if (
+        localExampleDir.startsWith(this.bundledCatalogDir + path.sep) &&
+        fs.existsSync(path.join(localExampleDir, 'manifest.json'))
+      ) {
+        return this.installFromFolder(localExampleDir, 'registry');
+      }
+    }
+
+    // 2. Otherwise download declared files from a trusted GitHub raw HTTPS URL
+    if (!entry.rawBaseUrl || !isTrustedRegistryRawUrl(entry.rawBaseUrl)) {
+      throw new Error(
+        'Registry entry has no local bundle or trusted GitHub raw HTTPS download URL (raw.githubusercontent.com).'
+      );
+    }
+    const files = Array.isArray(entry.files) && entry.files.length > 0 ? entry.files : ['manifest.json'];
+    if (files.length > MAX_PLUGIN_FILES) {
+      throw new Error(`Registry plugin lists too many files (max ${MAX_PLUGIN_FILES}).`);
+    }
+
+    const base = entry.rawBaseUrl.endsWith('/') ? entry.rawBaseUrl : `${entry.rawBaseUrl}/`;
+    const tmpDir = path.join(this.pluginsRootDir, `.tmp-${manifest.id}-${Date.now()}`);
+    fs.mkdirSync(tmpDir, { recursive: true });
+
+    try {
+      for (const rel of files) {
+        if (!isSafeRelativePluginPath(rel)) {
+          throw new Error(`Unsafe plugin file path: ${rel}`);
+        }
+        const fileUrl = new URL(rel, base).toString();
+        if (!isTrustedRegistryRawUrl(fileUrl)) {
+          throw new Error(`Unsafe plugin download URL: ${fileUrl}`);
+        }
+        const resp = await fetch(fileUrl, { signal: AbortSignal.timeout(12_000) });
+        if (!resp.ok) {
+          throw new Error(`Failed to download ${rel} (HTTP ${resp.status}).`);
+        }
+        const buf = Buffer.from(await resp.arrayBuffer());
+        if (buf.byteLength > MAX_PLUGIN_FILE_BYTES) {
+          throw new Error(`File "${rel}" exceeds 512 KB plugin asset limit.`);
+        }
+        const expectedHash = entry.fileHashes?.[rel];
+        if (expectedHash) {
+          const actualHash = crypto.createHash('sha256').update(buf).digest('hex');
+          if (actualHash !== expectedHash.toLowerCase()) {
+            throw new Error(`Integrity check failed for "${rel}" (SHA-256 mismatch).`);
+          }
+        }
+        const target = path.join(tmpDir, rel);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, buf);
+      }
+
+      const downloadedManifestPath = path.join(tmpDir, 'manifest.json');
+      if (fs.existsSync(downloadedManifestPath)) {
+        const downloaded = validatePluginManifest(JSON.parse(fs.readFileSync(downloadedManifestPath, 'utf-8')));
+        if (!downloaded.valid || !downloaded.manifest || downloaded.manifest.id !== manifest.id) {
+          throw new Error('Downloaded manifest.json does not match registry plugin ID.');
+        }
+      } else {
+        fs.writeFileSync(downloadedManifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
+      }
+
+      return this.installFromFolder(tmpDir, 'registry');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+
+  scaffoldPlugin(input: PluginSubmissionInput): InstalledPlugin {
+    const hasEasyScript = Boolean(input.easyScriptCode?.trim());
+    const permissions = hasEasyScript && !input.permissions.includes('lichess-dom')
+      ? [...input.permissions, 'lichess-dom' as const]
+      : input.permissions;
+
+    const entry = {
+      ...(permissions.includes('lichess-dom')
+        ? hasEasyScript
+          ? { script: 'content.js' }
+          : { css: 'style.css', script: 'content.js' }
+        : {}),
+      ...(permissions.includes('custom-page') ? { page: 'index.html' } : {}),
+      ...(input.entry ?? {}),
+    };
+
+    const validation = validatePluginManifest({
+      ...input,
+      permissions,
+      entry: Object.keys(entry).length > 0 ? entry : undefined,
+    });
+    if (!validation.valid || !validation.manifest) {
+      throw new Error(`Invalid plugin metadata:\n- ${validation.errors.join('\n- ')}`);
+    }
+    const manifest = validation.manifest;
+    if (manifest.id === GAME_REVIEW_PLUGIN_ID) {
+      throw new Error(`Plugin ID "${GAME_REVIEW_PLUGIN_ID}" is reserved.`);
+    }
+
+    const tmpDir = path.join(this.pluginsRootDir, `.scaffold-${manifest.id}-${Date.now()}`);
+    fs.mkdirSync(tmpDir, { recursive: true });
+
+    try {
+      fs.writeFileSync(path.join(tmpDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf-8');
+
+      const safeCommentName = manifest.name.replace(/[\r\n*]+/g, ' ').trim();
+      const safeHtmlName = escapeHtml(manifest.name);
+      const safeHtmlDesc = escapeHtml(manifest.description);
+
+      if (manifest.entry?.css) {
+        const cssTarget = path.join(tmpDir, manifest.entry.css);
+        fs.mkdirSync(path.dirname(cssTarget), { recursive: true });
+        fs.writeFileSync(
+          cssTarget,
+          `/* ${safeCommentName} (${manifest.id}) — custom CSS injected on lichess.org */\n/* Add your custom Lichess styles below. */\n`,
+          'utf-8'
+        );
+      }
+
+      if (manifest.entry?.script) {
+        const jsTarget = path.join(tmpDir, manifest.entry.script);
+        fs.mkdirSync(path.dirname(jsTarget), { recursive: true });
+        const scriptContent = hasEasyScript
+          ? input.easyScriptCode!.trim() + '\n'
+          : `// ${safeCommentName} (${manifest.id})\n// Standard plugin script (optional Easy Scripting API is also available via LC.*).\n// Fair Play Reminder: Never provide engine assistance during live games.\nconsole.log('[Lichess Client Plugin] Loaded ${manifest.id}');\n`;
+        fs.writeFileSync(jsTarget, scriptContent, 'utf-8');
+      }
+
+      if (manifest.entry?.page) {
+        const htmlTarget = path.join(tmpDir, manifest.entry.page);
+        fs.mkdirSync(path.dirname(htmlTarget), { recursive: true });
+        fs.writeFileSync(
+          htmlTarget,
+          `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${safeHtmlName} — Lichess Client Plugin</title>
+    <style>
+      body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #161512; color: #ececec; padding: 24px; }
+      .card { max-width: 720px; margin: 0 auto; background: #262421; border: 1px solid #3a3733; border-radius: 10px; padding: 20px; }
+      h1 { margin-top: 0; color: #a4d96c; font-size: 22px; }
+      p { color: #c7c3bc; line-height: 1.5; }
+      button { padding: 8px 14px; border-radius: 6px; border: 1px solid #3a3733; background: #302e2b; color: #ececec; cursor: pointer; font-weight: 600; }
+      button:hover { background: #3d3a36; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;">
+        <h1>${safeHtmlName}</h1>
+        <button onclick="window.lichessReviewDesktop?.backToLichess?.()">← Back to Lichess</button>
+      </div>
+      <p>${safeHtmlDesc}</p>
+      <p style="font-size:13px;color:#999;">Edit this plugin's files via <strong>Plugins → Open Folder</strong> to build your custom UI.</p>
+    </div>
+  </body>
+</html>
+`,
+          'utf-8'
+        );
+      }
+
+      return this.installFromFolder(tmpDir, 'local');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+
+  uninstallPlugin(id: string): void {
+    if (id === GAME_REVIEW_PLUGIN_ID) {
+      throw new Error('Game Review is a built-in plugin. You can toggle it off instead of uninstalling it.');
+    }
+    if (!isValidPluginId(id)) {
+      throw new Error('Invalid plugin ID.');
+    }
+    const dir = path.join(this.pluginsRootDir, id);
+    fs.rmSync(dir, { recursive: true, force: true });
+    this.state.installed = this.state.installed.filter((r) => r.id !== id);
+    delete this.state.enabledMap[id];
+    this.saveState();
+  }
+
+  importFromLccFile(lccFilePath: string): InstalledPlugin {
+    if (!fs.existsSync(lccFilePath)) {
+      throw new Error('Selected .lcc file does not exist.');
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fs.readFileSync(lccFilePath, 'utf-8'));
+    } catch {
+      throw new Error('Selected .lcc file is not valid JSON.');
+    }
+
+    const validation = validateLccPackage(parsed);
+    if (!validation.valid || !validation.pkg) {
+      throw new Error(`Invalid .lcc plugin file:\n- ${validation.errors.join('\n- ')}`);
+    }
+
+    const { manifest, files, integrity } = validation.pkg;
+    if (manifest.id === GAME_REVIEW_PLUGIN_ID) {
+      throw new Error(`Plugin ID "${GAME_REVIEW_PLUGIN_ID}" is reserved for the built-in Game Review plugin.`);
+    }
+
+    if (integrity) {
+      for (const [relPath, content] of Object.entries(files)) {
+        const expected = integrity.files[relPath];
+        if (!expected) {
+          throw new Error(`Integrity check failed: missing SHA-256 digest for "${relPath}".`);
+        }
+        const actual = crypto.createHash('sha256').update(content, 'utf-8').digest('hex');
+        if (actual !== expected.toLowerCase()) {
+          throw new Error(`Integrity check failed: "${relPath}" has been modified or corrupted.`);
+        }
+      }
+    }
+
+    const tmpDir = path.join(this.pluginsRootDir, `.lcc-import-${manifest.id}-${Date.now()}`);
+    fs.mkdirSync(tmpDir, { recursive: true });
+    try {
+      for (const [relPath, content] of Object.entries(files)) {
+        const target = path.join(tmpDir, relPath);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, content, 'utf-8');
+      }
+      fs.writeFileSync(path.join(tmpDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf-8');
+      return this.installFromFolder(tmpDir, 'local');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+
+  exportToLccFile(pluginId: string, destPath: string, publisher?: LccAccount | null): string {
+    const pluginDir = this.getPluginDir(pluginId);
+    const manifest = this.readInstalledManifest(pluginId);
+    if (!pluginDir || !manifest) {
+      throw new Error(`Plugin "${pluginId}" is not installed as an exportable user plugin.`);
+    }
+
+    const files: Record<string, string> = {};
+    const integrityFiles: Record<string, string> = {};
+    const collect = (dir: string, prefix = '') => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.isSymbolicLink()) continue;
+        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          collect(full, rel);
+        } else if (entry.isFile()) {
+          const content = fs.readFileSync(full, 'utf-8');
+          files[rel] = content;
+          integrityFiles[rel] = crypto.createHash('sha256').update(content, 'utf-8').digest('hex');
+        }
+      }
+    };
+    collect(pluginDir);
+
+    const pkg = createLccPackage(manifest, files, publisher, integrityFiles);
+    fs.writeFileSync(destPath, JSON.stringify(pkg, null, 2), 'utf-8');
+    return destPath;
+  }
+
+  getActiveLichessInjections(): ActiveLichessInjection[] {
+    const result: ActiveLichessInjection[] = [];
+    for (const plugin of this.listPlugins()) {
+      if (plugin.builtin || !plugin.enabled) continue;
+      if (!plugin.manifest.permissions.includes('lichess-dom')) continue;
+      const entry = plugin.manifest.entry;
+      if (!entry) continue;
+
+      let css: string | undefined;
+      let script: string | undefined;
+
+      if (entry.css) {
+        const cssFile = this.resolvePluginAssetFile(plugin.manifest.id, entry.css);
+        if (cssFile) {
+          css = fs.readFileSync(cssFile, 'utf-8');
+        }
+      }
+      if (entry.script) {
+        const jsFile = this.resolvePluginAssetFile(plugin.manifest.id, entry.script);
+        if (jsFile) {
+          script = fs.readFileSync(jsFile, 'utf-8');
+        }
+      }
+      if (css || script) {
+        result.push({
+          id: plugin.manifest.id,
+          name: plugin.manifest.name,
+          css,
+          script,
+        });
+      }
+    }
+    return result;
+  }
+
+  async loadCatalogRegistry(includeRemote = true): Promise<PluginRegistry> {
+    let localRegistry: PluginRegistry = {
+      schemaVersion: 1,
+      updatedAt: new Date().toISOString(),
+      plugins: [],
+    };
+
+    const localRegPath = path.join(this.bundledCatalogDir, 'registry.json');
+    if (fs.existsSync(localRegPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(localRegPath, 'utf-8')) as PluginRegistry;
+        if (parsed && Array.isArray(parsed.plugins)) {
+          localRegistry = parsed;
+        }
+      } catch {
+        // ignore corrupt local catalog
+      }
+    }
+
+    if (!includeRemote) {
+      return localRegistry;
+    }
+
+    try {
+      const resp = await fetch(REMOTE_REGISTRY_URL, { signal: AbortSignal.timeout(4500) });
+      if (!resp.ok) return localRegistry;
+      const remote = (await resp.json()) as PluginRegistry;
+      if (!remote || !Array.isArray(remote.plugins)) return localRegistry;
+
+      const byId = new Map<string, PluginRegistryEntry>();
+      for (const item of localRegistry.plugins) {
+        if (item?.manifest?.id) byId.set(item.manifest.id, item);
+      }
+      for (const item of remote.plugins) {
+        if (item?.manifest?.id) {
+          const existing = byId.get(item.manifest.id);
+          byId.set(item.manifest.id, {
+            ...existing,
+            ...item,
+          });
+        }
+      }
+
+      return {
+        schemaVersion: 1,
+        updatedAt: remote.updatedAt || localRegistry.updatedAt,
+        plugins: Array.from(byId.values()),
+      };
+    } catch {
+      return localRegistry;
+    }
+  }
+}

@@ -31,12 +31,16 @@ jobs:
           npm ci
           node apps/android-apk/scripts/syncAssets.mjs
 
+      - name: Read app version
+        id: meta
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
       - name: Assemble standalone Android APK
         working-directory: apps/android-apk
         run: gradle assembleRelease
 
-      - name: Upload LichessReview APK
+      - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: LichessReview-0.1.0-android-apk
+          name: LichessClient-${{ steps.meta.outputs.version }}-android-apk
           path: apps/android-apk/app/build/outputs/apk/release/app-release.apk

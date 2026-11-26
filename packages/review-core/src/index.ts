@@ -13,3 +13,5 @@ export * from './lichess.js';
 export * from './reviewEngine.js';
 export * from './gameInsights.js';
 export * from './uci.js';
+export * from './plugins.js';
+export * from './easyPluginApi.js';

@@ -40,6 +40,7 @@ import {
 } from '@lichessreview/review-core';
 import { getEngineStatus, StandaloneEvaluator, type EngineStatus } from '../engine/hybridEvaluator';
 import { playMoveSound, preloadSounds, unlockSoundEngine } from './soundEngine';
+import { isTtsSupported, speakCoachText, stopCoachSpeech } from './ttsEngine';
 import {
   getPlayerProfile,
   getReviewReport,
@@ -120,14 +121,21 @@ const TALLY_ORDER: MoveClassification[] = [
 
 const ELO_PRESETS = [100, 400, 800, 1200, 1600, 2000];
 
-const CoachAvatar: React.FC = () => (
-  <div className="coach-avatar" title="Game Review Coach">
+const CoachAvatar: React.FC<{ accentColor?: string; speaking?: boolean }> = ({
+  accentColor,
+  speaking,
+}) => (
+  <div
+    className={`coach-avatar${speaking ? ' speaking' : ''}`}
+    style={accentColor ? { borderColor: accentColor } : undefined}
+    title={speaking ? 'Coach speaking...' : 'Game Review Coach'}
+  >
     <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
       <path
         d="M12 3L9 7H7l1 4-2 2v3h12v-3l-2-2 1-4h-2l-3-4z"
         fill="#ececec"
       />
-      <rect x="6" y="18" width="12" height="3" rx="1" fill="#629924" />
+      <rect x="6" y="18" width="12" height="3" rx="1" fill={accentColor || '#81b64c'} />
     </svg>
   </div>
 );
@@ -214,6 +222,16 @@ export const ReviewApp: React.FC = () => {
     }
     return true;
   });
+  const [ttsEnabled, setTtsEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('lichessreview_tts') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [ttsSpeaking, setTtsSpeaking] = useState(false);
+  const styleBeforeTtsRef = useRef<ExplanationStyle>('detailed');
+  const lastTtsKeyRef = useRef<string>('');
   const lastSoundKeyRef = useRef<string>('');
   const [hideEvalBar, setHideEvalBar] = useState(false);
   const [graphMode, setGraphMode] = useState<'eval' | 'time'>('eval');
@@ -223,6 +241,24 @@ export const ReviewApp: React.FC = () => {
   const [showThreatArrows, setShowThreatArrows] = useState(false);
   const [showDecode360, setShowDecode360] = useState(false);
   const [autoPlay, setAutoPlay] = useState(false);
+  const [explainAutoPlay, setExplainAutoPlay] = useState(false);
+  const [showBestArrow, setShowBestArrow] = useState(true);
+  const [showMoveBadges, setShowMoveBadges] = useState(true);
+  const [showEngineLines, setShowEngineLines] = useState(false);
+  const [keyMomentsOnly, setKeyMomentsOnly] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [summaryCopied, setSummaryCopied] = useState(false);
+  // Play From Here (vs Stockfish Bot)
+  const [playBotActive, setPlayBotActive] = useState(false);
+  const [playBotStartFen, setPlayBotStartFen] = useState<string>('');
+  const [playBotFen, setPlayBotFen] = useState<string>('');
+  const [playBotHistory, setPlayBotHistory] = useState<string[]>([]);
+  const [playBotLastMove, setPlayBotLastMove] = useState<[string, string] | undefined>(undefined);
+  const [playBotDepth, setPlayBotDepth] = useState<number>(8);
+  const [playBotThinking, setPlayBotThinking] = useState(false);
+  const [playBotStatus, setPlayBotStatus] = useState<string>('');
+  const playBotReqIdRef = useRef(0);
+  const wheelLockRef = useRef(0);
 
   const boardRef = useRef<HTMLDivElement | null>(null);
   const cgRef = useRef<CgApi | null>(null);
@@ -611,10 +647,15 @@ export const ReviewApp: React.FC = () => {
 
   const jumpToPly = (idx: number, openReviewTab = false) => {
     exploreReqIdRef.current++;
+    playBotReqIdRef.current++;
     setExplainLine(null);
     setExplainStepIdx(0);
+    setExplainAutoPlay(false);
     setExploreFen(null);
     setExploreEval(null);
+    setPlayBotActive(false);
+    setPlayBotThinking(false);
+    setPlayBotStatus('');
     setRetryActive(false);
     setRetryHintSquare(null);
     setRetryFeedback('');
@@ -623,6 +664,125 @@ export const ReviewApp: React.FC = () => {
     setPracticeStepDone(false);
     setPlyIdx(idx);
     if (openReviewTab) setActiveTab('review');
+  };
+
+  const exitPlayVsBot = () => {
+    playBotReqIdRef.current++;
+    setPlayBotActive(false);
+    setPlayBotThinking(false);
+    setPlayBotStatus('');
+  };
+
+  const startPlayVsBot = (fen: string) => {
+    playBotReqIdRef.current++;
+    setExplainLine(null);
+    setExplainAutoPlay(false);
+    setRetryActive(false);
+    setExploreFen(null);
+    setExploreEval(null);
+    setAutoPlay(false);
+    setPlayBotActive(true);
+    setPlayBotStartFen(fen);
+    setPlayBotFen(fen);
+    setPlayBotHistory([fen]);
+    setPlayBotLastMove(undefined);
+    setPlayBotThinking(false);
+    const ch = new Chess(fen);
+    setPlayBotStatus(
+      ch.isGameOver()
+        ? 'Position is already game over.'
+        : `Your turn (${ch.turn() === 'w' ? 'White' : 'Black'}) — play any move against Stockfish!`
+    );
+  };
+
+  const handlePlayBotUserMove = async (orig: string, dest: string) => {
+    if (!playBotActive || playBotThinking || !playBotFen) return;
+    const ch = new Chess(playBotFen);
+    let mv = null;
+    try {
+      mv = ch.move({ from: orig, to: dest, promotion: 'q' });
+    } catch {
+      mv = null;
+    }
+    if (!mv) return;
+    if (voiceEnabled) playMoveSound(mv.san, 'good');
+
+    const afterUserFen = ch.fen();
+    setPlayBotFen(afterUserFen);
+    setPlayBotLastMove([orig, dest]);
+    setPlayBotHistory((h) => [...h, afterUserFen]);
+
+    if (ch.isCheckmate()) {
+      setPlayBotStatus('Checkmate! You beat the Coach bot from this position!');
+      return;
+    }
+    if (ch.isDraw()) {
+      setPlayBotStatus('Game drawn!');
+      return;
+    }
+
+    const reqId = ++playBotReqIdRef.current;
+    setPlayBotThinking(true);
+    setPlayBotStatus('Coach bot is thinking...');
+    if (!evaluatorRef.current) {
+      evaluatorRef.current = new StandaloneEvaluator();
+    }
+    try {
+      const [res] = await evaluatorRef.current.evaluatePositions([afterUserFen], {
+        depth: playBotDepth,
+        multiPv: 1,
+      });
+      if (playBotReqIdRef.current !== reqId) return;
+      const botUci = res?.lines?.[0]?.pv?.[0];
+      if (!botUci || botUci.length < 4) {
+        setPlayBotThinking(false);
+        setPlayBotStatus('Bot has no legal moves.');
+        return;
+      }
+      await new Promise((r) => window.setTimeout(r, 260));
+      if (playBotReqIdRef.current !== reqId) return;
+
+      const botChess = new Chess(afterUserFen);
+      const botMv = botChess.move({
+        from: botUci.slice(0, 2),
+        to: botUci.slice(2, 4),
+        promotion: botUci.length >= 5 ? (botUci[4] as 'q' | 'r' | 'b' | 'n') : 'q',
+      });
+      if (botMv) {
+        if (voiceEnabled) playMoveSound(botMv.san, 'good');
+        const nextFen = botChess.fen();
+        setPlayBotFen(nextFen);
+        setPlayBotLastMove([botMv.from, botMv.to]);
+        setPlayBotHistory((h) => [...h, nextFen]);
+        if (botChess.isCheckmate()) {
+          setPlayBotStatus(`Checkmate (${botMv.san}) — click Reset or Undo to try again!`);
+        } else if (botChess.isDraw()) {
+          setPlayBotStatus(`Drawn after ${botMv.san}.`);
+        } else {
+          setPlayBotStatus(`Bot played ${botMv.san}. Your turn!`);
+        }
+      }
+    } catch {
+      setPlayBotStatus('Engine busy — try again.');
+    } finally {
+      if (playBotReqIdRef.current === reqId) {
+        setPlayBotThinking(false);
+      }
+    }
+  };
+
+  const undoPlayBotMove = () => {
+    if (playBotThinking) return;
+    setPlayBotHistory((h) => {
+      if (h.length <= 1) return h;
+      const drop = h.length >= 3 ? 2 : 1;
+      const nextHist = h.slice(0, h.length - drop);
+      const targetFen = nextHist[nextHist.length - 1];
+      setPlayBotFen(targetFen);
+      setPlayBotLastMove(undefined);
+      setPlayBotStatus('Undid last turn. Your move!');
+      return nextHist;
+    });
   };
 
   const startExploreMode = async (fen: string) => {
@@ -733,31 +893,171 @@ export const ReviewApp: React.FC = () => {
     playMoveSound(currentMove.san, currentMove.classificationEffective);
   }, [voiceEnabled, report?.gameId, currentMove?.ply, explainStepIdx, explainLine]);
 
-  // Keyboard navigation (handles both normal game nav and step-by-step Explain Mode)
+  // When TTS is enabled, enforce concise 'simple' explanation mode so the coach never rambles
+  useEffect(() => {
+    if (!ttsEnabled || !report) return;
+    if ((report.settingsUsed.explanationStyle ?? 'detailed') !== 'simple') {
+      const updated = regradeReport(report, { explanationStyle: 'simple' });
+      setReport(updated);
+      saveReviewReport(updated).catch(() => {});
+    }
+  }, [ttsEnabled, report?.gameId, report?.settingsUsed.explanationStyle]);
+
+  // Optional Coach Text-to-Speech narration on the Review tab (always concise)
+  useEffect(() => {
+    if (!ttsEnabled || activeTab !== 'review') {
+      stopCoachSpeech();
+      setTtsSpeaking(false);
+      return;
+    }
+
+    let key = '';
+    let spokenText = '';
+
+    if (currentExplainStep) {
+      key = `explain:${explainLine?.kind}:${explainStepIdx}:${currentExplainStep.uci}`;
+      spokenText = currentExplainStep.explanation;
+    } else if (retryActive && retryFeedback) {
+      key = `retry:${currentMove?.ply}:${retryFeedback}`;
+      spokenText = retryFeedback;
+    } else if (currentMove && report) {
+      key = `move:${report.gameId}:${currentMove.ply}:${report.settingsUsed.explanationStyle ?? 'simple'}`;
+      spokenText = `${currentMove.san}. ${currentMove.coachHeadline}. ${currentMove.coachExplanation}`;
+    }
+
+    if (!spokenText || lastTtsKeyRef.current === key) return;
+    lastTtsKeyRef.current = key;
+    speakCoachText(spokenText, setTtsSpeaking);
+  }, [
+    ttsEnabled,
+    activeTab,
+    report?.gameId,
+    report?.settingsUsed.explanationStyle,
+    currentMove?.ply,
+    currentMove?.coachExplanation,
+    currentExplainStep,
+    explainLine?.kind,
+    explainStepIdx,
+    retryActive,
+    retryFeedback,
+  ]);
+
+  // Auto-play follow-up line ("Show Moves" Chess.com style)
+  useEffect(() => {
+    if (!explainAutoPlay || !explainLine) return;
+    if (explainStepIdx >= explainLine.steps.length - 1) {
+      setExplainAutoPlay(false);
+      return;
+    }
+    const t = window.setTimeout(() => {
+      setExplainStepIdx((i) => Math.min(explainLine.steps.length - 1, i + 1));
+    }, 1050);
+    return () => window.clearTimeout(t);
+  }, [explainAutoPlay, explainLine, explainStepIdx]);
+
+  // Step forward/backward respecting Key Moments Only mode
+  const stepReview = (dir: 1 | -1) => {
+    if (!report) return;
+    setAutoPlay(false);
+    if (keyMomentsOnly && report.keyMoments.length > 0) {
+      const kmIndices = report.keyMoments.map((p) => p - 1).sort((a, b) => a - b);
+      if (dir === 1) {
+        const next = kmIndices.find((i) => i > plyIdx);
+        if (next !== undefined) jumpToPly(next);
+      } else {
+        const prev = [...kmIndices].reverse().find((i) => i < plyIdx);
+        if (prev !== undefined) jumpToPly(prev);
+      }
+      return;
+    }
+    if (dir === 1) {
+      jumpToPly(Math.min(report.moves.length - 1, plyIdx + 1));
+    } else {
+      jumpToPly(Math.max(0, plyIdx - 1));
+    }
+  };
+
+  // Full Chess.com-style Keyboard Shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!report) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === '?') {
+        e.preventDefault();
+        setShowShortcuts((v) => !v);
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (showShortcuts) { setShowShortcuts(false); return; }
+        if (playBotActive) { exitPlayVsBot(); return; }
+        if (explainLine) { setExplainAutoPlay(false); stopExplaining(); return; }
+        if (exploreFen) { setExploreFen(null); setExploreEval(null); return; }
+        return;
+      }
       if (explainLine) {
-        if (e.key === 'Escape') {
-          stopExplaining();
-        } else if (e.key === 'ArrowRight') {
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          setExplainAutoPlay(false);
           setExplainStepIdx((i) => Math.min(explainLine.steps.length - 1, i + 1));
         } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          setExplainAutoPlay(false);
           setExplainStepIdx((i) => Math.max(0, i - 1));
+        } else if (e.key === ' ') {
+          e.preventDefault();
+          setExplainAutoPlay((v) => !v);
         }
         return;
       }
+      if (playBotActive) return;
+
       if (e.key === 'ArrowRight') {
-        jumpToPly(Math.min(report.moves.length - 1, plyIdx + 1));
+        e.preventDefault();
+        stepReview(1);
       } else if (e.key === 'ArrowLeft') {
-        jumpToPly(Math.max(0, plyIdx - 1));
+        e.preventDefault();
+        stepReview(-1);
+      } else if (e.key === 'Home' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setAutoPlay(false);
+        jumpToPly(0);
+      } else if (e.key === 'End' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        setAutoPlay(false);
+        jumpToPly(report.moves.length - 1);
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        setAutoPlay((v) => !v);
+      } else if (e.key.toLowerCase() === 'f') {
+        setOrientation((o) => (o === 'white' ? 'black' : 'white'));
+      } else if (e.key.toLowerCase() === 'b') {
+        setShowBestArrow((v) => !v);
+      } else if (e.key.toLowerCase() === 'k') {
+        if (report.keyMoments.length > 0) {
+          const nextPly = report.keyMoments.find((p) => p - 1 > plyIdx);
+          jumpToPly(nextPly ? nextPly - 1 : report.keyMoments[0] - 1, true);
+        }
+      } else if (e.key.toLowerCase() === 'v' && isTtsSupported()) {
+        toggleTts(!ttsEnabled);
+      } else if (e.key.toLowerCase() === 'e' && currentMove) {
+        startExplaining('best');
+      } else if (e.key.toLowerCase() === 'r' && currentMove) {
+        setActiveTab('review');
+        setRetryActive((v) => {
+          const next = !v;
+          setRetryHintSquare(null);
+          setRetryFeedback(next ? 'Your turn! Find a better move on the board.' : '');
+          return next;
+        });
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [report, plyIdx, explainLine]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [report, plyIdx, explainLine, playBotActive, exploreFen, showShortcuts, keyMomentsOnly, ttsEnabled, currentMove]);
 
   // Update Chessground board
   useEffect(() => {
@@ -769,6 +1069,41 @@ export const ReviewApp: React.FC = () => {
       });
     }
     if (!currentMove) return;
+
+    // Play From Here (vs Stockfish Coach Bot) takes over the board cleanly
+    if (playBotActive && playBotFen) {
+      const botChess = new Chess(playBotFen);
+      const dests = new Map<string, string[]>();
+      if (!playBotThinking && !botChess.isGameOver()) {
+        for (const m of botChess.moves({ verbose: true })) {
+          const list = dests.get(m.from) ?? [];
+          list.push(m.to);
+          dests.set(m.from, list);
+        }
+      }
+      cgRef.current.set({
+        fen: playBotFen,
+        orientation,
+        lastMove: playBotLastMove as [never, never] | undefined,
+        drawable: { autoShapes: [] },
+        movable: {
+          free: false,
+          color:
+            !playBotThinking && !botChess.isGameOver()
+              ? botChess.turn() === 'w'
+                ? 'white'
+                : 'black'
+              : undefined,
+          dests: dests as never,
+          events: {
+            after: (orig, dest) => {
+              void handlePlayBotUserMove(orig, dest);
+            },
+          },
+        },
+      });
+      return;
+    }
 
     // Interactive Free-Play Explore Mode with live Stockfish 19 eval
     if (exploreFen) {
@@ -833,7 +1168,12 @@ export const ReviewApp: React.FC = () => {
     const fenToShow = retryActive ? currentMove.fenBefore : currentMove.fenAfter;
     const shapes: Array<{ orig: never; dest?: never; brush: string }> = [];
 
-    if (!retryActive && currentMove.bestMoveUci.length >= 4 && currentMove.bestMoveUci !== currentMove.uci) {
+    if (
+      showBestArrow &&
+      !retryActive &&
+      currentMove.bestMoveUci.length >= 4 &&
+      currentMove.bestMoveUci !== currentMove.uci
+    ) {
       shapes.push({
         orig: currentMove.bestMoveUci.slice(0, 2) as never,
         dest: currentMove.bestMoveUci.slice(2, 4) as never,
@@ -921,6 +1261,11 @@ export const ReviewApp: React.FC = () => {
     exploreFen,
     exploreEval,
     effectiveShowThreatArrows,
+    showBestArrow,
+    playBotActive,
+    playBotFen,
+    playBotThinking,
+    playBotLastMove,
   ]);
 
   const switchMode = (mode: ReviewMode, manualElo?: number) => {
@@ -941,6 +1286,33 @@ export const ReviewApp: React.FC = () => {
     const updated = regradeReport(report, { explanationStyle });
     setReport(updated);
     saveReviewReport(updated).catch(() => {});
+  };
+
+  const toggleTts = (next: boolean) => {
+    setTtsEnabled(next);
+    lastTtsKeyRef.current = '';
+    try {
+      window.localStorage.setItem('lichessreview_tts', String(next));
+    } catch {
+      // ignore storage restrictions
+    }
+    if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
+      chrome.storage.sync.set({ ttsEnabled: next });
+    }
+
+    if (next) {
+      const currentStyle = report?.settingsUsed.explanationStyle ?? 'detailed';
+      styleBeforeTtsRef.current = currentStyle;
+      if (currentStyle !== 'simple') {
+        switchExplanationStyle('simple');
+      }
+    } else {
+      stopCoachSpeech();
+      setTtsSpeaking(false);
+      if (styleBeforeTtsRef.current === 'detailed') {
+        switchExplanationStyle('detailed');
+      }
+    }
   };
 
   const jumpToClassification = (cls: MoveClassification) => {
@@ -1080,24 +1452,57 @@ export const ReviewApp: React.FC = () => {
   return (
     <div>
       {/* Lichess-style top header */}
-      <header className="li-header">
+      <header
+        className={`li-header${
+          typeof window !== 'undefined' &&
+          new URLSearchParams(window.location.search).get('embed') === 'android' &&
+          report
+            ? ' android-embed-hidden'
+            : ''
+        }`}
+      >
         <div className="li-brand">
           {typeof window !== 'undefined' &&
-            (window as unknown as { lichessReviewDesktop?: { backToLichess?: () => void } })
-              .lichessReviewDesktop?.backToLichess && (
-              <button
-                type="button"
-                className="li-btn"
-                onClick={() =>
-                  (
-                    window as unknown as { lichessReviewDesktop?: { backToLichess?: () => void } }
-                  ).lichessReviewDesktop?.backToLichess?.()
-                }
-                title="Return to Lichess (Alt+B)"
-                style={{ marginRight: 6 }}
-              >
-                ← Back to Lichess
-              </button>
+            (
+              window as unknown as {
+                lichessReviewDesktop?: {
+                  backToLichess?: () => void;
+                  openPlugins?: (tab?: 'installed' | 'directory' | 'submit') => void;
+                };
+              }
+            ).lichessReviewDesktop?.backToLichess && (
+              <>
+                <button
+                  type="button"
+                  className="li-btn"
+                  onClick={() =>
+                    (
+                      window as unknown as { lichessReviewDesktop?: { backToLichess?: () => void } }
+                    ).lichessReviewDesktop?.backToLichess?.()
+                  }
+                  title="Return to Lichess (Alt+B)"
+                  style={{ marginRight: 6 }}
+                >
+                  ← Back to Lichess
+                </button>
+                <button
+                  type="button"
+                  className="li-btn"
+                  onClick={() =>
+                    (
+                      window as unknown as {
+                        lichessReviewDesktop?: {
+                          openPlugins?: (tab?: 'installed' | 'directory' | 'submit') => void;
+                        };
+                      }
+                    ).lichessReviewDesktop?.openPlugins?.('installed')
+                  }
+                  title="Manage or submit plugins (Ctrl+Shift+P)"
+                  style={{ marginRight: 6 }}
+                >
+                  Plugins
+                </button>
+              </>
             )}
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <IconKnight size={16} /> Lichess Client
@@ -1253,8 +1658,152 @@ export const ReviewApp: React.FC = () => {
 
         {report && currentMove && currentMeta && (
           <div className="li-grid">
-            {/* LEFT COLUMN: Board + Vertical Eval Bar + Player Clocks */}
-            <div>
+            {/* LEFT COLUMN: (Mobile Coach Strip) + Board + Vertical Eval Bar + Player Clocks */}
+            <div className="board-column">
+              {/* Chess.com-style compact Coach Strip directly above the board on mobile so users never have to scroll to read Coach commentary */}
+              <div
+                className="mobile-coach-strip"
+                style={{
+                  borderLeftColor:
+                    explainLine && currentExplainStep
+                      ? explainLine.kind === 'best'
+                        ? '#629924'
+                        : '#e06c75'
+                      : currentMeta.color,
+                }}
+              >
+                {explainLine && currentExplainStep ? (
+                  <div className="mobile-coach-body">
+                    <div className="mobile-coach-head">
+                      <span className="mobile-coach-title">
+                        {explainLine.kind === 'best' ? 'Best Line' : 'Threat'} ({explainStepIdx + 1}/
+                        {explainLine.steps.length}): {currentExplainStep.san}
+                      </span>
+                      <div className="mobile-coach-meta">
+                        <button
+                          type="button"
+                          className="mobile-coach-chip green"
+                          onClick={() => {
+                            if (explainStepIdx >= explainLine.steps.length - 1) {
+                              setExplainStepIdx(0);
+                              setExplainAutoPlay(true);
+                            } else {
+                              setExplainAutoPlay((v) => !v);
+                            }
+                          }}
+                        >
+                          {explainAutoPlay ? 'Pause' : 'Play'}
+                        </button>
+                        <button
+                          type="button"
+                          className="mobile-coach-chip"
+                          disabled={explainStepIdx === 0}
+                          onClick={() => {
+                            setExplainAutoPlay(false);
+                            setExplainStepIdx((i) => Math.max(0, i - 1));
+                          }}
+                        >
+                          ◀
+                        </button>
+                        <button
+                          type="button"
+                          className="mobile-coach-chip"
+                          disabled={explainStepIdx >= explainLine.steps.length - 1}
+                          onClick={() => {
+                            setExplainAutoPlay(false);
+                            setExplainStepIdx((i) => Math.min(explainLine.steps.length - 1, i + 1));
+                          }}
+                        >
+                          ▶
+                        </button>
+                        <button
+                          type="button"
+                          className="mobile-coach-chip red"
+                          onClick={stopExplaining}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                    <p className="mobile-coach-text">{currentExplainStep.explanation}</p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="mobile-coach-avatar">
+                      <CoachAvatar accentColor={currentMeta.color} speaking={ttsSpeaking} />
+                    </div>
+                    <div className="mobile-coach-body">
+                      <div className="mobile-coach-head">
+                        <span className="mobile-coach-title">
+                          <span
+                            className="class-dot"
+                            style={{
+                              background: currentMeta.color,
+                              color: currentMeta.textColor ?? '#fff',
+                            }}
+                          >
+                            <ClassSymbolIcon cls={currentMove.classificationEffective} size={10} />
+                          </span>
+                          <strong>
+                            {currentMove.moveNumber}
+                            {currentMove.color === 'w' ? '.' : '...'} {currentMove.san}
+                          </strong>
+                          <span className="mobile-coach-headline">{currentMove.coachHeadline}</span>
+                        </span>
+                        <div className="mobile-coach-meta">
+                          <span className="coach-eval-pill">{formatEvalBarText(currentMove)}</span>
+                          {isTtsSupported() && (
+                            <button
+                              type="button"
+                              className={`coach-tts-chip ${ttsEnabled ? 'active' : ''}`}
+                              onClick={() => toggleTts(!ttsEnabled)}
+                              title="Toggle Coach Voice"
+                            >
+                              {ttsEnabled ? <IconVolume size={11} /> : <IconVolumeOff size={11} />}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p className="mobile-coach-text">
+                        {retryActive && retryFeedback ? retryFeedback : currentMove.coachExplanation}
+                      </p>
+                      <div className="mobile-coach-actions">
+                        <button
+                          type="button"
+                          className="mobile-coach-chip green"
+                          onClick={() => startExplaining('best')}
+                        >
+                          Best: {currentMove.bestMoveSan}
+                        </button>
+                        {isImprovableMove && currentMove.refutationLineUci?.length > 0 && (
+                          <button
+                            type="button"
+                            className="mobile-coach-chip red"
+                            onClick={() => startExplaining('threat')}
+                          >
+                            Threat{currentMove.refutationLineSan?.[0] ? `: ${currentMove.refutationLineSan[0]}` : ''}
+                          </button>
+                        )}
+                        {isImprovableMove && (
+                          <button
+                            type="button"
+                            className={`mobile-coach-chip ${retryActive ? 'blue' : ''}`}
+                            onClick={() => {
+                              const next = !retryActive;
+                              setRetryActive(next);
+                              setRetryHintSquare(null);
+                              setRetryFeedback(next ? 'Your turn! Find a better move on the board.' : '');
+                            }}
+                          >
+                            {retryActive ? 'Exit Retry' : 'Retry'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
               {topPlayer && (
                 <div className="player-bar top">
                   <span>
@@ -1315,7 +1864,17 @@ export const ReviewApp: React.FC = () => {
                   </span>
                 </div>
 
-                <div className="board-outer">
+                <div
+                  className="board-outer"
+                  onWheel={(e) => {
+                    if (!report || playBotActive || explainLine) return;
+                    const now = Date.now();
+                    if (now - wheelLockRef.current < 90) return;
+                    wheelLockRef.current = now;
+                    if (e.deltaY > 0) stepReview(1);
+                    else if (e.deltaY < 0) stepReview(-1);
+                  }}
+                >
                   <div className="board-mount" ref={boardRef} />
                   {effectiveShowHeatmap && heatmapCells.length > 0 && (
                     <div className="heatmap-overlay">
@@ -1346,8 +1905,9 @@ export const ReviewApp: React.FC = () => {
                       })}
                     </div>
                   )}
-                  {badgePos && (
+                  {badgePos && showMoveBadges && !playBotActive && (
                     <div
+                      key={`${currentMove.ply}-${currentMove.classificationEffective}`}
                       className="board-badge"
                       style={{
                         left: `${badgePos.left}%`,
@@ -1483,6 +2043,43 @@ export const ReviewApp: React.FC = () => {
                 >
                   {voiceEnabled ? <><IconVolume size={12} /> Sound</> : <><IconVolumeOff size={12} /> Sound</>}
                 </button>
+                {isTtsSupported() && (
+                  <button
+                    className={`niche-btn ${ttsEnabled ? 'active' : ''}`}
+                    onClick={() => toggleTts(!ttsEnabled)}
+                    title="Optional Coach Text-to-Speech (automatically uses short responses so Coach never rambles)"
+                  >
+                    <IconMessage size={12} /> {ttsEnabled ? 'Voice: On' : 'Voice: Off'}
+                  </button>
+                )}
+                <button
+                  className={`niche-btn ${showBestArrow ? 'active' : ''}`}
+                  onClick={() => setShowBestArrow((v) => !v)}
+                  title="Toggle green Best Move arrow on board (Shortcut: B)"
+                >
+                  <IconCompass size={12} /> Arrow
+                </button>
+                <button
+                  className={`niche-btn ${showMoveBadges ? 'active' : ''}`}
+                  onClick={() => setShowMoveBadges((v) => !v)}
+                  title="Toggle move classification badges on the board"
+                >
+                  <IconStar size={12} /> Badges
+                </button>
+                <button
+                  className={`niche-btn ${showEngineLines ? 'active' : ''}`}
+                  onClick={() => setShowEngineLines((v) => !v)}
+                  title="Show Stockfish top engine lines (MultiPV)"
+                >
+                  <IconBarChart size={12} /> Lines
+                </button>
+                <button
+                  className={`niche-btn ${showShortcuts ? 'active' : ''}`}
+                  onClick={() => setShowShortcuts((v) => !v)}
+                  title="Keyboard shortcuts (?)"
+                >
+                  ? Keys
+                </button>
                 <button
                   className="niche-btn"
                   onClick={() => {
@@ -1562,17 +2159,27 @@ export const ReviewApp: React.FC = () => {
                 <button
                   className={`mode-btn ${(report.settingsUsed.explanationStyle ?? 'detailed') === 'simple' ? 'active' : ''}`}
                   style={{ marginLeft: 'auto' }}
-                  onClick={() =>
-                    switchExplanationStyle(
+                  onClick={() => {
+                    const nextStyle =
                       (report.settingsUsed.explanationStyle ?? 'detailed') === 'simple'
                         ? 'detailed'
-                        : 'simple'
-                    )
+                        : 'simple';
+                    if (nextStyle === 'detailed' && ttsEnabled) {
+                      // Turning back to detailed automatically turns off TTS so it never rambles
+                      styleBeforeTtsRef.current = 'detailed';
+                      toggleTts(false);
+                      return;
+                    }
+                    switchExplanationStyle(nextStyle);
+                  }}
+                  title={
+                    ttsEnabled
+                      ? 'Short responses active while Coach Voice (TTS) is on. Click to switch to Detailed (turns Voice off).'
+                      : 'Toggle Simple beginner-friendly one-line explanations vs Detailed in-depth coaching'
                   }
-                  title="Toggle Simple beginner-friendly one-line explanations vs Detailed in-depth coaching"
                 >
                   {(report.settingsUsed.explanationStyle ?? 'detailed') === 'simple'
-                    ? <><IconSliders size={11} /> Simple</>
+                    ? <><IconSliders size={11} /> {ttsEnabled ? 'Simple (TTS)' : 'Simple'}</>
                     : <><IconMessage size={11} /> Detailed</>}
                 </button>
               </div>
@@ -2078,51 +2685,73 @@ export const ReviewApp: React.FC = () => {
                           >
                             {pgnCopied ? <><IconCheck size={11} /> PGN Copied</> : <><IconCopy size={11} /> Copy Coach PGN</>}
                           </button>
+                          <button
+                            className="niche-btn"
+                            onClick={() => {
+                              const w = report.summaryWhite;
+                              const b = report.summaryBlack;
+                              const text = [
+                                `Lichess Game Review — ${report.white.name} vs ${report.black.name}`,
+                                `Accuracy: White ${w.accuracy.toFixed(1)}% (Est. ${w.estimatedRating}) | Black ${b.accuracy.toFixed(1)}% (Est. ${b.estimatedRating})`,
+                                `Brilliant: ${w.counts.brilliant ?? 0}/${b.counts.brilliant ?? 0} · Great: ${w.counts.great ?? 0}/${b.counts.great ?? 0} · Best: ${w.counts.best ?? 0}/${b.counts.best ?? 0} · Blunders: ${w.counts.blunder ?? 0}/${b.counts.blunder ?? 0}`,
+                                `https://lichess.org/${report.gameId}`,
+                              ].join('\n');
+                              navigator.clipboard?.writeText(text).then(() => {
+                                setSummaryCopied(true);
+                                setTimeout(() => setSummaryCopied(false), 2000);
+                              });
+                            }}
+                            title="Copy a shareable Chess.com-style Game Review summary"
+                          >
+                            {summaryCopied ? <><IconCheck size={11} /> Summary Copied</> : <><IconCopy size={11} /> Share Summary</>}
+                          </button>
                         </div>
                       </div>
                     )}
 
                     <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
                       <button
-                        className="li-btn green"
-                        style={{ flex: 1, justifyContent: 'center', padding: '10px 12px', fontSize: 13.5 }}
+                        className="chesscom-next-btn"
+                        style={{ flex: 1.3 }}
                         onClick={() => {
                           const firstMoment =
                             report.keyMoments.length > 0 ? report.keyMoments[0] - 1 : 0;
                           jumpToPly(firstMoment, true);
                         }}
                       >
-                        <IconPlay size={13} /> Start Coach Review
+                        <IconPlay size={14} /> Start Review
                       </button>
                       <button
                         className="li-btn blue"
-                        style={{ flex: 1, justifyContent: 'center', padding: '10px 12px', fontSize: 13.5 }}
+                        style={{ flex: 1, justifyContent: 'center', padding: '10px 12px', fontSize: 13.5, borderRadius: 8 }}
                         onClick={startPracticeAllMistakes}
                       >
-                        <IconTarget size={14} /> Practice All Mistakes
+                        <IconTarget size={14} /> Practice Mistakes
                       </button>
                     </div>
 
-                    {/* Side-by-side Accuracy & Rating Cards */}
+                    {/* Side-by-side Chess.com-style Accuracy & Rating Cards */}
                     <div className="acc-grid">
                       <div className="acc-box">
-                        <div style={{ fontSize: 12, color: 'var(--li-muted)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                          <span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 2, background: '#ececec', border: '1px solid #666' }} />
+                        <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--li-text-bright)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#ececec', border: '1px solid #666' }} />
                           {report.white.name}
                         </div>
-                        <div className="acc-big">{report.summaryWhite.accuracy}%</div>
-                        <div style={{ fontSize: 12 }}>
-                          Est. Rating: <strong>{report.summaryWhite.estimatedRating}</strong>
+                        <div>
+                          <span className="acc-pill-white">{report.summaryWhite.accuracy.toFixed(1)}</span>
                         </div>
-                        <div style={{ fontSize: 11, color: 'var(--li-muted)', marginTop: 4 }}>
+                        <div style={{ fontSize: 12, color: 'var(--li-muted)' }}>
+                          Game Rating <strong style={{ color: 'var(--li-text-bright)' }}>{report.summaryWhite.estimatedRating}</strong>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'center', gap: 4, flexWrap: 'wrap', marginTop: 6 }}>
                           {report.summaryWhite.phases.map((p) => (
-                            <span key={p.phase} style={{ marginRight: 6 }}>
-                              {p.phase[0].toUpperCase()}: <strong>{p.grade}</strong>
+                            <span key={p.phase} className="phase-pill">
+                              {p.phase.slice(0, 3).toUpperCase()} <strong>{p.grade}</strong>
                             </span>
                           ))}
                         </div>
                         {report.summaryWhite.avgTimePerMoveSec !== undefined && (
-                          <div style={{ fontSize: 11, color: 'var(--li-muted)', marginTop: 3 }}>
+                          <div style={{ fontSize: 11, color: 'var(--li-muted)', marginTop: 5 }}>
                             <IconClock size={11} /> {report.summaryWhite.avgTimePerMoveSec}s/mv · Slow:{' '}
                             {report.summaryWhite.overthoughtMoves} · Rushed:{' '}
                             {report.summaryWhite.rushedErrors}
@@ -2139,23 +2768,25 @@ export const ReviewApp: React.FC = () => {
                       </div>
 
                       <div className="acc-box">
-                        <div style={{ fontSize: 12, color: 'var(--li-muted)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                          <span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 2, background: '#1c1a18', border: '1px solid #666' }} />
+                        <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--li-text-bright)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#1c1a18', border: '1px solid #666' }} />
                           {report.black.name}
                         </div>
-                        <div className="acc-big">{report.summaryBlack.accuracy}%</div>
-                        <div style={{ fontSize: 12 }}>
-                          Est. Rating: <strong>{report.summaryBlack.estimatedRating}</strong>
+                        <div>
+                          <span className="acc-pill-black">{report.summaryBlack.accuracy.toFixed(1)}</span>
                         </div>
-                        <div style={{ fontSize: 11, color: 'var(--li-muted)', marginTop: 4 }}>
+                        <div style={{ fontSize: 12, color: 'var(--li-muted)' }}>
+                          Game Rating <strong style={{ color: 'var(--li-text-bright)' }}>{report.summaryBlack.estimatedRating}</strong>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'center', gap: 4, flexWrap: 'wrap', marginTop: 6 }}>
                           {report.summaryBlack.phases.map((p) => (
-                            <span key={p.phase} style={{ marginRight: 6 }}>
-                              {p.phase[0].toUpperCase()}: <strong>{p.grade}</strong>
+                            <span key={p.phase} className="phase-pill">
+                              {p.phase.slice(0, 3).toUpperCase()} <strong>{p.grade}</strong>
                             </span>
                           ))}
                         </div>
                         {report.summaryBlack.avgTimePerMoveSec !== undefined && (
-                          <div style={{ fontSize: 11, color: 'var(--li-muted)', marginTop: 3 }}>
+                          <div style={{ fontSize: 11, color: 'var(--li-muted)', marginTop: 5 }}>
                             <IconClock size={11} /> {report.summaryBlack.avgTimePerMoveSec}s/mv · Slow:{' '}
                             {report.summaryBlack.overthoughtMoves} · Rushed:{' '}
                             {report.summaryBlack.rushedErrors}
@@ -2399,41 +3030,74 @@ export const ReviewApp: React.FC = () => {
                           </div>
                           <p className="coach-text">{currentExplainStep.explanation}</p>
 
-                          {/* Move-by-move stepping controls */}
+                          {/* Move-by-move stepping controls + Chess.com "Show Moves" Auto-Play */}
                           <div className="coach-actions">
+                            <button
+                              className={`li-btn ${explainAutoPlay ? 'blue' : 'green'}`}
+                              onClick={() => {
+                                if (explainStepIdx >= explainLine.steps.length - 1) {
+                                  setExplainStepIdx(0);
+                                  setExplainAutoPlay(true);
+                                } else {
+                                  setExplainAutoPlay((v) => !v);
+                                }
+                              }}
+                              title="Auto-play the continuation line on the board (Space)"
+                            >
+                              {explainAutoPlay ? <><IconPause size={13} /> Pause Line</> : <><IconPlay size={13} /> Show Moves</>}
+                            </button>
                             <button
                               className="li-btn"
                               disabled={explainStepIdx === 0}
-                              onClick={() => setExplainStepIdx((i) => Math.max(0, i - 1))}
+                              onClick={() => {
+                                setExplainAutoPlay(false);
+                                setExplainStepIdx((i) => Math.max(0, i - 1));
+                              }}
                             >
-                              ◀ Prev Step
+                              ◀ Prev
                             </button>
                             {explainStepIdx < explainLine.steps.length - 1 ? (
                               <button
-                                className="li-btn green"
-                                onClick={() =>
+                                className="li-btn"
+                                onClick={() => {
+                                  setExplainAutoPlay(false);
                                   setExplainStepIdx((i) =>
                                     Math.min(explainLine.steps.length - 1, i + 1)
-                                  )
-                                }
+                                  );
+                                }}
                               >
-                                Next Step ({explainLine.steps[explainStepIdx + 1].san}) ▶
+                                Next ({explainLine.steps[explainStepIdx + 1].san}) ▶
                               </button>
                             ) : (
-                              <button className="li-btn blue" onClick={stopExplaining}>
-                                <IconCheck size={13} /> Done — Back to Game
+                              <button
+                                className="li-btn blue"
+                                onClick={() => {
+                                  setExplainAutoPlay(false);
+                                  stopExplaining();
+                                }}
+                              >
+                                <IconCheck size={13} /> Done
                               </button>
                             )}
                             {explainLine.kind === 'threat' && currentMove.bestLineUci?.length > 0 && (
                               <button
                                 className="li-btn green"
-                                onClick={() => startExplaining('best')}
+                                onClick={() => {
+                                  setExplainAutoPlay(false);
+                                  startExplaining('best');
+                                }}
                               >
-                                <IconCompass size={13} /> Explain Best Move ({currentMove.bestMoveSan})
+                                <IconCompass size={13} /> Best ({currentMove.bestMoveSan})
                               </button>
                             )}
-                            <button className="li-btn" onClick={stopExplaining}>
-                              <IconX size={13} /> Stop Explaining
+                            <button
+                              className="li-btn"
+                              onClick={() => {
+                                setExplainAutoPlay(false);
+                                stopExplaining();
+                              }}
+                            >
+                              <IconX size={13} /> Close
                             </button>
                           </div>
                         </div>
@@ -2443,56 +3107,76 @@ export const ReviewApp: React.FC = () => {
                         className="coach-card"
                         style={{ borderLeftColor: currentMeta.color }}
                       >
-                        <CoachAvatar />
-                        <div>
+                        <CoachAvatar accentColor={currentMeta.color} speaking={ttsSpeaking} />
+                        <div className="coach-bubble">
                           <div className="coach-title-row">
-                            <h3 className="coach-title">
-                              <span
-                                className="class-dot"
-                                style={{
-                                  background: currentMeta.color,
-                                  color: currentMeta.textColor ?? '#fff',
-                                  marginRight: 6,
-                                  verticalAlign: 'middle',
-                                }}
-                              >
-                                <ClassSymbolIcon cls={currentMove.classificationEffective} size={11} />
+                            <h3 className="coach-title" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+                              <span className="coach-move-pill">
+                                <span
+                                  className="class-dot"
+                                  style={{
+                                    background: currentMeta.color,
+                                    color: currentMeta.textColor ?? '#fff',
+                                  }}
+                                >
+                                  <ClassSymbolIcon cls={currentMove.classificationEffective} size={11} />
+                                </span>
+                                {currentMove.moveNumber}
+                                {currentMove.color === 'w' ? '.' : '...'} {currentMove.san}
                               </span>
-                              {currentMove.moveNumber}
-                              {currentMove.color === 'w' ? '.' : '...'} {currentMove.san} —{' '}
-                              {currentMove.coachHeadline}
+                              <span>{currentMove.coachHeadline}</span>
                             </h3>
-                            {currentMove.clockInfo?.timeSpentSec !== undefined && (
-                              <span
-                                className="clock-tag"
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: 4,
-                                  background:
-                                    currentMove.clockInfo.usageTag === 'overthought' ||
-                                    currentMove.clockInfo.usageTag === 'rushed_error' ||
-                                    currentMove.clockInfo.usageTag === 'premove_error'
-                                      ? '#e58f2a'
-                                      : currentMove.clockInfo.usageTag === 'smart_premove'
-                                      ? '#2e4621'
-                                      : '#2e2c29',
-                                  color:
-                                    currentMove.clockInfo.usageTag === 'overthought' ||
-                                    currentMove.clockInfo.usageTag === 'rushed_error' ||
-                                    currentMove.clockInfo.usageTag === 'premove_error'
-                                      ? '#111'
-                                      : currentMove.clockInfo.usageTag === 'smart_premove'
-                                      ? '#c7f09b'
-                                      : '#ececec',
-                                }}
-                              >
-                                {currentMove.clockInfo.isPremove
-                                  ? <><IconBolt size={11} /> Premove</>
-                                  : <><IconClock size={11} /> {formatTimeSpent(currentMove.clockInfo.timeSpentSec)}</>}{' '}
-                                · {formatClockSec(currentMove.clockInfo.clockAfterSec)}
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span className="coach-eval-pill" title="Position evaluation after this move">
+                                {formatEvalBarText(currentMove)}
                               </span>
-                            )}
+                              {isTtsSupported() && (
+                                <button
+                                  type="button"
+                                  className={`coach-tts-chip ${ttsEnabled ? 'active' : ''}`}
+                                  onClick={() => toggleTts(!ttsEnabled)}
+                                  title={
+                                    ttsEnabled
+                                      ? 'Coach Voice (TTS) is ON using short responses. Click to mute.'
+                                      : 'Turn ON Coach Voice (TTS) — automatically uses short responses'
+                                  }
+                                >
+                                  {ttsEnabled ? <IconVolume size={11} /> : <IconVolumeOff size={11} />}
+                                  {ttsEnabled ? (ttsSpeaking ? 'Speaking' : 'Voice On') : 'Voice'}
+                                </button>
+                              )}
+                              {currentMove.clockInfo?.timeSpentSec !== undefined && (
+                                <span
+                                  className="clock-tag"
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    background:
+                                      currentMove.clockInfo.usageTag === 'overthought' ||
+                                      currentMove.clockInfo.usageTag === 'rushed_error' ||
+                                      currentMove.clockInfo.usageTag === 'premove_error'
+                                        ? '#e58f2a'
+                                        : currentMove.clockInfo.usageTag === 'smart_premove'
+                                        ? '#2e4621'
+                                        : '#2e2c29',
+                                    color:
+                                      currentMove.clockInfo.usageTag === 'overthought' ||
+                                      currentMove.clockInfo.usageTag === 'rushed_error' ||
+                                      currentMove.clockInfo.usageTag === 'premove_error'
+                                        ? '#111'
+                                        : currentMove.clockInfo.usageTag === 'smart_premove'
+                                        ? '#c7f09b'
+                                        : '#ececec',
+                                  }}
+                                >
+                                  {currentMove.clockInfo.isPremove
+                                    ? <><IconBolt size={11} /> Premove</>
+                                    : <><IconClock size={11} /> {formatTimeSpent(currentMove.clockInfo.timeSpentSec)}</>}{' '}
+                                  · {formatClockSec(currentMove.clockInfo.clockAfterSec)}
+                                </span>
+                              )}
+                            </div>
                           </div>
 
                           <p className="coach-text">{currentMove.coachExplanation}</p>
@@ -2575,6 +3259,20 @@ export const ReviewApp: React.FC = () => {
                               {exploreFen ? <><IconX size={13} /> Back to Game</> : <><IconSearch size={13} /> Explore</>}
                             </button>
 
+                            <button
+                              className={`li-btn ${playBotActive ? 'blue' : ''}`}
+                              onClick={() => {
+                                if (playBotActive) {
+                                  exitPlayVsBot();
+                                } else {
+                                  startPlayVsBot(currentMove.fenBefore);
+                                }
+                              }}
+                              title="Play out this position against the local Stockfish Coach bot"
+                            >
+                              {playBotActive ? <><IconX size={13} /> Exit Bot</> : <><IconKnight size={13} /> Play vs Bot</>}
+                            </button>
+
                             {practiceQueue.length > 0 && (
                               <button
                                 className="li-btn green"
@@ -2614,6 +3312,100 @@ export const ReviewApp: React.FC = () => {
                               </button>
                             )}
                           </div>
+
+                          {/* Play From Here (vs Stockfish Bot) Controls */}
+                          {playBotActive && (
+                            <div className="bot-card">
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                <strong style={{ color: '#c7f09b', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                  <IconKnight size={13} /> Play From Here (vs Stockfish)
+                                </strong>
+                                <select
+                                  value={playBotDepth}
+                                  onChange={(e) => setPlayBotDepth(Number(e.target.value))}
+                                  className="mode-btn"
+                                  title="Choose Coach bot strength"
+                                >
+                                  <option value={4}>Casual (Depth 4)</option>
+                                  <option value={8}>Club (Depth 8)</option>
+                                  <option value={12}>Master (Depth 12)</option>
+                                </select>
+                              </div>
+                              <div style={{ fontSize: 12.5, color: '#ececec' }}>{playBotStatus}</div>
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                <button
+                                  type="button"
+                                  className="li-btn"
+                                  disabled={playBotHistory.length <= 1 || playBotThinking}
+                                  onClick={undoPlayBotMove}
+                                >
+                                  ↩ Undo
+                                </button>
+                                <button
+                                  type="button"
+                                  className="li-btn"
+                                  disabled={playBotThinking}
+                                  onClick={() => startPlayVsBot(playBotStartFen)}
+                                >
+                                  <IconRefresh size={12} /> Reset Position
+                                </button>
+                                <button
+                                  type="button"
+                                  className="li-btn"
+                                  onClick={exitPlayVsBot}
+                                >
+                                  <IconX size={12} /> Back to Review
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Stockfish MultiPV Top Engine Lines Panel */}
+                          {showEngineLines && (() => {
+                            const srcLines = exploreFen
+                              ? exploreEval?.lines ?? []
+                              : currentMove.evalBefore.lines;
+                            const srcFen = exploreFen ?? currentMove.fenBefore;
+                            if (!srcLines.length) return null;
+                            const formatLineSan = (pv: string[]): string => {
+                              try {
+                                const ch = new Chess(srcFen);
+                                const out: string[] = [];
+                                for (const u of pv.slice(0, 6)) {
+                                  if (u.length < 4) break;
+                                  const m = ch.move({
+                                    from: u.slice(0, 2),
+                                    to: u.slice(2, 4),
+                                    promotion: u.length >= 5 ? (u[4] as 'q' | 'r' | 'b' | 'n') : 'q',
+                                  });
+                                  if (!m) break;
+                                  out.push(m.san);
+                                }
+                                return out.join(' ');
+                              } catch {
+                                return pv.slice(0, 6).join(' ');
+                              }
+                            };
+                            return (
+                              <div className="engine-lines-box">
+                                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--li-muted)', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                                  Stockfish Top Lines (Depth {srcLines[0]?.depth ?? '?'})
+                                </div>
+                                {srcLines.slice(0, 3).map((ln, idx) => {
+                                  const evalLabel =
+                                    typeof ln.mate === 'number'
+                                      ? `${ln.mate > 0 ? '+' : '-'}M${Math.abs(ln.mate)}`
+                                      : `${(ln.scoreCp ?? 0) >= 0 ? '+' : ''}${((ln.scoreCp ?? 0) / 100).toFixed(1)}`;
+                                  return (
+                                    <div key={idx} className="engine-line-row">
+                                      <span className="coach-eval-pill">{evalLabel}</span>
+                                      <span className="engine-line-pv">{formatLineSan(ln.pv)}</span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })()}
 
                           {/* DecodeChess-style 360° Position Breakdown (hidden until toggled) */}
                           {decode360 && (
@@ -2685,24 +3477,48 @@ export const ReviewApp: React.FC = () => {
                       </div>
                     )}
 
-                    {/* Guided Next / Key Moment Bar */}
-                    <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-                      {nextKeyMomentIdx !== -1 && (
+                    {/* Chess.com-style Guided Next / Key Moments Only Bar */}
+                    <div style={{ display: 'flex', gap: 6, marginBottom: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+                      {report.keyMoments.length > 0 && (
                         <button
-                          className="li-btn blue"
-                          style={{ flex: 1, justifyContent: 'center' }}
-                          onClick={() => jumpToPly(nextKeyMomentIdx)}
+                          className={`li-btn ${keyMomentsOnly ? 'blue' : ''}`}
+                          style={{ borderRadius: 8, padding: '10px 11px' }}
+                          onClick={() => {
+                            const next = !keyMomentsOnly;
+                            setKeyMomentsOnly(next);
+                            if (next && report.keyMoments.length > 0) {
+                              const kmIndices = report.keyMoments.map((p) => p - 1);
+                              if (!kmIndices.includes(plyIdx)) {
+                                const upcoming = kmIndices.find((i) => i > plyIdx) ?? kmIndices[0];
+                                jumpToPly(upcoming);
+                              }
+                            }
+                          }}
+                          title="Step only through critical Key Moments when pressing Next or arrow keys"
                         >
-                          <IconStar size={13} /> Next Key Moment
+                          <IconStar size={13} />{' '}
+                          {keyMomentsOnly
+                            ? `Key Moments (${Math.max(1, report.keyMoments.findIndex((p) => p - 1 === plyIdx) + 1)}/${report.keyMoments.length})`
+                            : `Key Moments (${report.keyMoments.length})`}
                         </button>
                       )}
                       <button
-                        className="li-btn green"
-                        style={{ flex: 1, justifyContent: 'center' }}
-                        disabled={plyIdx >= report.moves.length - 1}
-                        onClick={() => jumpToPly(Math.min(report.moves.length - 1, plyIdx + 1))}
+                        className="li-btn"
+                        style={{ borderRadius: 8, padding: '10px 12px' }}
+                        disabled={plyIdx <= 0}
+                        onClick={() => stepReview(-1)}
+                        title="Previous move (←)"
                       >
-                        Next Move ▶
+                        ←
+                      </button>
+                      <button
+                        className="chesscom-next-btn"
+                        style={{ flex: 1.4 }}
+                        disabled={plyIdx >= report.moves.length - 1}
+                        onClick={() => stepReview(1)}
+                        title="Next move (→)"
+                      >
+                        {keyMomentsOnly ? 'Next Key Moment →' : 'Next →'}
                       </button>
                     </div>
 
@@ -2761,6 +3577,30 @@ export const ReviewApp: React.FC = () => {
         </>
         )}
       </main>
+      {showShortcuts && (
+        <div className="shortcuts-backdrop" onClick={() => setShowShortcuts(false)}>
+          <div className="shortcuts-popover" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <strong style={{ fontSize: 15, color: '#ececec' }}>Keyboard & Mouse Shortcuts</strong>
+              <button type="button" className="li-btn" style={{ padding: '3px 8px' }} onClick={() => setShowShortcuts(false)}>
+                <IconX size={12} />
+              </button>
+            </div>
+            <div className="shortcuts-grid">
+              <span><kbd>←</kbd> / <kbd>→</kbd> or Mouse Wheel</span><span>Previous / Next Move</span>
+              <span><kbd>Home</kbd> / <kbd>End</kbd></span><span>First / Last Move</span>
+              <span><kbd>Space</kbd></span><span>Auto-Play / Pause</span>
+              <span><kbd>K</kbd></span><span>Next Key Moment</span>
+              <span><kbd>R</kbd></span><span>Retry Current Move</span>
+              <span><kbd>E</kbd></span><span>Explain Best Move</span>
+              <span><kbd>B</kbd></span><span>Toggle Best-Move Arrow</span>
+              <span><kbd>F</kbd></span><span>Flip Board</span>
+              <span><kbd>V</kbd></span><span>Toggle Coach Voice (TTS)</span>
+              <span><kbd>Esc</kbd></span><span>Exit Bot / Explain / Explore</span>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

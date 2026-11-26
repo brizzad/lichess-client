@@ -406,8 +406,11 @@ async function fetchRecentUserGames(username, options = {}) {
   return games;
 }
 
+// ../../packages/review-core/dist/plugins.js
+var MAX_LCC_FILE_CHARS = 512 * 1024;
+
 // src/background/updater.ts
-var DEFAULT_UPDATE_MANIFEST_URL = "https://raw.githubusercontent.com/lichessreview/lichessreview/main/release/updates.json";
+var DEFAULT_UPDATE_MANIFEST_URL = "https://raw.githubusercontent.com/brizzad/lichess-client/main/release/updates.json";
 function compareSemver(a, b) {
   const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
   const pb = b.split(".").map((n) => parseInt(n, 10) || 0);
@@ -502,8 +505,10 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   const cfg = await chrome.storage.sync.get([
     "lichessUsername",
     "lastSeenGameId",
-    "autoOpen"
+    "autoOpen",
+    "gameReviewEnabled"
   ]);
+  if (cfg.gameReviewEnabled === false) return;
   const username = cfg.lichessUsername?.trim();
   if (!username) return;
   try {

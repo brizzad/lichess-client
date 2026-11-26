@@ -9,6 +9,7 @@ interface StoredWatcherConfig {
   lichessToken?: string;
   lastSeenGameId?: string;
   autoOpen?: boolean;
+  gameReviewEnabled?: boolean;
   updateManifestUrl?: string;
 }
 
@@ -64,7 +65,10 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     'lichessUsername',
     'lastSeenGameId',
     'autoOpen',
+    'gameReviewEnabled',
   ])) as StoredWatcherConfig;
+
+  if (cfg.gameReviewEnabled === false) return;
 
   const username = cfg.lichessUsername?.trim();
   if (!username) return;

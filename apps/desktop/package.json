@@ -1,6 +1,6 @@
 {
   "name": "@lichessreview/desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "Lichess Client",
   "desktopName": "lichess-client.desktop",
   "description": "Standalone Lichess Client for Linux & Windows with built-in Game Review, Stockfish 19, and automatic updates",
@@ -9,8 +9,9 @@
     "build": "node scripts/buildDesktop.mjs",
     "start": "electron .",
     "package:linux": "npm run build && electron-builder --linux AppImage --publish never",
-    "package:win": "npm run build && electron-builder --win portable --publish never",
-    "package:all": "npm run build && electron-builder --linux AppImage --win portable --publish never"
+    "package:win": "npm run build && electron-builder --win nsis --publish never",
+    "package:win:portable": "npm run build && electron-builder --win portable --publish never",
+    "package:all": "npm run build && electron-builder --linux AppImage --win nsis portable --publish never"
   },
   "dependencies": {
     "electron-updater": "^6.6.2"
@@ -49,10 +50,16 @@
       "artifactName": "LichessClient-${version}-linux-${arch}.${ext}"
     },
     "win": {
-      "target": ["portable"],
+      "target": ["nsis", "portable"],
       "signAndEditExecutable": false,
-      "icon": "app-assets/icon-512.png",
-      "artifactName": "LichessClient-${version}-windows-portable.${ext}"
+      "icon": "app-assets/icon.ico",
+      "artifactName": "LichessClient-${version}-windows-${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "artifactName": "LichessClient-${version}-windows-setup.exe"
     },
     "portable": {
       "artifactName": "LichessClient-${version}-windows-portable.exe"

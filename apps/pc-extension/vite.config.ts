@@ -12,6 +12,7 @@ export default defineConfig({
       input: {
         review: path.resolve(__dirname, 'review.html'),
         popup: path.resolve(__dirname, 'popup.html'),
+        plugins: path.resolve(__dirname, 'plugins.html'),
       },
     },
   },

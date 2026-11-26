@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -13,9 +14,20 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
 
@@ -27,6 +39,10 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val LICHESS_HOME = "https://lichess.org"
         private const val REVIEW_ORIGIN = "https://appassets.androidplatform.net/assets/review/review.html"
+        private const val GITHUB_LATEST_RELEASE_API =
+            "https://api.github.com/repos/brizzad/lichess-client/releases/latest"
+        private const val TRUSTED_APK_DOWNLOAD_PREFIX =
+            "https://github.com/brizzad/lichess-client/releases/download/"
         private val NON_GAME_SEGMENTS = setOf(
             "game", "export", "analysis", "white", "black", "login", "signup",
             "inbox", "learn", "practice", "study", "training", "tv", "watch",
@@ -139,8 +155,14 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        @Suppress("DEPRECATION")
         window.statusBarColor = Color.parseColor("#161512")
+        @Suppress("DEPRECATION")
         window.navigationBarColor = Color.parseColor("#161512")
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
 
         assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
@@ -152,6 +174,16 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
+        }
+
+        // Android 15 (targetSdk 35) enforces edge-to-edge by default; pad root by system bars + display cutout
+        // so neither Lichess nor Game Review buttons are ever cut off by the status bar or home/back bar.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+            WindowInsetsCompat.CONSUMED
         }
 
         // 1. Full-screen Lichess WebView with persistent cookies + injected Game Review button
@@ -170,10 +202,52 @@ class MainActivity : AppCompatActivity() {
             addJavascriptInterface(LichessBridge(), "LichessReviewBridge")
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+                    val uri = request?.url ?: return false
+                    val host = uri.host?.lowercase() ?: ""
+                    val scheme = uri.scheme?.lowercase() ?: ""
+                    if (scheme == "https" && (host == "lichess.org" || host.endsWith(".lichess.org"))) {
+                        return false
+                    }
+                    if (scheme == "https" || scheme == "http") {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        } catch (_: Exception) {
+                            // No browser installed
+                        }
+                        return true
+                    }
+                    return true
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     if (url != null && url.startsWith("https://lichess.org")) {
                         view?.evaluateJavascript(INJECT_LICHESS_BUTTON_JS, null)
+                    }
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true) {
+                        val offlineHtml = """
+                            <!doctype html>
+                            <html><body style="margin:0;background:#161512;color:#ececec;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;text-align:center;">
+                              <div style="max-width:340px;">
+                                <h2 style="margin:0 0 10px 0;color:#a4d96c;">Connection Unavailable</h2>
+                                <p style="color:#bababa;font-size:14px;line-height:1.5;">Could not reach lichess.org. Check your internet connection and try again.</p>
+                                <button onclick="window.location.href='https://lichess.org'" style="margin-top:12px;padding:10px 20px;border-radius:8px;border:none;background:#81b64c;color:#111;font-weight:700;font-size:15px;">Retry</button>
+                              </div>
+                            </body></html>
+                        """.trimIndent()
+                        view?.loadDataWithBaseURL(null, offlineHtml, "text/html", "utf-8", null)
                     }
                 }
             }
@@ -190,25 +264,32 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.parseColor("#1f1d1a"))
-            setPadding(24, 18, 24, 18)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
         }
 
         val backBtn = Button(this).apply {
-            text = "← Back to Lichess"
+            text = "← Lichess"
+            textSize = 13f
             setTextColor(Color.parseColor("#ececec"))
             setBackgroundColor(Color.parseColor("#302e2b"))
             isAllCaps = false
+            minHeight = dp(34)
+            minimumHeight = dp(34)
+            setPadding(dp(12), dp(4), dp(12), dp(4))
             setOnClickListener { closeBuiltInReview() }
         }
 
         val titleView = TextView(this).apply {
             text = "  Game Review"
             setTextColor(Color.parseColor("#ececec"))
-            textSize = 16f
+            textSize = 15f
         }
 
         topBar.addView(backBtn)
@@ -266,6 +347,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         handleIncomingIntent(intent)
+        checkForAppUpdate()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -305,10 +387,155 @@ class MainActivity : AppCompatActivity() {
     private fun openBuiltInReview(gameId: String) {
         if (!Regex("^[a-zA-Z0-9]{8}$").matches(gameId)) return
         reviewContainer.visibility = View.VISIBLE
-        reviewWebView.loadUrl("$REVIEW_ORIGIN?gameId=$gameId")
+        reviewWebView.loadUrl("$REVIEW_ORIGIN?gameId=$gameId&embed=android")
     }
 
     private fun closeBuiltInReview() {
         reviewContainer.visibility = View.GONE
+        // Unload review page so Stockfish WASM Web Workers stop immediately and free CPU/RAM
+        reviewWebView.loadUrl("about:blank")
+    }
+
+    private fun getCurrentVersionName(): String {
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, 0)
+            }
+            info.versionName ?: "0.0.0"
+        } catch (_: Exception) {
+            "0.0.0"
+        }
+    }
+
+    private fun isNewerSemver(remote: String, current: String): Boolean {
+        val r = remote.removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+        val c = current.removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until 3) {
+            val rv = r.getOrElse(i) { 0 }
+            val cv = c.getOrElse(i) { 0 }
+            if (rv > cv) return true
+            if (rv < cv) return false
+        }
+        return false
+    }
+
+    private fun checkForAppUpdate() {
+        val currentVersion = getCurrentVersionName()
+        thread(isDaemon = true) {
+            try {
+                val conn = (URL(GITHUB_LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "LichessClient-Android/$currentVersion")
+                }
+                if (conn.responseCode != 200) {
+                    conn.disconnect()
+                    return@thread
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+
+                val json = JSONObject(body)
+                val tagName = json.optString("tag_name", "").trim()
+                if (tagName.isEmpty() || !isNewerSemver(tagName, currentVersion)) return@thread
+
+                val assets = json.optJSONArray("assets") ?: return@thread
+                var apkUrl: String? = null
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val name = asset.optString("name", "")
+                    val url = asset.optString("browser_download_url", "")
+                    if (name.endsWith(".apk", ignoreCase = true) && url.startsWith(TRUSTED_APK_DOWNLOAD_PREFIX)) {
+                        apkUrl = url
+                        break
+                    }
+                }
+                if (apkUrl == null) return@thread
+
+                val cleanVersion = tagName.removePrefix("v")
+                val finalApkUrl = apkUrl
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    AlertDialog.Builder(this)
+                        .setTitle("Update Available (v$cleanVersion)")
+                        .setMessage("A newer version of Lichess Client is available. Download and install now?")
+                        .setPositiveButton("Update Now") { _, _ ->
+                            downloadAndInstallApk(finalApkUrl, cleanVersion)
+                        }
+                        .setNegativeButton("Later", null)
+                        .show()
+                }
+            } catch (_: Exception) {
+                // Silent failure when offline or before first GitHub release is published
+            }
+        }
+    }
+
+    private fun downloadAndInstallApk(apkUrl: String, version: String) {
+        Toast.makeText(this, "Downloading Lichess Client v$version...", Toast.LENGTH_SHORT).show()
+        thread(isDaemon = true) {
+            try {
+                val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+                val apkFile = File(updatesDir, "LichessClient-$version.apk")
+                val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                    setRequestProperty("User-Agent", "LichessClient-Android")
+                }
+                if (conn.responseCode != 200) {
+                    conn.disconnect()
+                    throw Exception("HTTP ${conn.responseCode}")
+                }
+                conn.inputStream.use { input ->
+                    apkFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                conn.disconnect()
+
+                val contentUri = FileProvider.getUriForFile(
+                    this,
+                    "$packageName.fileprovider",
+                    apkFile
+                )
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(contentUri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        startActivity(installIntent)
+                    }
+                }
+            } catch (_: Exception) {
+                // Fallback: open the release APK URL in the system browser
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)))
+                        } catch (_: Exception) {
+                            Toast.makeText(this, "Could not download update.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        if (::reviewWebView.isInitialized) {
+            reviewWebView.loadUrl("about:blank")
+            reviewWebView.destroy()
+        }
+        if (::lichessWebView.isInitialized) {
+            lichessWebView.destroy()
+        }
+        super.onDestroy()
     }
 }
