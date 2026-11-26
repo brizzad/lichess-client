@@ -761,6 +761,8 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
   const sac = motifs.find((m) => m.motif === 'sacrifice');
   const promo = motifs.find((m) => m.motif === 'promotion');
   const missedMN = motifs.find((m) => m.motif === 'missed_mate_in_n');
+  const stalemateBlunder = motifs.find((m) => m.motif === 'stalemate_blunder');
+  const threwWinToDraw = motifs.find((m) => m.motif === 'threw_win_to_draw');
   const doubledPawns = motifs.find((m) => m.motif === 'doubled_pawns_forced');
   const isolatedPawn = motifs.find((m) => m.motif === 'isolated_pawn_forced');
   const defensivePawnWall = motifs.find((m) => m.motif === 'defensive_pawn_wall');
@@ -958,6 +960,18 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     classificationEffective === 'miss' ||
     classificationEffective === 'blunder';
 
+  if (stalemateBlunder) {
+    return {
+      headline: 'Blunder (Stalemate!)',
+      explanation: `${san} accidentally stalemates ${p.oppSubj} from a winning position! ${bestMoveSan} kept the win.${clockSuffix}`,
+    };
+  }
+  if (threwWinToDraw && isNegativeMove) {
+    return {
+      headline: 'Threw Away Win (Allows Draw)',
+      explanation: `${san} lets a winning position slip into a draw (0.00)! ${bestMoveSan} kept the winning advantage${bestBenefit}.${clockSuffix}`,
+    };
+  }
   if (isNegativeMove && walkedIntoM1) {
     return {
       headline: 'Blunder (Allowed Mate in 1)',

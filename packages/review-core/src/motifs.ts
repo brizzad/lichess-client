@@ -99,12 +99,15 @@ function detectForkOnSquare(chess: Chess, toSq: Square, mover: Color): { target1
     .filter((m) => m.captured && m.captured !== 'p');
 
   const valuableTargets: string[] = [];
+  const seenTargetSquares = new Set<string>();
   for (const m of attacks) {
+    if (seenTargetSquares.has(m.to)) continue; // deduplicate promotion captures to same square
     const targetPiece = chess.get(m.to as Square);
     if (!targetPiece || targetPiece.color !== opp) continue;
     const isHigher = PIECE_VALUE[targetPiece.type] > PIECE_VALUE[piece.type];
     const undefended = getAttackers(chess, m.to as Square, opp).length === 0;
     if (isHigher || undefended || targetPiece.type === 'k') {
+      seenTargetSquares.add(m.to);
       valuableTargets.push(`${PIECE_NAME[targetPiece.type]} on ${m.to}`);
     }
   }
@@ -112,11 +115,10 @@ function detectForkOnSquare(chess: Chess, toSq: Square, mover: Color): { target1
   // Also check if giving check to enemy king
   if (chess.inCheck()) {
     const oppKingSq = findKing(chess, opp);
-    if (oppKingSq) {
+    if (oppKingSq && !seenTargetSquares.has(oppKingSq)) {
+      seenTargetSquares.add(oppKingSq);
       const kLabel = `king on ${oppKingSq}`;
-      if (!valuableTargets.includes(kLabel)) {
-        valuableTargets.unshift(kLabel);
-      }
+      valuableTargets.unshift(kLabel);
     }
   }
 
@@ -267,7 +269,9 @@ function detectPinOrSkewer(
           // Found two enemy pieces on a ray
           const v1 = PIECE_VALUE[first.type];
           const v2 = PIECE_VALUE[p.type];
-          if (v2 > v1 && v2 >= 5) {
+          // A pawn is only a meaningful pin target when pinned directly to the King (absolute pin);
+          // avoid noisy false-positive "pin pawn on b2 to rook on a1" calls on ordinary diagonals.
+          if (v2 > v1 && v2 >= 5 && (first.type !== 'p' || p.type === 'k')) {
             return {
               kind: 'pin',
               front: `${PIECE_NAME[first.type]} on ${first.sq}`,
@@ -419,6 +423,26 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
     });
   }
 
+  // 1b. Stalemate blunder & throwing a winning position into a 0.00 draw
+  if (afterChess.isStalemate() && winBeforeAll >= 70) {
+    motifs.push({
+      motif: 'stalemate_blunder',
+      isFundamental: true,
+    });
+  } else if (
+    !playedIsBest &&
+    winBeforeAll >= 80 &&
+    winAfterAll >= 46 &&
+    winAfterAll <= 54 &&
+    bestLineAfter?.scoreCp === 0 &&
+    bestLineAfter?.mate === undefined
+  ) {
+    motifs.push({
+      motif: 'threw_win_to_draw',
+      isFundamental: true,
+    });
+  }
+
   // 2. Promotion
   if (playedUci.length === 5) {
     motifs.push({
@@ -493,59 +517,64 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
   }
 
   // 5. Fork / Pin / Skewer / Discovered Attack created by played move
+  // Only credit positive tactical motifs when the move actually holds/improves the position
+  // (never praise a losing trade or eval-dropping move as a "strong fork"!).
   const fromSq = playedUci.slice(0, 2) as Square;
-  const fork = detectForkOnSquare(afterChess, toSq, mover);
-  if (fork) {
-    motifs.push({
-      motif: 'fork',
-      piece: movedPiece ? PIECE_NAME[movedPiece.type] : undefined,
-      square: toSq,
-      targetPiece: `${fork.target1} and ${fork.target2}`,
-      isFundamental: true,
-    });
-  }
+  const moveMaintainsEval = winAfterAll >= winBeforeAll - 5;
+  if (moveMaintainsEval) {
+    const fork = detectForkOnSquare(afterChess, toSq, mover);
+    if (fork) {
+      motifs.push({
+        motif: 'fork',
+        piece: movedPiece ? PIECE_NAME[movedPiece.type] : undefined,
+        square: toSq,
+        targetPiece: `${fork.target1} and ${fork.target2}`,
+        isFundamental: true,
+      });
+    }
 
-  const pinSkewer = detectPinOrSkewer(afterChess, toSq, mover);
-  if (pinSkewer) {
-    motifs.push({
-      motif: pinSkewer.kind,
-      piece: movedPiece ? PIECE_NAME[movedPiece.type] : undefined,
-      square: toSq,
-      targetPiece: `${pinSkewer.front} to ${pinSkewer.back}`,
-      isFundamental: true,
-    });
-  }
+    const pinSkewer = detectPinOrSkewer(afterChess, toSq, mover);
+    if (pinSkewer) {
+      motifs.push({
+        motif: pinSkewer.kind,
+        piece: movedPiece ? PIECE_NAME[movedPiece.type] : undefined,
+        square: toSq,
+        targetPiece: `${pinSkewer.front} to ${pinSkewer.back}`,
+        isFundamental: true,
+      });
+    }
 
-  const playedDiscovered = detectDiscoveredAttack(afterChess, fromSq, mover);
-  if (playedDiscovered) {
-    // Check if the moved piece ITSELF also gives check -> Double Check!
-    let isDoubleCheck = false;
-    if (playedDiscovered.isCheck) {
-      const oppKingSq = findKing(afterChess, opp);
-      if (oppKingSq) {
-        const parts = afterChess.fen().split(' ');
-        parts[1] = mover;
-        parts[3] = '-';
-        try {
-          const probe = new Chess(parts.join(' '));
-          isDoubleCheck = probe.moves({ square: toSq, verbose: true }).some((m) => m.to === oppKingSq);
-        } catch {
-          // ignore
+    const playedDiscovered = detectDiscoveredAttack(afterChess, fromSq, mover);
+    if (playedDiscovered) {
+      // Check if the moved piece ITSELF also gives check -> Double Check!
+      let isDoubleCheck = false;
+      if (playedDiscovered.isCheck) {
+        const oppKingSq = findKing(afterChess, opp);
+        if (oppKingSq) {
+          const parts = afterChess.fen().split(' ');
+          parts[1] = mover;
+          parts[3] = '-';
+          try {
+            const probe = new Chess(parts.join(' '));
+            isDoubleCheck = probe.moves({ square: toSq, verbose: true }).some((m) => m.to === oppKingSq);
+          } catch {
+            // ignore
+          }
         }
       }
+      motifs.push({
+        motif: isDoubleCheck
+          ? 'double_check'
+          : playedDiscovered.isCheck
+          ? 'discovered_check'
+          : 'discovered_attack',
+        piece: playedDiscovered.sliderPiece,
+        square: toSq,
+        targetPiece: playedDiscovered.targetPiece,
+        targetSquare: playedDiscovered.targetSquare,
+        isFundamental: true,
+      });
     }
-    motifs.push({
-      motif: isDoubleCheck
-        ? 'double_check'
-        : playedDiscovered.isCheck
-        ? 'discovered_check'
-        : 'discovered_attack',
-      piece: playedDiscovered.sliderPiece,
-      square: toSq,
-      targetPiece: playedDiscovered.targetPiece,
-      targetSquare: playedDiscovered.targetSquare,
-      isFundamental: true,
-    });
   }
 
   // Winning the exchange (capturing a Rook with a Knight or Bishop while keeping a good eval)

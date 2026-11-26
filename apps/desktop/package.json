@@ -1,6 +1,6 @@
 {
   "name": "@lichessreview/desktop",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "author": "Lichess Client",
   "desktopName": "lichess-client.desktop",
   "description": "Standalone Lichess Client for Linux & Windows with built-in Game Review, Stockfish 19, and automatic updates",

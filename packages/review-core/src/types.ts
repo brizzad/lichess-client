@@ -128,6 +128,8 @@ export type TacticalMotif =
   | 'mate_in_n'
   | 'missed_mate_in_1'
   | 'missed_mate_in_n'
+  | 'stalemate_blunder'
+  | 'threw_win_to_draw'
   | 'promotion'
   | 'sacrifice'
   | 'only_move'

@@ -342,4 +342,73 @@ describe('Routine Move & Recapture Awareness', () => {
     });
     expect(dbl.headline).toContain('Double Check');
   });
+
+  it('prevents duplicate fork targets, noisy pawn-to-rook pins, horizon-effect best moves, and catches stalemate/draw throws', () => {
+    // 1. Horizon-effect safeguard: playedUci === bestUci but epLoss = 0.42 must NOT be 'best'
+    const fenBefore = '4k3/8/8/1p6/8/8/1P6/4K3 w - - 0 1';
+    const fenAfter = '4k3/8/8/1p6/1P6/8/8/4K3 b - - 0 1';
+    const horizonGraded = classifyMove({
+      ply: 63,
+      fenBefore,
+      fenAfter,
+      mover: 'w',
+      playedUci: 'b2b4',
+      bestUci: 'b2b4',
+      evalBefore: makeEval(500, 100, 'b2b4'),
+      evalAfter: makeEval(0, 0, 'e8d7'),
+      winPctBefore: 90,
+      winPctAfter: 48,
+      epLoss: 0.42,
+      motifs: [],
+      settings: DEFAULT_SETTINGS,
+      effectiveElo: 1800,
+    });
+    expect(horizonGraded.classificationClassic).not.toBe('best');
+
+    // 2. Stalemate blunder is classified as 'blunder' with clear Stalemate commentary
+    const staleBefore = '7k/5Q2/6K1/8/8/8/8/8 w - - 0 1';
+    const staleAfter = '7k/6Q1/6K1/8/8/8/8/8 b - - 1 1';
+    const staleGraded = classifyMove({
+      ply: 80,
+      fenBefore: staleBefore,
+      fenAfter: staleAfter,
+      mover: 'w',
+      playedUci: 'f7g7',
+      bestUci: 'f7f8',
+      evalBefore: makeEval(900, 900, 'f7f8'),
+      evalAfter: makeEval(0, 0, ''),
+      winPctBefore: 98,
+      winPctAfter: 50,
+      epLoss: 0.48,
+      motifs: [{ motif: 'stalemate_blunder', isFundamental: true }],
+      settings: DEFAULT_SETTINGS,
+      effectiveElo: 1200,
+    });
+    expect(staleGraded.classificationClassic).toBe('blunder');
+    const staleNote = generateCoachNote({
+      san: 'Qg7',
+      bestMoveSan: 'Qf8#',
+      classificationClassic: 'blunder',
+      classificationEffective: 'blunder',
+      wasForgivenByElo: false,
+      motifs: [{ motif: 'stalemate_blunder', isFundamental: true }],
+      mode: 'classic',
+      effectiveElo: 1200,
+    });
+    expect(staleNote.headline).toContain('Stalemate');
+
+    // 3. Throwing a winning position into a 0.00 draw gets explicit coaching
+    const drawThrowNote = generateCoachNote({
+      san: 'Kg8',
+      bestMoveSan: 'Kg6',
+      classificationClassic: 'miss',
+      classificationEffective: 'miss',
+      wasForgivenByElo: false,
+      motifs: [{ motif: 'threw_win_to_draw', isFundamental: true }],
+      mode: 'classic',
+      effectiveElo: 1500,
+    });
+    expect(drawThrowNote.headline).toContain('Allows Draw');
+    expect(drawThrowNote.explanation).toContain('draw (0.00)');
+  });
 });

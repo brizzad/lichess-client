@@ -253,7 +253,10 @@ export function classifyMove(input: ClassifyMoveInput): ClassificationOutput {
   } else if (openingPly && ply <= openingPly && epLoss <= 0.06 && winPctAfter >= 35) {
     classic = 'book';
   } else {
-    const isBestMove = playedUci === bestUci || epLoss <= 0.005;
+    // Guard against engine horizon effect: if evalBefore picked playedUci as bestUci
+    // at depth N, but evalAfter (depth N+1) reveals a large win-probability drop (epLoss > 0.04),
+    // never mislabel a blunder/mistake as "Best Move".
+    const isBestMove = (playedUci === bestUci && epLoss <= 0.04) || epLoss <= 0.005;
     const hasSacrifice = motifs.some((m) => m.motif === 'sacrifice');
     const hasOnlyMove = motifs.some((m) => m.motif === 'only_move');
     const missedM1 = motifs.some((m) => m.motif === 'missed_mate_in_1');
@@ -305,9 +308,12 @@ export function classifyMove(input: ClassifyMoveInput): ClassificationOutput {
             m.motif === 'allowed_skewer' ||
             m.motif === 'allowed_discovered_attack'
         );
-      // Reserve "blunder" for classic line-of-fire piece drops / walking into mate;
+      const isStalemateBlunder = motifs.some((m) => m.motif === 'stalemate_blunder');
+      // Reserve "blunder" for classic line-of-fire piece drops / walking into mate / stalemate blunders;
       // allowing a tactical fork/pin/skewer/discovered attack is graded as a "mistake" so new players aren't overly punished.
-      classic = missedWinStillWinningOrEqual
+      classic = isStalemateBlunder
+        ? 'blunder'
+        : missedWinStillWinningOrEqual
         ? 'miss'
         : walkedIntoTacticNotHanging
         ? 'mistake'
