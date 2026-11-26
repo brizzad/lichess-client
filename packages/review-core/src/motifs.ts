@@ -518,12 +518,61 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
 
   const playedDiscovered = detectDiscoveredAttack(afterChess, fromSq, mover);
   if (playedDiscovered) {
+    // Check if the moved piece ITSELF also gives check -> Double Check!
+    let isDoubleCheck = false;
+    if (playedDiscovered.isCheck) {
+      const oppKingSq = findKing(afterChess, opp);
+      if (oppKingSq) {
+        const parts = afterChess.fen().split(' ');
+        parts[1] = mover;
+        parts[3] = '-';
+        try {
+          const probe = new Chess(parts.join(' '));
+          isDoubleCheck = probe.moves({ square: toSq, verbose: true }).some((m) => m.to === oppKingSq);
+        } catch {
+          // ignore
+        }
+      }
+    }
     motifs.push({
-      motif: playedDiscovered.isCheck ? 'discovered_check' : 'discovered_attack',
+      motif: isDoubleCheck
+        ? 'double_check'
+        : playedDiscovered.isCheck
+        ? 'discovered_check'
+        : 'discovered_attack',
       piece: playedDiscovered.sliderPiece,
       square: toSq,
       targetPiece: playedDiscovered.targetPiece,
       targetSquare: playedDiscovered.targetSquare,
+      isFundamental: true,
+    });
+  }
+
+  // Winning the exchange (capturing a Rook with a Knight or Bishop while keeping a good eval)
+  if (
+    capturedBefore &&
+    capturedBefore.type === 'r' &&
+    movedPiece &&
+    (movedPiece.type === 'n' || movedPiece.type === 'b') &&
+    winAfterAll >= winBeforeAll - 5
+  ) {
+    motifs.push({
+      motif: 'wins_exchange',
+      piece: PIECE_NAME[movedPiece.type],
+      square: toSq,
+      targetPiece: 'rook',
+      isFundamental: false,
+    });
+  }
+
+  // Stopping an opponent's forced mate threat (clutch defensive save!)
+  if (
+    typeof moverMateBefore === 'number' &&
+    moverMateBefore < 0 &&
+    (moverMateAfter === undefined || moverMateAfter >= 0)
+  ) {
+    motifs.push({
+      motif: 'prevents_mate',
       isFundamental: true,
     });
   }

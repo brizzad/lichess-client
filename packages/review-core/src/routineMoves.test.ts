@@ -288,4 +288,58 @@ describe('Routine Move & Recapture Awareness', () => {
     });
     expect(discCheck.headline).toContain('Discovered Check');
   });
+
+  it('grades allowing a fork/pin (without directly hanging a piece) as mistake instead of blunder', () => {
+    const fenBefore = 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
+    const fenAfter = 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N1P/PPPP1PP1/RNBQK2R b KQkq - 0 4';
+    const graded = classifyMove({
+      ply: 7,
+      fenBefore,
+      fenAfter,
+      mover: 'w',
+      playedUci: 'h2h3',
+      bestUci: 'e1g1',
+      evalBefore: makeEval(50, 40, 'e1g1'),
+      evalAfter: makeEval(-350, -350, 'f6e4'),
+      winPctBefore: 55,
+      winPctAfter: 25,
+      epLoss: 0.30,
+      motifs: [
+        {
+          motif: 'allowed_fork',
+          piece: 'knight',
+          square: 'e4',
+          targetPiece: 'queen on d1 and bishop on c4',
+          isFundamental: true,
+        },
+      ],
+      settings: DEFAULT_SETTINGS,
+      effectiveElo: 1200,
+    });
+    expect(graded.classificationClassic).toBe('mistake');
+
+    const clutch = generateCoachNote({
+      san: 'Bf8',
+      bestMoveSan: 'Bf8',
+      classificationClassic: 'best',
+      classificationEffective: 'best',
+      wasForgivenByElo: false,
+      motifs: [{ motif: 'prevents_mate', isFundamental: true }],
+      mode: 'classic',
+      effectiveElo: 1200,
+    });
+    expect(clutch.headline).toContain('Stops Mate');
+
+    const dbl = generateCoachNote({
+      san: 'Nf6+',
+      bestMoveSan: 'Nf6+',
+      classificationClassic: 'best',
+      classificationEffective: 'best',
+      wasForgivenByElo: false,
+      motifs: [{ motif: 'double_check', piece: 'queen', square: 'f6', isFundamental: true }],
+      mode: 'classic',
+      effectiveElo: 1200,
+    });
+    expect(dbl.headline).toContain('Double Check');
+  });
 });

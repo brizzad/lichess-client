@@ -476,6 +476,7 @@ export interface CoachInput {
   fenBefore?: string;
   fenAfter?: string;
   uci?: string;
+  bestMoveUci?: string;
   prevMoveUci?: string;
   prevMoveWasCapture?: boolean;
   winPctBefore?: number;
@@ -619,6 +620,45 @@ function buildClockAdviceSuffix(
  * Deterministic Clock-Aware & Perspective-Aware Coach NLG.
  * Clearly distinguishes YOUR moves vs. YOUR OPPONENT'S moves!
  */
+function describeBestMoveBenefit(
+  fenBefore?: string,
+  bestMoveUci?: string,
+  bestMoveSan?: string
+): string {
+  if (!fenBefore || !bestMoveUci || bestMoveUci.length < 4) return '';
+  try {
+    const ch = new Chess(fenBefore);
+    const fromSq = bestMoveUci.slice(0, 2) as Square;
+    const toSq = bestMoveUci.slice(2, 4) as Square;
+    const moved = ch.get(fromSq);
+    const captured = ch.get(toSq);
+    if (!moved) return '';
+    if (bestMoveSan === 'O-O' || bestMoveSan === 'O-O-O') {
+      return ' — it tucks the king safely away and brings the rook into play';
+    }
+    if (captured && PIECE_LABEL[captured.type]) {
+      return ` — it wins the ${PIECE_LABEL[captured.type]} on ${toSq}`;
+    }
+    if (bestMoveSan?.includes('+')) {
+      return ' — it seizes the initiative with check';
+    }
+    if (
+      (moved.type === 'n' || moved.type === 'b') &&
+      ((moved.color === 'w' && fromSq[1] === '1') || (moved.color === 'b' && fromSq[1] === '8'))
+    ) {
+      return ` — it develops the ${PIECE_LABEL[moved.type]} to an active square`;
+    }
+    if (CENTER_SQUARES_COACH.has(toSq)) {
+      return ' — it fights for control of the center';
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+const CENTER_SQUARES_COACH = new Set(['d4', 'e4', 'd5', 'e5']);
+
 export function generateCoachNote(input: CoachInput): CoachOutput {
   const {
     san,
@@ -637,6 +677,7 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     fenBefore,
     fenAfter,
     uci,
+    bestMoveUci,
     prevMoveUci,
     prevMoveWasCapture,
     winPctBefore,
@@ -701,7 +742,11 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
   const fork = motifs.find((m) => m.motif === 'fork');
   const pin = motifs.find((m) => m.motif === 'pin');
   const skewer = motifs.find((m) => m.motif === 'skewer');
+  const doubleCheck = motifs.find((m) => m.motif === 'double_check');
+  const winsExchange = motifs.find((m) => m.motif === 'wins_exchange');
+  const preventsMate = motifs.find((m) => m.motif === 'prevents_mate');
   const discCheck = motifs.find((m) => m.motif === 'discovered_check');
+  const bestBenefit = describeBestMoveBenefit(fenBefore, bestMoveUci, bestMoveSan);
   const discAttack = motifs.find((m) => m.motif === 'discovered_attack');
   const missedFork = motifs.find((m) => m.motif === 'missed_fork');
   const missedPin = motifs.find((m) => m.motif === 'missed_pin');
@@ -1024,6 +1069,18 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     };
   }
 
+  if (preventsMate && !isNegativeMove) {
+    return {
+      headline: 'Clutch Defense! (Stops Mate)',
+      explanation: `${san} neutralizes ${p.oppPoss} checkmate threat and keeps ${isUserMove ? 'you' : p.subj} in the fight!${clockSuffix}`,
+    };
+  }
+  if (doubleCheck && (classificationEffective === 'best' || classificationEffective === 'excellent' || classificationEffective === 'good')) {
+    return {
+      headline: `${headline} (Double Check!!)`,
+      explanation: `${p.Subj} unleashed a devastating double check with ${san} — only a king move can answer!${clockSuffix}`,
+    };
+  }
   if (discCheck && (classificationEffective === 'best' || classificationEffective === 'excellent' || classificationEffective === 'good')) {
     return {
       headline: `${headline} (Discovered Check!)`,
@@ -1052,6 +1109,12 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     return {
       headline: `${headline} (Skewer!)`,
       explanation: `${p.Subj} played ${san}, skewering the ${skewer.targetPiece}.${clockSuffix}`,
+    };
+  }
+  if (winsExchange && (classificationEffective === 'best' || classificationEffective === 'excellent' || classificationEffective === 'good')) {
+    return {
+      headline: `${headline} (Wins the Exchange!)`,
+      explanation: `${p.Subj} played ${san}, winning the exchange (rook for ${winsExchange.piece}) on ${winsExchange.square}!${clockSuffix}`,
     };
   }
   if (promo) {
@@ -1295,7 +1358,7 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
               ? ` It allows ${p.oppSubj} to answer with check (${topThreatSan}).`
               : ` It gives ${p.oppSubj} a comfortable reply in ${topThreatSan}.`
             : ` It gives ${p.oppSubj} a bit more breathing room.`
-        } A better move was ${bestMoveSan}.${clockSuffix}`,
+        } A better move was ${bestMoveSan}${bestBenefit}.${clockSuffix}`,
       };
     case 'mistake':
       return {
@@ -1312,13 +1375,13 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
               ? ` This lets ${p.oppSubj} promote with ${topThreatSan}.`
               : ` This lets ${p.oppSubj} answer strongly with ${topThreatSan}.`
             : ` This weakens ${p.poss} position.`
-        } ${bestMoveSan} was much better.${clockSuffix}`,
+        } ${bestMoveSan} was much better${bestBenefit}.${clockSuffix}`,
       };
     case 'miss':
       return {
         headline,
         explanation: `${san} is a miss. ${p.Subj} missed a decisive tactical chance with ${bestMoveSan}${
-          bestMoveSan.includes('x') ? ' to win material' : bestMoveSan.includes('+') ? ' with check' : ''
+          bestBenefit || (bestMoveSan.includes('x') ? ' to win material' : bestMoveSan.includes('+') ? ' with check' : '')
         }.${clockSuffix}`,
       };
     case 'blunder':
@@ -1336,7 +1399,7 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
               ? ` This allows ${p.oppSubj} to promote with ${topThreatSan}.`
               : ` This gives ${p.oppSubj} a winning reply in ${topThreatSan}.`
             : ` This drops the evaluation sharply.`
-        } ${bestMoveSan} was much safer.${clockSuffix}`,
+        } ${bestMoveSan} was much safer${bestBenefit}.${clockSuffix}`,
       };
     default:
       return {

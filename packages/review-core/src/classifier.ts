@@ -296,7 +296,22 @@ export function classifyMove(input: ClassifyMoveInput): ClassificationOutput {
       classic = hadBigAdvantage && missedTactic ? 'miss' : 'mistake';
     } else {
       const missedWinStillWinningOrEqual = winPctBefore >= 78 && winPctAfter >= 48;
-      classic = missedWinStillWinningOrEqual ? 'miss' : 'blunder';
+      const walkedIntoTacticNotHanging =
+        !motifs.some((m) => m.motif === 'hanging_piece' || m.motif === 'mate_in_1' || m.motif === 'mate_in_n') &&
+        motifs.some(
+          (m) =>
+            m.motif === 'allowed_fork' ||
+            m.motif === 'allowed_pin' ||
+            m.motif === 'allowed_skewer' ||
+            m.motif === 'allowed_discovered_attack'
+        );
+      // Reserve "blunder" for classic line-of-fire piece drops / walking into mate;
+      // allowing a tactical fork/pin/skewer/discovered attack is graded as a "mistake" so new players aren't overly punished.
+      classic = missedWinStillWinningOrEqual
+        ? 'miss'
+        : walkedIntoTacticNotHanging
+        ? 'mistake'
+        : 'blunder';
     }
   }
 
