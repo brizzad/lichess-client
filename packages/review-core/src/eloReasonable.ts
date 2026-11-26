@@ -7,6 +7,7 @@ import type {
   ReviewSettings,
 } from './types.js';
 import { materialBalance } from './motifs.js';
+import { playOutLine, playOutReply } from './lineFacts.js';
 
 export interface EloTierConfig {
   label: string;
@@ -92,6 +93,7 @@ export function applyEloReasonableAdjustment(params: {
   mover: Color;
   fenBefore: string;
   fenAfter: string;
+  playedUci?: string;
   evalBefore: PositionEval;
   evalAfter: PositionEval;
   epLoss: number;
@@ -106,6 +108,8 @@ export function applyEloReasonableAdjustment(params: {
     mover,
     fenBefore,
     fenAfter,
+    playedUci = '',
+    evalBefore,
     evalAfter,
     epLoss,
     winPctAfter,
@@ -138,6 +142,13 @@ export function applyEloReasonableAdjustment(params: {
       m.isFundamental &&
       (m.motif === 'hanging_piece' ||
         m.motif === 'missed_free_piece' ||
+        // Forks, pins and skewers are only reported once the engine line proves they win
+        // material, so a verified one is a basic tactic worth teaching at any rating.
+        m.motif === 'allowed_fork' ||
+        m.motif === 'missed_fork' ||
+        m.motif === 'allowed_pin' ||
+        m.motif === 'allowed_skewer' ||
+        m.motif === 'missed_skewer' ||
         m.motif === 'missed_mate_in_1' ||
         (m.motif === 'mate_in_1' && (m.mateIn ?? 0) < 0))
   );
@@ -166,6 +177,27 @@ export function applyEloReasonableAdjustment(params: {
     return { classification: classic, wasForgiven: false };
   }
 
+  // Rule 1b: Only forgive what is genuinely beyond the player's horizon. If the opponent's
+  // best reply wins material within the number of moves this tier is expected to see, the
+  // move did NOT keep the pieces safe; if the engine's move wins material that quickly, it
+  // was a tactic the player should learn from, not a "deeper engine line".
+  const tierPlies = Math.max(2, Math.min(tier.maxExpectedTacticPlies, 8));
+  const opp: Color = mover === 'w' ? 'b' : 'w';
+  const refutation = playOutReply(fenBefore, playedUci, evalAfter.lines[0]?.pv, opp, tierPlies);
+  if (refutation.net >= 2 || refutation.matesOpponent) {
+    return { classification: classic, wasForgiven: false };
+  }
+  const bestLine = playOutLine(fenBefore, evalBefore.lines[0]?.pv, mover, tierPlies);
+  // Material the played move itself nets, so "the best move wins a pawn" is judged relative to it.
+  const playedNet = -refutation.net;
+  // A capture that immediately nets material (e.g. taking a pawn the opponent just hung) is
+  // always visible, whatever the rating.
+  const bestFirst = bestLine.plies[0];
+  const immediateFreeCapture = Boolean(bestFirst?.captured) && bestLine.net - playedNet >= 1 && bestLine.firstGainIndex === 0;
+  if (bestLine.net - playedNet >= 2 || bestLine.matesOpponent || immediateFreeCapture) {
+    return { classification: classic, wasForgiven: false };
+  }
+
   // Rule 2a: Missed deep mate beyond Elo tier (e.g., missed Mate in 5 at 400 Elo) while played move stays safe/playable
   const missedDeepMate = motifs.find(
     (m) => m.motif === 'missed_mate_in_n' && (m.mateIn ?? 99) > tier.maxExpectedMateDepth
@@ -176,6 +208,11 @@ export function applyEloReasonableAdjustment(params: {
       wasForgiven: true,
       reason: `Missed a hidden Mate in ${missedDeepMate.mateIn} (above ${effectiveElo} Elo expectation), while your played move kept your pieces safe.`,
     };
+  }
+
+  // (Deep missed mates above are the exception.) A blunder-sized swing (>20% win chance) is never "only a deeper line".
+  if (epLoss > 0.2) {
+    return { classification: classic, wasForgiven: false };
   }
 
   // Rule 2b: Safe move in Bullet or Time Scramble (e.g., <10s left) or missed deep engine line
@@ -197,7 +234,9 @@ export function applyEloReasonableAdjustment(params: {
           : `A perfectly reasonable move at ${effectiveElo} Elo — only a subtle engine preference.`,
       };
     }
-    if (classic === 'miss' || classic === 'mistake' || (classic === 'blunder' && winPctAfter >= 48)) {
+    // Blunders (a >20% swing in win chances) are always shown as blunders: that much is never
+    // "only a deeper engine line", whatever the rating.
+    if (classic === 'miss' || classic === 'mistake') {
       return {
         classification: 'solid_missed_line',
         wasForgiven: true,

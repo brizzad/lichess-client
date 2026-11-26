@@ -7,8 +7,7 @@
     "packages/*",
     "apps/pc-daemon",
     "apps/pc-extension",
-    "apps/desktop",
-    "apps/android"
+    "apps/desktop"
   ],
   "scripts": {
     "build:core": "npm --workspace @lichessreview/review-core run build",

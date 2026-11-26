@@ -3,6 +3,7 @@ export * from './fairplay.js';
 export * from './evalMath.js';
 export * from './clockAnalysis.js';
 export * from './motifs.js';
+export * from './lineFacts.js';
 export * from './eloReasonable.js';
 export * from './classifier.js';
 export * from './coach.js';

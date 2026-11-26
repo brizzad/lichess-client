@@ -159,7 +159,9 @@ export type TacticalMotif =
   | 'prophylactic_luft'
   | 'endgame_king_activation'
   | 'king_opposition'
-  | 'king_safety_castle';
+  | 'king_safety_castle'
+  /** Forces the enemy king to move (e.g. recapture a queen trade), losing its castling rights. */
+  | 'denies_castling';
 
 export interface MotifDetails {
   motif: TacticalMotif;

@@ -6,7 +6,6 @@ import {
   buildEasyPluginApiRuntimeScript,
   buildPluginInjectionScript,
   isSafeHttpsUrl,
-  type PluginRegistryEntry,
   type PluginSubmissionInput,
 } from '@lichessreview/review-core';
 import { LccAuthManager } from './lccAuth';
@@ -864,8 +863,17 @@ ipcMain.handle('lcc:sign-out', (event) => {
 
 ipcMain.handle('plugins:install-registry', async (event, entry: unknown) => {
   assertAppOrigin(event);
+  // Only the plugin ID is taken from the page; everything else comes from the registry
+  // the main process loads itself (see PluginManager.installFromRegistry).
+  const pluginId =
+    typeof entry === 'string'
+      ? entry
+      : (entry as { manifest?: { id?: unknown } } | null)?.manifest?.id;
+  if (typeof pluginId !== 'string' || !pluginId) {
+    return { ok: false, error: 'Invalid plugin ID.', plugins: getPluginManager().listPlugins() };
+  }
   try {
-    const installed = await getPluginManager().installFromRegistry(entry as PluginRegistryEntry);
+    const installed = await getPluginManager().installFromRegistry(pluginId);
     notifyPluginsChanged();
     return {
       ok: true,

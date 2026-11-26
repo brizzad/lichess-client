@@ -77,6 +77,24 @@ export function parseGamePlies(game: LichessGame): { fens: string[]; plies: Pars
   return { fens, plies };
 }
 
+/** Piece type captured by `uci` in `fen` (handles en passant), or undefined. */
+function capturedTypeOf(fen: string, uci: string): string | undefined {
+  try {
+    const ch = new Chess(fen);
+    const m = ch.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci.length > 4 ? uci[4] : undefined });
+    return m?.captured ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Engine eval in pawns from `color`'s point of view; null for a forced mate. */
+function moverEvalPawns(line: { scoreCp?: number; mate?: number } | undefined, color: Color): number | null {
+  if (!line || typeof line.mate === 'number') return null;
+  const cp = (line.scoreCp ?? 0) / 100;
+  return color === 'w' ? cp : -cp;
+}
+
 function buildTerminalEval(fen: string): PositionEval | null {
   const chess = new Chess(fen);
   if (chess.isCheckmate()) {
@@ -179,6 +197,7 @@ export async function analyzeGame(
     const prevPly = idx > 0 ? plies[idx - 1] : undefined;
     const prevMoveUci = prevPly?.uci;
     const prevMoveWasCapture = prevPly ? prevPly.san.includes('x') : false;
+    const prevCapturedPiece = prevPly && prevMoveWasCapture ? capturedTypeOf(prevPly.fenBefore, prevPly.uci) : undefined;
 
     const evalBefore = evalByFen.get(p.fenBefore) ?? {
       fen: p.fenBefore,
@@ -217,6 +236,8 @@ export async function analyzeGame(
       bestUci: bestMoveUci,
       evalBefore,
       evalAfter,
+      prevFenBefore: prevPly?.fenBefore,
+      prevMoveWasCapture,
     });
 
     const clockBase = computeMoveClockBase({
@@ -302,10 +323,16 @@ export async function analyzeGame(
       bestMoveUci,
       prevMoveUci,
       prevMoveWasCapture,
+      prevCapturedPiece,
       winPctBefore,
+      winPctAfter,
+      moverEvalBefore: moverEvalPawns(evalBefore.lines[0], p.color),
+      moverEvalAfter: moverEvalPawns(evalAfter.lines[0], p.color),
       mateBefore: moverMateBefore,
       mateAfter: moverMateAfter,
       refutationLineSan,
+      bestLineUci,
+      refutationLineUci,
       explanationStyle: settings.explanationStyle,
     });
 
@@ -394,6 +421,7 @@ export function regradeReport(
     const prevMove = idx > 0 ? report.moves[idx - 1] : undefined;
     const prevMoveUci = prevMove?.uci;
     const prevMoveWasCapture = prevMove ? prevMove.san.includes('x') : false;
+    const prevCapturedPiece = prevMove && prevMoveWasCapture ? capturedTypeOf(prevMove.fenBefore, prevMove.uci) : undefined;
 
     const effectiveElo = m.color === 'w' ? effectiveEloWhite : effectiveEloBlack;
     const baseClock = m.clockInfo ?? { pressure: 'none', isFastTimeControl: report.speed === 'bullet' || report.speed === 'ultraBullet' };
@@ -473,10 +501,16 @@ export function regradeReport(
       bestMoveUci: m.bestMoveUci,
       prevMoveUci,
       prevMoveWasCapture,
+      prevCapturedPiece,
       winPctBefore: m.winPctBefore,
+      winPctAfter: m.winPctAfter,
+      moverEvalBefore: moverEvalPawns(m.evalBefore.lines[0], m.color),
+      moverEvalAfter: moverEvalPawns(m.evalAfter.lines[0], m.color),
       mateBefore: moverMateBefore,
       mateAfter: moverMateAfter,
       refutationLineSan: m.refutationLineSan,
+      bestLineUci: m.bestLineUci,
+      refutationLineUci: m.refutationLineUci,
       explanationStyle: settings.explanationStyle,
     });
 

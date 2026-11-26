@@ -9,6 +9,7 @@ import type {
 } from './types.js';
 import { lineToMoverWinPct } from './evalMath.js';
 import { applyEloReasonableAdjustment } from './eloReasonable.js';
+import { playOutReply } from './lineFacts.js';
 
 export type RoutineMoveContextKind =
   | 'recapture'
@@ -48,6 +49,13 @@ function getAttackerSquares(fen: string, targetSq: Square, attackerColor: Color)
     parts[1] = attackerColor;
     parts[3] = '-';
     const probe = new Chess(parts.join(' '));
+    // A side can't "move" onto its own piece: to count DEFENDERS, swap in an enemy dummy.
+    const occ = probe.get(targetSq);
+    if (occ && occ.color === attackerColor) {
+      if (occ.type === 'k') return [];
+      probe.remove(targetSq);
+      probe.put({ type: 'n', color: attackerColor === 'w' ? 'b' : 'w' }, targetSq);
+    }
     return probe
       .moves({ verbose: true })
       .filter((m) => m.to === targetSq)
@@ -141,7 +149,8 @@ export function detectRoutineMoveContext(params: {
       prevMoveUci.slice(2, 4) === toSq &&
       !hasFancyTactic
     ) {
-      const oppDefenders = getAttackerSquares(fenBefore, toSq, opp);
+      // Who can take back after the capture (a king can only recapture an unprotected piece).
+      const oppDefenders = getAttackerSquares(fenAfter, toSq, opp);
       const movedVal = movedPiece ? PIECE_VALUES[movedPiece.type] : 1;
       const capVal = PIECE_VALUES[capturedPiece.type];
       if (oppDefenders.length === 0 || capVal > movedVal + 1) {
@@ -261,6 +270,28 @@ export function classifyMove(input: ClassifyMoveInput): ClassificationOutput {
     const hasForcedStalemate = motifs.some((m) => m.motif === 'forced_stalemate');
     const hasOnlyMove = motifs.some((m) => m.motif === 'only_move');
     const missedM1 = motifs.some((m) => m.motif === 'missed_mate_in_1');
+    // Walking into mate in one (when it was avoidable) is a blunder whatever the evaluation.
+    const mateBeforeLine = evalBefore.lines[0];
+    const moverWasGettingMated =
+      typeof mateBeforeLine?.mate === 'number' && (mover === 'w' ? mateBeforeLine.mate < 0 : mateBeforeLine.mate > 0);
+    const allowsMateInOne =
+      !moverWasGettingMated && motifs.some((m) => m.motif === 'mate_in_1' && (m.mateIn ?? 0) < 0);
+
+    // Does the opponent's best reply actually win material? A move that drops material is a
+    // blunder/mistake, never a "miss" (missing a chance is not the same as giving material away).
+    const oppColor: Color = mover === 'w' ? 'b' : 'w';
+    const dropsMaterial = playOutReply(fenBefore, playedUci, evalAfter.lines[0]?.pv, oppColor, 6).net >= 2;
+
+    // An even trade that the opponent simply completes is never a "Great" find.
+    const isEvenTradeOffer = (() => {
+      const movedT = chessBefore.get(playedUci.slice(0, 2) as Square)?.type;
+      const capT = chessBefore.get(playedUci.slice(2, 4) as Square)?.type;
+      const reply = evalAfter.lines[0]?.pv?.[0];
+      if (!movedT || !capT || !reply) return false;
+      const val = (t: PieceSymbol) => PIECE_VALUES[t];
+      const sameValue = val(capT) === val(movedT) || (['n', 'b'].includes(capT) && ['n', 'b'].includes(movedT));
+      return sameValue && reply.slice(2, 4) === playedUci.slice(2, 4);
+    })();
 
     const secondLine = evalBefore.lines[1];
     const secondWinPct = secondLine ? lineToMoverWinPct(secondLine, mover) : winPctBefore - 5;
@@ -274,11 +305,16 @@ export function classifyMove(input: ClassifyMoveInput): ClassificationOutput {
       classic = 'brilliant';
     } else if (
       isBestMove &&
-      (hasForcedStalemate || (!routineCtx && (hasOnlyMove || gapToSecond >= 18) && winPctBefore <= 90))
+      (hasForcedStalemate || (!routineCtx && !isEvenTradeOffer && (hasOnlyMove || gapToSecond >= 18) && winPctBefore <= 90))
     ) {
       classic = 'great';
     } else if (isBestMove) {
       classic = 'best';
+    } else if (missedM1) {
+      // Missing a mate in one is always worth showing, even when the position stays winning.
+      classic = winPctAfter >= 78 ? 'miss' : 'blunder';
+    } else if (allowsMateInOne) {
+      classic = 'blunder';
     } else if (epLoss <= 0.02) {
       classic = 'excellent';
     } else if (epLoss <= 0.05) {
@@ -297,9 +333,9 @@ export function classifyMove(input: ClassifyMoveInput): ClassificationOutput {
           m.motif === 'missed_mate_in_1' ||
           m.motif === 'missed_mate_in_n'
       );
-      classic = hadBigAdvantage && missedTactic ? 'miss' : 'mistake';
+      classic = hadBigAdvantage && missedTactic && !dropsMaterial ? 'miss' : 'mistake';
     } else {
-      const missedWinStillWinningOrEqual = winPctBefore >= 78 && winPctAfter >= 48;
+      const missedWinStillWinningOrEqual = winPctBefore >= 78 && winPctAfter >= 48 && !dropsMaterial;
       const walkedIntoTacticNotHanging =
         !motifs.some((m) => m.motif === 'hanging_piece' || m.motif === 'mate_in_1' || m.motif === 'mate_in_n') &&
         motifs.some(
@@ -310,15 +346,10 @@ export function classifyMove(input: ClassifyMoveInput): ClassificationOutput {
             m.motif === 'allowed_discovered_attack'
         );
       const isStalemateBlunder = motifs.some((m) => m.motif === 'stalemate_blunder');
-      // Reserve "blunder" for classic line-of-fire piece drops / walking into mate / stalemate blunders;
-      // allowing a tactical fork/pin/skewer/discovered attack is graded as a "mistake" so new players aren't overly punished.
-      classic = isStalemateBlunder
-        ? 'blunder'
-        : missedWinStillWinningOrEqual
-        ? 'miss'
-        : walkedIntoTacticNotHanging
-        ? 'mistake'
-        : 'blunder';
+      // A >20% swing is a blunder whether it hangs a piece or walks into a fork/pin; leniency
+      // for lower ratings is applied separately by the Elo-reasonable mode.
+      void walkedIntoTacticNotHanging;
+      classic = isStalemateBlunder ? 'blunder' : missedWinStillWinningOrEqual ? 'miss' : 'blunder';
     }
   }
 
@@ -329,6 +360,7 @@ export function classifyMove(input: ClassifyMoveInput): ClassificationOutput {
     mover,
     fenBefore,
     fenAfter,
+    playedUci,
     evalBefore,
     evalAfter,
     epLoss,

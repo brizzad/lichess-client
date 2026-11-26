@@ -1,6 +1,31 @@
 import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import type { Color } from './types.js';
-import { materialBalance } from './motifs.js';
+import { isAttackerSafe, materialBalance } from './motifs.js';
+import { describeMaterialGain, playOutLine } from './lineFacts.js';
+
+/** Does `color` capture on one of `squares` within the next few plies of the line? */
+function laterCapturesOn(fen: string, uciMoves: string[], color: Color, squares: string[], plies = 4): boolean {
+  const sim = new Chess(fen);
+  for (const uci of uciMoves.slice(0, plies)) {
+    if (!uci || uci.length < 4) break;
+    let m;
+    try {
+      m = sim.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci.length > 4 ? (uci[4] as PieceSymbol) : undefined });
+    } catch {
+      break;
+    }
+    if (!m) break;
+    if (m.color === color && m.captured && squares.includes(m.to)) return true;
+  }
+  return false;
+}
+
+function nonPawnMaterial(chess: Chess): number {
+  let n = 0;
+  for (const row of chess.board()) for (const c of row) if (c && c.type !== 'p' && c.type !== 'k') n += PIECE_VALUE_LITE[c.type];
+  return n;
+}
+const PIECE_VALUE_LITE: Record<PieceSymbol, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 
 const PIECE_NAME: Record<PieceSymbol, string> = {
   p: 'pawn',
@@ -189,9 +214,12 @@ export function explainMoveSequence(
             if (cell.type === 'k') kingSq = [cf, cr];
           }
         }
+        const kingHome = kingSq && (turn === 'w' ? kingSq[1] <= 1 : kingSq[1] >= 6);
         if (
           pawnsOnFile >= 2 &&
           kingSq &&
+          kingHome &&
+          nonPawnMaterial(chess) >= 20 &&
           Math.abs(toFile - kingSq[0]) <= 1 &&
           Math.abs(toRank - kingSq[1]) <= 2
         ) {
@@ -232,8 +260,8 @@ export function explainMoveSequence(
       if (CENTER_SQUARES.has(move.to)) {
         sentences.push(
           isPlayersMove
-            ? `${move.san} stakes a strong claim in the center on ${move.to}, giving the ${pieceName} maximum scope and restricting the opponent.`
-            : `${threatLeadIn}${oppName} claims the center with ${move.san} on ${move.to}, giving their ${pieceName} strong scope and cramping your position.`
+            ? `${move.san} brings the ${pieceName} to the central square ${move.to}.`
+            : `${threatLeadIn}${oppName} brings the ${pieceName} to the central square ${move.to} (${move.san}).`
         );
       } else if (
         (move.piece === 'n' || move.piece === 'b') &&
@@ -242,41 +270,47 @@ export function explainMoveSequence(
       ) {
         sentences.push(
           isPlayersMove
-            ? `${move.san} develops the ${pieceName} off the back rank to an active square (${move.to}), improving piece coordination.`
-            : `${threatLeadIn}${oppName} develops the ${pieceName} to an active square (${move.to}) with ${move.san}, building pressure against your position.`
+            ? `${move.san} develops the ${pieceName} to ${move.to}.`
+            : `${threatLeadIn}${oppName} develops the ${pieceName} to ${move.to} with ${move.san}.`
         );
       } else if (move.piece === 'r') {
         sentences.push(
           isPlayersMove
-            ? `${move.san} activates the rook onto the ${move.to[0]}-file, increasing pressure along the file.`
-            : `${threatLeadIn}${oppName} activates the rook onto the ${move.to[0]}-file with ${move.san}, building dangerous pressure down the file.`
+            ? `${move.san} moves the rook to the ${move.to[0]}-file.`
+            : `${threatLeadIn}${oppName} moves the rook to the ${move.to[0]}-file with ${move.san}.`
         );
       } else if (move.piece === 'k') {
         sentences.push(
           isPlayersMove
-            ? `${move.san} repositions the king to ${move.to} for safety and better control.`
-            : `${threatLeadIn}${oppName} repositions the king to ${move.to} with ${move.san} for safety and control.`
+            ? `${move.san} steps the king to ${move.to}.`
+            : `${threatLeadIn}${oppName} steps the king to ${move.to} with ${move.san}.`
         );
       } else {
         sentences.push(
           isPlayersMove
-            ? `${move.san} improves the ${pieceName} to ${move.to}, keeping your position coordinated and hard to attack.`
-            : `${threatLeadIn}${oppName} moves the ${pieceName} to ${move.to} (${move.san}), tightening their grip and creating threats against your position.`
+            ? `${move.san} moves the ${pieceName} to ${move.to}.`
+            : `${threatLeadIn}${oppName} moves the ${pieceName} to ${move.to} (${move.san}).`
         );
       }
     }
 
     // 2. Follow-up threats (forks, attacks on valuable pieces, forced reply preview)
-    if (!isCheckmate) {
-      if (attackedTargets.length >= 2) {
+    // Only call it a fork/threat if the attacking piece can't simply be taken, and (for a fork)
+    // the line really goes on to win one of the attacked pieces.
+    const attackerSafe = isAttackerSafe(chess, move.to as Square, turn);
+    const forkCashesIn =
+      attackedTargets.length >= 2 &&
+      laterCapturesOn(fenAfter, uciMoves.slice(i + 1), turn, attackedTargets.map((t) => t.sq));
+    if (!isCheckmate && attackerSafe) {
+      if (attackedTargets.length >= 2 && forkCashesIn) {
         const t1 = `${PIECE_NAME[attackedTargets[0].piece]} on ${attackedTargets[0].sq}`;
         const t2 = `${PIECE_NAME[attackedTargets[1].piece]} on ${attackedTargets[1].sq}`;
         sentences.push(
           isPlayersMove
-            ? `This creates a double attack (fork) against the ${t1} and the ${t2} — they can't easily defend both!`
-            : `This forks your ${t1} and ${t2} — you can't easily save both!`
+            ? `This forks the ${t1} and the ${t2}; the opponent can't save both.`
+            : `This forks your ${t1} and ${t2}; you can't save both.`
         );
-      } else if (attackedTargets.length === 1 && PIECE_VALUE[attackedTargets[0].piece] >= 3) {
+      } else if (attackedTargets.length >= 1 && PIECE_VALUE[attackedTargets[0].piece] >= 3) {
         const t = attackedTargets[0];
         sentences.push(
           isPlayersMove
@@ -348,14 +382,17 @@ export function explainMoveSequence(
         : `${afterPlayedPrefix}${oppName} can punish with ${steps
             .map((s) => s.san)
             .join(' ')}, seizing the initiative and forcing you onto the defensive. Step through each move below to see why.`;
-  } else if (finalDelta >= 2) {
-    summary = `This ${steps.length}-ply sequence wins +${finalDelta} points of material through forcing play. Step through each move below to see why.`;
-  } else if (steps.length === 1) {
-    summary = `${steps[0].san} is the cleanest move here, keeping your pieces active and safe.`;
-  } else {
-    summary = `This ${steps.length}-ply sequence (${steps
+  } else if (finalDelta >= 1) {
+    const gain = describeMaterialGain(playOutLine(startFen, steps.map((s) => s.uci), povColor, steps.length));
+    summary = `This line wins ${gain ?? `${finalDelta} points of material`}. Step through each move below to see how.`;
+  } else if (kind === 'best' && finalDelta <= -1) {
+    summary = `This line gives up ${Math.abs(finalDelta)} point${Math.abs(finalDelta) === 1 ? '' : 's'} of material for a stronger position (${steps
       .map((s) => s.san)
-      .join(' ')}) keeps the initiative, improves piece activity, and maintains the strongest position.`;
+      .join(' ')}). Step through it to see what it gets in return.`;
+  } else if (steps.length === 1) {
+    summary = `${steps[0].san} is the engine's top choice here.`;
+  } else {
+    summary = `The engine's main line: ${steps.map((s) => s.san).join(' ')}. No material changes hands; the point is a better position.`;
   }
 
   return { kind, povColor, summary, steps };

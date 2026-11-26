@@ -19,6 +19,130 @@ import {
   type SkillKey,
 } from './playerProfile.js';
 import { detectRoutineMoveContext, type RoutineMoveContext } from './classifier.js';
+import { describeMaterialGain, formatLine, materialMatchesEval, playOutLine, playOutReply, pliesToShow, type LineOutcome } from './lineFacts.js';
+import type { Color } from './types.js';
+
+function isQueenTrade(fenBefore?: string, uci?: string): boolean {
+  if (!fenBefore || !uci) return false;
+  try {
+    const ch = new Chess(fenBefore);
+    return ch.get(uci.slice(0, 2) as Square)?.type === 'q' && ch.get(uci.slice(2, 4) as Square)?.type === 'q';
+  } catch {
+    return false;
+  }
+}
+
+function capFirst(s: string): string {
+  return s ? s[0].toUpperCase() + s.slice(1) : s;
+}
+
+/** Verified facts about the engine lines around a move; the coach may only claim these. */
+interface MoveFacts {
+  /** What the opponent comes out ahead by after the move + their best reply ("a knight"), or null. */
+  refGain: string | null;
+  refLine: string;
+  refOutcome: LineOutcome | null;
+  /** Same, looking much further ahead (for "loses a pawn in the long run"). */
+  deepRefGain: string | null;
+  deepRefLine: string;
+  /** What the played move itself nets for the mover ("a pawn"), or null. */
+  playedGain: string | null;
+  playedNet: number;
+  playedLine: string;
+  /** What the engine's best move nets, only when it is MORE than the played move nets. */
+  bestGain: string | null;
+  bestLine: string;
+  bestOutcome: LineOutcome | null;
+}
+
+function computeMoveFacts(input: {
+  fenBefore?: string;
+  fenAfter?: string;
+  uci?: string;
+  bestLineUci?: string[];
+  refutationLineUci?: string[];
+  /** Engine evals in pawns from the mover's point of view (null for mate). */
+  moverEvalBefore?: number | null;
+  moverEvalAfter?: number | null;
+  /** Value of the piece the opponent captured on the previous ply (mid-trade baseline). */
+  prevCapturedValue?: number;
+}): MoveFacts {
+  const facts: MoveFacts = {
+    refGain: null,
+    refLine: '',
+    refOutcome: null,
+    deepRefGain: null,
+    deepRefLine: '',
+    playedGain: null,
+    playedNet: 0,
+    playedLine: '',
+    bestGain: null,
+    bestLine: '',
+    bestOutcome: null,
+  };
+  const { fenBefore, fenAfter, uci, bestLineUci, refutationLineUci, moverEvalBefore, moverEvalAfter } = input;
+  const neg = (v: number | null | undefined) => (typeof v === 'number' ? -v : v);
+  // Mid-trade: taking back what the opponent just captured is not "winning" anything.
+  const tradeBase = input.prevCapturedValue ?? 0;
+  if (!fenBefore || !fenAfter || !uci) return facts;
+  const mover: Color = fenBefore.split(' ')[1] === 'b' ? 'b' : 'w';
+  const opp: Color = mover === 'w' ? 'b' : 'w';
+  const reply = refutationLineUci ?? [];
+  // The reply line is played from BEFORE our move, so a recapture never counts as a gain;
+  // the displayed line starts at the opponent's reply (skip our own move).
+  let ref = playOutReply(fenBefore, uci, reply, opp, 8);
+  const deep = playOutReply(fenBefore, uci, reply, opp, 12);
+  // When the short window understates the damage (a pawn now, a piece a few moves later),
+  // describe the longer line instead.
+  const MAX_LINE_PLIES = 8;
+  if (deep.net >= ref.net + 2 && materialMatchesEval(deep, neg(moverEvalAfter)) && pliesToShow(deep, 1) - 1 <= MAX_LINE_PLIES) ref = deep;
+  facts.refOutcome = ref;
+  facts.refGain =
+    materialMatchesEval(ref, neg(moverEvalAfter)) && pliesToShow(ref, 1) - 1 <= MAX_LINE_PLIES ? describeMaterialGain(ref) : null;
+  facts.refLine = formatLine(fenBefore, ref.plies, facts.refGain ? pliesToShow(ref, 1) : 2, 1);
+  facts.deepRefGain =
+    materialMatchesEval(deep, neg(moverEvalAfter)) && pliesToShow(deep, 1) - 1 <= MAX_LINE_PLIES ? describeMaterialGain(deep) : null;
+  facts.deepRefLine = formatLine(fenBefore, deep.plies, pliesToShow(deep, 1), 1);
+  const played = playOutReply(fenBefore, uci, reply, mover, 6);
+  const isCapture = (() => {
+    try {
+      return Boolean(new Chess(fenBefore).get(uci.slice(2, 4) as Square));
+    } catch {
+      return false;
+    }
+  })();
+  // Claims must be short enough to check at a glance, and a quiet move only "wins" material
+  // when the engine agrees it leaves a clear advantage (otherwise it is just the engine's line).
+  const MAX_CLAIM_PLIES = 7;
+  const playedReal =
+    materialMatchesEval(played, moverEvalAfter) &&
+    pliesToShow(played) <= MAX_CLAIM_PLIES &&
+    (isCapture ||
+      // A quiet move only "wins" material it directly threatens: the capture must come right
+      // after the opponent's reply, not four moves later in the engine's line.
+      ((typeof moverEvalAfter === 'number' ? moverEvalAfter >= 1.5 : true) && played.net >= 2 && played.firstGainIndex >= 0 && played.firstGainIndex <= 2));
+  const playedRealVsTrade = playedReal && played.net - tradeBase >= 1;
+  facts.playedNet = playedRealVsTrade ? played.net - tradeBase : Math.min(0, played.net - tradeBase);
+  facts.playedGain = playedRealVsTrade ? describeMaterialGain(played) : null;
+  facts.playedLine = formatLine(fenBefore, played.plies, pliesToShow(played), 0);
+  // If both moves capture on the same square, "X would have won the bishop" is misleading:
+  // the played move took it too. Then we only say which capture was stronger.
+  const sameTarget = Boolean(bestLineUci?.[0] && isCapture && bestLineUci[0].slice(2, 4) === uci.slice(2, 4));
+  if (bestLineUci && bestLineUci.length > 0 && bestLineUci[0] !== uci && !sameTarget) {
+    const o = playOutLine(fenBefore, bestLineUci, mover, 6);
+    facts.bestOutcome = o;
+    if (
+      o.net - tradeBase >= 1 &&
+      o.net - tradeBase - Math.max(0, facts.playedNet) >= 1 &&
+      materialMatchesEval(o, moverEvalBefore) &&
+      pliesToShow(o) <= MAX_CLAIM_PLIES
+    ) {
+      facts.bestGain = describeMaterialGain(o);
+      facts.bestLine = formatLine(fenBefore, o.plies, pliesToShow(o), 0);
+    }
+  }
+  return facts;
+}
 
 const PIECE_LABEL: Record<PieceSymbol, string> = {
   p: 'pawn',
@@ -30,6 +154,8 @@ const PIECE_LABEL: Record<PieceSymbol, string> = {
 };
 
 const CENTER_SQS = new Set(['d4', 'e4', 'd5', 'e5']);
+
+const PIECE_VALUE_BY_NAME: Record<string, number> = { pawn: 1, knight: 3, bishop: 3, rook: 5, queen: 9, king: 0 };
 
 /**
  * Deterministic Chess.com-style board action describer.
@@ -71,44 +197,49 @@ function describeMoveAction(
     if (moved.type === 'n' || moved.type === 'b') {
       const fromRank = fromSq[1];
       if ((moved.color === 'w' && fromRank === '1') || (moved.color === 'b' && fromRank === '8')) {
-        return `It develops the ${pName} to an active square on ${toSq}.`;
+        return `It develops the ${pName} to ${toSq}.`;
       }
     }
-    if (CENTER_SQS.has(toSq)) {
-      return `It fights for control of the center on ${toSq}.`;
-    }
     if (moved.type === 'p') {
-      const f = toSq[0];
+      const f = toSq.charCodeAt(0) - 97;
       const r = parseInt(toSq[1], 10);
+      const fwd = moved.color === 'w' ? 1 : -1;
+      // Squares this pawn now covers (pawns only ever control the two diagonal squares ahead).
+      const covered = [f - 1, f + 1]
+        .filter((cf) => cf >= 0 && cf <= 7 && r + fwd >= 1 && r + fwd <= 8)
+        .map((cf) => `${String.fromCharCode(97 + cf)}${r + fwd}`);
+      const centerCovered = covered.filter((sq) => CENTER_SQS.has(sq));
+      const promoRankDist = moved.color === 'w' ? 8 - r : r - 1;
+      if (promoRankDist <= 2) {
+        return `It pushes the pawn to ${toSq}, ${promoRankDist === 1 ? 'one step' : 'two steps'} from promoting.`;
+      }
+      if (CENTER_SQS.has(toSq)) {
+        return `It puts a pawn in the center on ${toSq}.`;
+      }
+      if (centerCovered.length > 0) {
+        return `It pushes the ${toSq[0]}-pawn to ${toSq}, adding control of ${centerCovered.join(' and ')}.`;
+      }
       if (
         (moved.color === 'w' && (toSq === 'g3' || toSq === 'b3')) ||
         (moved.color === 'b' && (toSq === 'g6' || toSq === 'b6'))
       ) {
-        return `It prepares a fianchetto diagonal and reinforces the king's side on ${toSq}.`;
+        const bishopSq = toSq[0] === 'g' ? (moved.color === 'w' ? 'g2' : 'g7') : moved.color === 'w' ? 'b2' : 'b7';
+        return `It opens the ${bishopSq} square for a fianchettoed bishop.`;
       }
-      if (
-        (moved.color === 'w' && (toSq === 'h3' || toSq === 'a3')) ||
-        (moved.color === 'b' && (toSq === 'h6' || toSq === 'a6'))
-      ) {
-        return `It pushes the wing pawn to ${toSq}, taking away key squares from enemy pieces.`;
-      }
-      if ((moved.color === 'w' && r >= 6) || (moved.color === 'b' && r <= 3)) {
-        return `It pushes the pawn deep into enemy territory on ${toSq}, creating promotion pressure.`;
-      }
-      if (f === 'd' || f === 'e' || f === 'c' || f === 'f') {
-        return `It advances the pawn to ${toSq}, contesting central squares.`;
-      }
-      return `It advances the pawn to ${toSq} to adjust the pawn structure.`;
+      return `It pushes the ${toSq[0]}-pawn to ${toSq}, covering ${covered.join(' and ')}.`;
+    }
+    if (CENTER_SQS.has(toSq)) {
+      return `It brings the ${pName} to the central square ${toSq}.`;
     }
     if (moved.type === 'r' || moved.type === 'q') {
       const r = parseInt(toSq[1], 10);
       if ((moved.color === 'w' && r >= 6) || (moved.color === 'b' && r <= 3)) {
-        return `It activates the ${pName} aggressively on ${toSq}.`;
+        return `It activates the ${pName} on ${toSq}, deep in the opponent's half.`;
       }
       return `It repositions the ${pName} to ${toSq}.`;
     }
     if (moved.type === 'k') {
-      return `It moves the king to ${toSq} for better safety and control.`;
+      return `It steps the king to ${toSq}.`;
     }
     return `It repositions the ${pName} to ${toSq}, keeping the pieces coordinated.`;
   } catch {
@@ -507,10 +638,20 @@ export interface CoachInput {
   prevMoveUci?: string;
   prevMoveWasCapture?: boolean;
   winPctBefore?: number;
+  /** Engine evals in pawns from the mover's point of view (null when it is a forced mate). */
+  moverEvalBefore?: number | null;
+  moverEvalAfter?: number | null;
+  /** Mover's win % after the move (used to describe how bad a mistake really is). */
+  winPctAfter?: number;
   /** Forced mate distance from mover's perspective before/after the move (+N = mover mates in N, -N = opponent mates in N) */
   mateBefore?: number | null;
   mateAfter?: number | null;
   refutationLineSan?: string[];
+  /** Piece type ('p','n',...) the opponent captured on the previous ply, if any. */
+  prevCapturedPiece?: string;
+  /** Full engine lines (UCI) used to verify every concrete claim the note makes. */
+  bestLineUci?: string[];
+  refutationLineUci?: string[];
   /** 'detailed' (default) or 'simple' (short beginner-friendly Chess.com style) */
   explanationStyle?: ExplanationStyle;
 }
@@ -663,8 +804,9 @@ function describeBestMoveBenefit(
     if (bestMoveSan === 'O-O' || bestMoveSan === 'O-O-O') {
       return ' — it tucks the king safely away and brings the rook into play';
     }
-    if (captured && PIECE_LABEL[captured.type]) {
-      return ` — it wins the ${PIECE_LABEL[captured.type]} on ${toSq}`;
+    if (captured) {
+      // Whether a capture actually wins material is decided by the verified line facts.
+      return '';
     }
     if (bestMoveSan?.includes('+')) {
       return ' — it seizes the initiative with check';
@@ -673,7 +815,7 @@ function describeBestMoveBenefit(
       (moved.type === 'n' || moved.type === 'b') &&
       ((moved.color === 'w' && fromSq[1] === '1') || (moved.color === 'b' && fromSq[1] === '8'))
     ) {
-      return ` — it develops the ${PIECE_LABEL[moved.type]} to an active square`;
+      return ` — it develops the ${PIECE_LABEL[moved.type]}`;
     }
     if (CENTER_SQUARES_COACH.has(toSq)) {
       return ' — it fights for control of the center';
@@ -707,12 +849,26 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     bestMoveUci,
     prevMoveUci,
     prevMoveWasCapture,
+    prevCapturedPiece,
     winPctBefore,
+    winPctAfter,
     mateBefore,
     mateAfter,
     refutationLineSan,
+    bestLineUci,
+    refutationLineUci,
     explanationStyle = 'detailed',
   } = input;
+  const facts = computeMoveFacts({
+    fenBefore,
+    fenAfter,
+    uci,
+    bestLineUci,
+    refutationLineUci,
+    moverEvalBefore: input.moverEvalBefore,
+    moverEvalAfter: input.moverEvalAfter,
+    prevCapturedValue: prevCapturedPiece ? PIECE_VALUE_BY_NAME[PIECE_LABEL[prevCapturedPiece as PieceSymbol]] ?? 0 : 0,
+  });
 
   const routineCtx: RoutineMoveContext | null =
     fenBefore && fenAfter && uci
@@ -730,9 +886,30 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
   const isSimple = explanationStyle === 'simple';
   const p = getPronouns(isUserMove, moverName, opponentName, isOpponentUser);
   const headline = HEADLINES[classificationEffective];
-  const clockSuffix = buildClockAdviceSuffix(clockInfo, san, speed, p, isUserMove);
+  const allowsMate = typeof mateAfter === 'number' && mateAfter < 0;
+  const isBadMove = ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(classificationEffective);
+  const praisesClock = ['smart_premove', 'clock_as_weapon', 'fast_precision', 'clutch_time_trouble'].includes(
+    clockInfo?.usageTag ?? ''
+  );
+  // Never praise how fast a move was played when the move itself was bad or allowed mate.
+  const missedQuickerMate = mateBefore === 1 && !san.includes('#');
+  const clockSuffix =
+    praisesClock && (allowsMate || isBadMove || missedQuickerMate) ? '' : buildClockAdviceSuffix(clockInfo, san, speed, p, isUserMove);
   const actionDesc = isSimple ? null : describeMoveAction(fenBefore, fenAfter, uci, san);
   const topThreatSan = refutationLineSan?.[0];
+  const takerOf = (sq?: string): string | null => {
+    const plies = facts.refOutcome?.plies ?? [];
+    const idx = plies.findIndex((pl, i) => i > 0 && pl.captured && pl.uci.slice(2, 4) === sq);
+    if (idx < 0 || !fenBefore) return null;
+    // Number the move as it appears in the game, including any lead-in moves of the reply.
+    return idx > 3
+      ? `${formatLine(fenBefore, plies, 3, 1)} … ${formatLine(fenBefore, plies, idx + 1, idx)}`
+      : formatLine(fenBefore, plies, idx + 1, 1);
+  };
+  // Capitalize pronouns ("you", "the opponent") but never a username.
+  const OppSubj = /^(you|your |the )/.test(p.oppSubj) ? capFirst(p.oppSubj) : p.oppSubj;
+  // "Nxc5 would have won a pawn instead (14...Nxc5 15.Bxc5)": only when the line proves it.
+  const bestWinsText = facts.bestGain ? `${bestMoveSan} would have won ${facts.bestGain} (${facts.bestLine})` : '';
 
   if (wasForgivenByElo) {
     const missedMate = motifs.find((m) => m.motif === 'missed_mate_in_n');
@@ -745,18 +922,31 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
       const leftStr = formatClockSec(clockInfo.clockAfterSec);
       return {
         headline: clockInfo.isFastTimeControl ? 'Practical Bullet Move' : 'Practical Time-Trouble Move',
-        explanation: `With ${leftStr} left, ${isUserMove ? 'your' : p.Poss} move ${san} is practical and safe under clock pressure. (Bonus: ${bestMoveSan} was the deeper engine idea if you want to click Explain Best Move.)`,
+        explanation: `With ${leftStr} left, ${san} is a practical, safe choice under clock pressure. Bonus tip: ${
+          facts.bestGain ? `${bestMoveSan} would have won ${facts.bestGain} (${facts.bestLine})` : `${bestMoveSan} was a bit stronger`
+        }.`,
       };
     }
     if (missedMate && missedMate.mateIn) {
       return {
         headline: 'Solid Move (Hidden Mate)',
-        explanation: `${p.Poss} move ${san} is totally fine for ${effectiveElo} Elo — ${p.kept} ${p.poss} pieces safe. (Bonus tip: there was a hidden Mate in ${missedMate.mateIn} starting with ${bestMoveSan}!)` + clockSuffix,
+        explanation: `${san} is reasonable at ${effectiveElo} Elo. Bonus tip: there was a hidden mate in ${missedMate.mateIn} starting with ${bestMoveSan}!` + clockSuffix,
       };
     }
+    const deniesCastlingF = motifs.find((m) => m.motif === 'denies_castling');
+    const why = facts.bestGain
+      ? `${bestMoveSan} would have won ${facts.bestGain} (${facts.bestLine})`
+      : facts.deepRefGain && !facts.refGain
+      ? `this gives up ${facts.deepRefGain} in the long run (${facts.deepRefLine}); ${bestMoveSan} avoided that`
+      : `${bestMoveSan} was the stronger idea`;
+    const lead = deniesCastlingF
+      ? `${san} ${isQueenTrade(fenBefore, uci) ? 'trades queens and ' : ''}forces ${deniesCastlingF.targetPiece}, so ${p.oppPoss} king can no longer castle — a reasonable practical choice at ${effectiveElo} Elo.`
+      : facts.refGain
+      ? `${san} is reasonable at ${effectiveElo} Elo, though it gives up ${facts.refGain}.`
+      : `${san} is reasonable at ${effectiveElo} Elo — ${p.kept} ${p.poss} pieces safe.`;
     return {
-      headline,
-      explanation: `${p.Poss} move ${san} is totally fine for ${effectiveElo} Elo — ${p.kept} ${p.poss} pieces safe. (Bonus tip: the engine preferred a deeper line starting with ${bestMoveSan}.)` + clockSuffix,
+      headline: deniesCastlingF ? `${headline} (No More Castling)` : headline,
+      explanation: `${lead} Bonus tip: ${why}.` + clockSuffix,
     };
   }
 
@@ -773,7 +963,9 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
   const winsExchange = motifs.find((m) => m.motif === 'wins_exchange');
   const preventsMate = motifs.find((m) => m.motif === 'prevents_mate');
   const discCheck = motifs.find((m) => m.motif === 'discovered_check');
-  const bestBenefit = describeBestMoveBenefit(fenBefore, bestMoveUci, bestMoveSan);
+  const bestBenefit = facts.bestGain
+    ? ` — it wins ${facts.bestGain} (${facts.bestLine})`
+    : describeBestMoveBenefit(fenBefore, bestMoveUci, bestMoveSan);
   const discAttack = motifs.find((m) => m.motif === 'discovered_attack');
   const missedFork = motifs.find((m) => m.motif === 'missed_fork');
   const missedPin = motifs.find((m) => m.motif === 'missed_pin');
@@ -839,9 +1031,19 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
         explanation: `${san} walks straight into checkmate on the next move! ${bestMoveSan} was needed to defend.${clockSuffix}`,
       };
     }
+    const alreadyLost = typeof winPctBefore === 'number' && winPctBefore < 5;
+    const wasBest = Boolean(uci && bestMoveUci && uci === bestMoveUci);
+    if (wasBest) {
+      return {
+        headline: `Best Try (Mate in ${mIn})`,
+        explanation: `${san} was the most stubborn defense, but there is no escape: ${p.oppSubj} ${p.oppSubj === 'you' ? 'have' : 'has'} a forced mate in ${mIn}.${clockSuffix}`,
+      };
+    }
     return {
       headline: `Allows Forced Mate (M${mIn})`,
-      explanation: `${san} allows ${p.oppSubj} to force checkmate in ${mIn} moves. ${bestMoveSan} held the position together.${clockSuffix}`,
+      explanation: alreadyLost
+        ? `${san} allows a forced mate in ${mIn}. The position was already lost, but ${bestMoveSan} would have lasted longer.${clockSuffix}`
+        : `${san} allows ${p.oppSubj} to force checkmate in ${mIn} moves. ${bestMoveSan} held the position together.${clockSuffix}`,
     };
   }
 
@@ -862,6 +1064,23 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     };
   }
 
+  if (typeof mateAfter === 'number' && mateAfter < 0 && typeof mateBefore === 'number' && mateBefore < 0) {
+    // Each move naturally brings the mate one step closer; only a bigger drop "speeds it up".
+    const wasBestDefense = Boolean(uci && bestMoveUci && uci === bestMoveUci) || Math.abs(mateAfter) >= Math.abs(mateBefore) - 1;
+    if (classificationEffective === 'forced') {
+      return {
+        headline: HEADLINES.forced,
+        explanation: `${san} is the only legal move; mate in ${Math.abs(mateAfter)} follows.${clockSuffix}`,
+      };
+    }
+    return {
+      headline: wasBestDefense ? 'Best Defense' : headline,
+      explanation: wasBestDefense
+        ? `${san} is the most stubborn defense, but the mate can't be stopped (mate in ${Math.abs(mateAfter)}).${clockSuffix}`
+        : `${san} speeds up the end: ${p.oppSubj} now ${p.oppSubj === 'you' ? 'have' : 'has'} mate in ${Math.abs(mateAfter)}. ${bestMoveSan} would have lasted longer.${clockSuffix}`,
+    };
+  }
+
   if (typeof mateAfter === 'number' && mateAfter > 0) {
     const newlyForced = mateBefore == null || mateBefore <= 0;
     if (mateAfter === 1) {
@@ -870,6 +1089,15 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
         explanation: newlyForced
           ? `${san} sets up an unstoppable checkmate on the very next move!${clockSuffix}`
           : `${san} closes the mating net — checkmate is unstoppable next move!${clockSuffix}`,
+      };
+    }
+    if (mateAfter >= 6) {
+      // A long engine mate is usually just a won position being converted, not an "attack".
+      return {
+        headline: newlyForced ? `Winning (Mate in ${mateAfter})` : headline,
+        explanation: `${san}${facts.playedGain && !facts.playedGain.includes('new queen') ? ` wins ${facts.playedGain} and` : ''} ${
+          newlyForced ? 'leaves no defense' : 'keeps the win on track'
+        }: the engine sees a forced mate in ${mateAfter}.${clockSuffix}`,
       };
     }
     return {
@@ -912,12 +1140,18 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
       headline,
       explanation:
         (sac
-          ? `${san} is a brilliant move!! ${p.Subj} sacrificed a ${sac.piece} for a decisive tactical advantage. Click Explain Best Move to see why it works.`
+          ? `${san} is a brilliant move!! ${p.Subj} ${p.subj === 'you' ? 'give' : 'gives'} up the ${sac.piece}, and the engine confirms it works. Click Explain Best Move to see why.`
           : `${san} is a brilliant move!! ${p.Subj} found a rare tactical resource.`) + clockSuffix,
     };
   }
   if (classificationEffective === 'great') {
     const isDefensiveSave = typeof winPctBefore === 'number' && winPctBefore < 45;
+    if (facts.playedGain && facts.playedNet >= 1) {
+      return {
+        headline,
+        explanation: `${san} is the only good move here, and it wins ${facts.playedGain} (${facts.playedLine}).${clockSuffix}`,
+      };
+    }
     return {
       headline,
       explanation: isDefensiveSave
@@ -927,16 +1161,45 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
   }
 
   // Context-aware phrasing for routine recaptures, check escapes, simple retreats, and obvious free captures
+  // When the opponent still wins material by force, no "safe"/"level" routine phrasing.
+  const stillLosesMaterial = (facts.refOutcome?.net ?? 0) >= 2;
   if (
     routineCtx &&
+    !stillLosesMaterial &&
     (classificationEffective === 'best' ||
       classificationEffective === 'excellent' ||
       classificationEffective === 'good')
   ) {
+    if (routineCtx.kind === 'recapture' && uci && uci.length === 5) {
+      return {
+        headline: 'Recapture and Promote',
+        explanation: `${san} takes back on ${routineCtx.targetSquare} and promotes at the same time.${clockSuffix}`,
+      };
+    }
     if (routineCtx.kind === 'recapture') {
       const capLabel = routineCtx.capturedPieceName ?? 'piece';
       const sq = routineCtx.targetSquare ?? '';
+      const capVal = routineCtx.capturedPieceName ? PIECE_VALUE_BY_NAME[routineCtx.capturedPieceName] ?? 0 : 0;
+      const prevVal = prevCapturedPiece ? PIECE_VALUE_BY_NAME[PIECE_LABEL[prevCapturedPiece as PieceSymbol]] ?? 0 : 0;
+      if (prevCapturedPiece && capVal - prevVal >= 2 && facts.playedNet >= capVal - prevVal - 1) {
+        const prevName = PIECE_LABEL[prevCapturedPiece as PieceSymbol];
+        return {
+          headline: 'Wins Material',
+          explanation: `${san} takes the ${capLabel} on ${sq}. ${p.oppSubj === 'you' ? 'Your' : `${capFirst(p.oppSubj)}'s`} capture only won a ${prevName}, so this trade nets ${p.subj === 'you' ? 'you' : p.subj} ${capLabel === 'queen' ? 'the queen' : `a ${capLabel}`} for a ${prevName}.${clockSuffix}`,
+        };
+      }
       const variant = (sq.charCodeAt(0) + (sq.charCodeAt(1) || 0)) % 3;
+      // Only call it an even trade when the pieces really were of equal value.
+      const evenTrade = !prevCapturedPiece || Math.abs(capVal - prevVal) <= 0;
+      if (!evenTrade) {
+        const tradesContinue = facts.refOutcome?.plies[1]?.captured && facts.refOutcome.plies[1].uci.slice(2, 4) === sq;
+        return {
+          headline: 'Recapture',
+          explanation: tradesContinue
+            ? `${san} continues the exchanges on ${sq}.${clockSuffix}`
+            : `${san} takes back on ${sq}, capturing the ${capLabel}.${clockSuffix}`,
+        };
+      }
       const simpleLines = [
         `${san} is a natural recapture on ${sq}.`,
         `${san} completes the trade on ${sq}.`,
@@ -960,6 +1223,12 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
           explanation: `${san} gets out of check cleanly by removing the attacking ${routineCtx.capturedPieceName} on ${sq}.${clockSuffix}`,
         };
       }
+      if (routineCtx.pieceName === 'king' && typeof mateAfter === 'number' && mateAfter < 0) {
+        return {
+          headline: 'Check Evasion',
+          explanation: `${san} gets out of check, but the mating net is closing (mate in ${Math.abs(mateAfter)}).${clockSuffix}`,
+        };
+      }
       if (routineCtx.pieceName === 'king') {
         return {
           headline: 'Safe King Escape',
@@ -971,12 +1240,14 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
         explanation: `${san} cleanly blocks the check on ${sq}.${clockSuffix}`,
       };
     }
-    if (routineCtx.kind === 'obvious_free_capture') {
+    if (routineCtx.kind === 'obvious_free_capture' && facts.playedNet >= 1) {
       const capLabel = routineCtx.capturedPieceName ?? 'piece';
       const sq = routineCtx.targetSquare ?? '';
       return {
         headline: 'Wins Free Material',
-        explanation: `${p.Subj} spotted the blunder and won the undefended ${capLabel} on ${sq} with ${san}.${clockSuffix}`,
+        explanation: `${p.Subj} spotted the blunder and won ${facts.playedGain ?? `the ${capLabel}`} with ${san}${
+          facts.playedLine && facts.playedLine.split(' ').length > 1 ? ` (${facts.playedLine})` : ''
+        }.${clockSuffix}`,
       };
     }
     if (routineCtx.kind === 'simple_retreat') {
@@ -1008,8 +1279,8 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
   }
   if (threwWinToDraw && isNegativeMove) {
     return {
-      headline: 'Threw Away Win (Allows Draw)',
-      explanation: `${san} lets a winning position slip into a draw (0.00)! ${bestMoveSan} kept the winning advantage${bestBenefit}.${clockSuffix}`,
+      headline: 'Threw Away the Win',
+      explanation: `${san} lets a winning position slip: the engine now rates it dead level (0.00). ${bestMoveSan} kept the winning advantage${bestBenefit}.${clockSuffix}`,
     };
   }
   if (missedStalemate && isNegativeMove) {
@@ -1045,7 +1316,7 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
       headline: `${headline} (Allows Fork!)`,
       explanation: `${san} is a ${classificationEffective}. It walks into a fork${
         ref0 ? ` — ${p.oppSubj} can play ${ref0}` : ''
-      }, attacking ${allowedFork.targetPiece} at once! ${bestMoveSan} avoided it.${clockSuffix}`,
+      }, attacking ${allowedFork.targetPiece} at once${facts.refGain ? ` and winning ${facts.refGain}` : ''}. ${bestMoveSan} avoided it.${clockSuffix}`,
     };
   }
   if (isNegativeMove && allowedSkewer) {
@@ -1070,9 +1341,9 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     const ref0 = refutationLineSan?.[0];
     return {
       headline: `${headline} (Allows Pin)`,
-      explanation: `${san} is a ${classificationEffective}. It lets ${p.oppSubj} pin ${allowedPin.targetPiece}${
+      explanation: `${san} is a ${classificationEffective}. It lets ${p.oppSubj} pin the ${allowedPin.targetPiece}${
         ref0 ? ` with ${ref0}` : ''
-      }. ${bestMoveSan} was better.${clockSuffix}`,
+      }${facts.refGain ? `, winning ${facts.refGain} (${facts.refLine})` : ''}. ${bestMoveSan} was stronger.${clockSuffix}`,
     };
   }
   if (isNegativeMove && allowedPromo) {
@@ -1087,13 +1358,15 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
   if (isNegativeMove && hanging) {
     return {
       headline: `${headline} (Hanging Piece)`,
-      explanation: `${san} is a ${classificationEffective}. It leaves ${p.poss} ${hanging.piece} on ${hanging.square} undefended and allows ${p.oppSubj} to capture it. A better move was ${bestMoveSan}.${clockSuffix}`,
+      explanation: `${san} is a ${classificationEffective}. It leaves ${p.poss} ${hanging.piece} on ${hanging.square} en prise${
+        takerOf(hanging.square) ? ` — ${takerOf(hanging.square)} wins it` : ''
+      }. ${bestMoveSan} was stronger${bestBenefit}.${clockSuffix}`,
     };
   }
   if (isNegativeMove && missedFork) {
     return {
       headline: `${headline} (Missed Fork!)`,
-      explanation: `${san} is a ${classificationEffective}. ${p.Subj} missed a strong fork with ${bestMoveSan}, attacking ${missedFork.targetPiece} at the same time!${clockSuffix}`,
+      explanation: `${san} is a ${classificationEffective}. ${p.Subj} missed a fork with ${bestMoveSan}, attacking ${missedFork.targetPiece} at the same time${facts.bestGain ? ` and winning ${facts.bestGain} (${facts.bestLine})` : ''}.${clockSuffix}`,
     };
   }
   if (isNegativeMove && missedSkewer) {
@@ -1123,7 +1396,7 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
   if (isNegativeMove && missedFree) {
     return {
       headline: `${headline} (Free Piece)`,
-      explanation: `${san} is a ${classificationEffective}. ${p.oppSubj === 'you' ? 'You' : p.oppSubj} left a ${missedFree.targetPiece} on ${missedFree.targetSquare} hanging — ${p.subj} could have won it for free with ${bestMoveSan}.${clockSuffix}`,
+      explanation: `${san} is a ${classificationEffective}. The ${missedFree.targetPiece} on ${missedFree.targetSquare} was en prise — ${bestMoveSan} would have won it.${clockSuffix}`,
     };
   }
   if (
@@ -1138,6 +1411,12 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     };
   }
 
+  if (preventsMate && !isNegativeMove && typeof winPctAfter === 'number' && winPctAfter < 15) {
+    return {
+      headline: 'Stops Mate',
+      explanation: `${san} stops the forced mate for now, but the position is still lost.${clockSuffix}`,
+    };
+  }
   if (preventsMate && !isNegativeMove) {
     return {
       headline: 'Clutch Defense! (Stops Mate)',
@@ -1147,13 +1426,27 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
   if (doubleCheck && (classificationEffective === 'best' || classificationEffective === 'excellent' || classificationEffective === 'good')) {
     return {
       headline: `${headline} (Double Check!!)`,
-      explanation: `${p.Subj} unleashed a devastating double check with ${san} — only a king move can answer!${clockSuffix}`,
+      explanation: `${san} is a double check: two pieces give check at once, so only a king move can answer.${clockSuffix}`,
+    };
+  }
+  const wonMaterialByCapture =
+    facts.playedNet >= 2 && facts.playedGain && Boolean(fenBefore && uci && new Chess(fenBefore).get(uci.slice(2, 4) as Square));
+  if (
+    wonMaterialByCapture &&
+    !fork &&
+    (classificationEffective === 'best' || classificationEffective === 'excellent' || classificationEffective === 'good')
+  ) {
+    return {
+      headline,
+      explanation: facts.playedGain?.includes('new queen')
+        ? `${san} wins material and clears the way to promote (${facts.playedLine}).${clockSuffix}`
+        : `${san} wins ${facts.playedGain} (${facts.playedLine}).${clockSuffix}`,
     };
   }
   if (discCheck && (classificationEffective === 'best' || classificationEffective === 'excellent' || classificationEffective === 'good')) {
     return {
       headline: `${headline} (Discovered Check!)`,
-      explanation: `${p.Subj} played ${san}, unleashing a dangerous discovered check with the ${discCheck.piece}!${clockSuffix}`,
+      explanation: `${san} is a discovered check: moving it uncovers a check from the ${discCheck.piece}.${clockSuffix}`,
     };
   }
   if (discAttack && (classificationEffective === 'best' || classificationEffective === 'excellent' || classificationEffective === 'good')) {
@@ -1165,7 +1458,7 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
   if (fork && (classificationEffective === 'best' || classificationEffective === 'excellent' || classificationEffective === 'good')) {
     return {
       headline: `${headline} (Fork!)`,
-      explanation: `${p.Subj} played ${san}, creating a strong fork attacking the ${fork.targetPiece}.${clockSuffix}`,
+      explanation: `${p.Subj} played ${san}, forking the ${fork.targetPiece}${facts.playedGain ? ` and winning ${facts.playedGain} (${facts.playedLine})` : ''}.${clockSuffix}`,
     };
   }
   if (pin && (classificationEffective === 'best' || classificationEffective === 'excellent' || classificationEffective === 'good')) {
@@ -1183,7 +1476,10 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
   if (winsExchange && (classificationEffective === 'best' || classificationEffective === 'excellent' || classificationEffective === 'good')) {
     return {
       headline: `${headline} (Wins the Exchange!)`,
-      explanation: `${p.Subj} played ${san}, winning the exchange (rook for ${winsExchange.piece}) on ${winsExchange.square}!${clockSuffix}`,
+      explanation:
+        facts.playedGain && facts.playedGain !== 'the exchange'
+          ? `${san} wins ${facts.playedGain} (${facts.playedLine}).${clockSuffix}`
+          : `${san} wins the exchange: a rook for ${p.poss} ${winsExchange.piece}.${clockSuffix}`,
     };
   }
   if (promo) {
@@ -1245,7 +1541,26 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     classificationEffective === 'excellent' ||
     classificationEffective === 'good';
 
-  if (isPositiveMove) {
+  const deniesCastling = motifs.find((m) => m.motif === 'denies_castling');
+  // In a decided game (one side up 4+), structural niceties are noise; describe the move plainly.
+  const decided = typeof winPctAfter === 'number' && (winPctAfter >= 95 || winPctAfter <= 5);
+  if (isPositiveMove && facts.playedGain && facts.playedNet >= 1) {
+    return {
+      headline,
+      explanation: facts.playedGain.includes('new queen')
+        ? `${san} clears the way to promote (${facts.playedLine}).${clockSuffix}`
+        : `${san} wins ${facts.playedGain} (${facts.playedLine}).${clockSuffix}`,
+    };
+  }
+  const isCaptureMove = Boolean(fenBefore && uci && new Chess(fenBefore).get(uci.slice(2, 4) as Square));
+  if (isPositiveMove && !decided) {
+    if (deniesCastling) {
+      const trade = isQueenTrade(fenBefore, uci) ? 'trades queens and ' : '';
+      return {
+        headline: `${headline} (No More Castling)`,
+        explanation: `${san} ${trade}forces ${deniesCastling.targetPiece}: ${p.oppPoss} king has to move, so it can no longer castle and stays stuck in the center.${clockSuffix}`,
+      };
+    }
     if (defensivePawnWall) {
       return {
         headline: `${headline} (Protective Pawn Wall)`,
@@ -1255,7 +1570,7 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     if (doubledPawns && isolatedPawn) {
       return {
         headline: `${headline} (Damaged Pawn Structure!)`,
-        explanation: `${p.Subj} played ${san}, forcing both doubled and isolated pawns on ${p.oppSubj} — creating permanent long-term targets!${clockSuffix}`,
+        explanation: `${san} leaves ${p.oppSubj} with doubled and isolated pawns — long-term weaknesses.${clockSuffix}`,
       };
     }
     if (doubledPawns) {
@@ -1267,25 +1582,25 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     if (isolatedPawn) {
       return {
         headline: `${headline} (Created Isolated Pawn)`,
-        explanation: `${san} saddles ${p.oppSubj} with an isolated pawn that can't be defended by neighboring pawns — a great positional target!${clockSuffix}`,
+        explanation: `${san} leaves ${p.oppSubj} with an isolated pawn, which no other pawn can protect.${clockSuffix}`,
       };
     }
     if (bishopPair) {
       return {
         headline: `${headline} (Won Bishop Pair)`,
-        explanation: `${p.Subj} secured the bishop pair advantage with ${san}, giving long-term control over both light and dark squares.${clockSuffix}`,
+        explanation: `${san} leaves ${p.subj === 'you' ? 'you' : p.subj} with the bishop pair against ${p.oppPoss} single bishop — an edge that grows as the board opens up.${clockSuffix}`,
       };
     }
-    if (rook7th) {
+    if (rook7th && !isCaptureMove) {
       return {
         headline: `${headline} (Rook on the 7th!)`,
-        explanation: `${san} invades the 7th rank on ${rook7th.square}, tying down ${p.oppPoss} king and attacking pawns from behind.${clockSuffix}`,
+        explanation: `${san} puts the rook on ${p.oppPoss} second rank (${rook7th.square}), where it attacks pawns from behind.${clockSuffix}`,
       };
     }
     if (connectedPassed) {
       return {
         headline: `${headline} (Connected Passed Pawns!)`,
-        explanation: `${san} creates or pushes connected passed pawns on ${connectedPassed.square} — one of the strongest winning assets in chess!${clockSuffix}`,
+        explanation: `${san} pushes a connected passed pawn to ${connectedPassed.square}; two passed pawns side by side are very hard to stop.${clockSuffix}`,
       };
     }
     if (opposition) {
@@ -1297,85 +1612,87 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
     if (doubledRooks) {
       return {
         headline: `${headline} (Doubled Rooks Battery)`,
-        explanation: `${san} doubles the rooks on the ${doubledRooks.square?.[0]}-file, building overwhelming pressure along the file.${clockSuffix}`,
+        explanation: `${san} doubles the rooks on the ${doubledRooks.square?.[0]}-file.${clockSuffix}`,
       };
     }
-    if (qbBattery) {
+    if (qbBattery && !isCaptureMove) {
       return {
         headline: `${headline} (Queen-Bishop Battery)`,
-        explanation: `${san} aligns a dangerous Queen and Bishop battery along the diagonal!${clockSuffix}`,
+        explanation: `${san} lines up queen and bishop on the same diagonal, aimed at ${
+          qbBattery.targetPiece === 'the king' ? `${p.oppPoss} king` : qbBattery.targetPiece ?? `${p.oppPoss} position`
+        }.${clockSuffix}`,
       };
     }
     if (blockade) {
       return {
         headline: `${headline} (Blockade!)`,
-        explanation: `${san} establishes a textbook blockade on ${blockade.square}, stopping ${p.oppPoss} weak pawn on ${blockade.targetSquare} dead in its tracks.${clockSuffix}`,
+        explanation: `${san} blockades ${p.oppPoss} passed pawn on ${blockade.targetSquare}, parking a piece on ${blockade.square} right in front of it.${clockSuffix}`,
       };
     }
     if (simplification) {
       return {
         headline: `${headline} (Smart Simplification)`,
-        explanation: `${san} trades down pieces while ahead in material — clean technique to convert the advantage without counterplay.${clockSuffix}`,
+        explanation: `${san} trades pieces while ahead in material — the fewer pieces left, the easier the extra material counts.${clockSuffix}`,
       };
     }
     if (passedPawn) {
       return {
         headline: `${headline} (Passed Pawn)`,
-        explanation: `${san} advances a dangerous passed pawn to ${passedPawn.square} with no enemy pawns left to stop it!${clockSuffix}`,
+        explanation: `${san} pushes a passed pawn to ${passedPawn.square}: no enemy pawn can block or capture it.${clockSuffix}`,
       };
     }
-    if (outpost) {
+    if (outpost && !isCaptureMove) {
       return {
         headline: `${headline} (Knight Outpost)`,
-        explanation: `${san} plants the knight on a strong central outpost on ${outpost.square}, supported by a pawn and dominating the board.${clockSuffix}`,
+        explanation: `${san} puts the knight on an outpost on ${outpost.square}: it is protected by a pawn and no enemy pawn can chase it away.${clockSuffix}`,
       };
     }
-    if (connectedRooks) {
+    if (connectedRooks && !isCaptureMove) {
       return {
         headline: `${headline} (Connected Rooks)`,
         explanation: `${san} completes development and connects ${p.poss} rooks on the back rank so they defend each other.${clockSuffix}`,
       };
     }
-    if (fianchetto) {
+    if (fianchetto && !isCaptureMove) {
       return {
         headline: `${headline} (Fianchetto)`,
-        explanation: `${san} fianchettoes the bishop onto ${fianchetto.square}, controlling the long diagonal while guarding the king.${clockSuffix}`,
+        explanation: `${san} fianchettoes the bishop onto ${fianchetto.square}, where it controls the long diagonal.${clockSuffix}`,
       };
     }
-    if (kingActive) {
+    if (kingActive && !isCaptureMove) {
       return {
         headline: `${headline} (Active Endgame King)`,
-        explanation: `${san} marches ${p.poss} king toward the center (${kingActive.square}) — in the endgame, the king becomes a powerful fighting piece!${clockSuffix}`,
+        explanation: `${san} brings ${p.poss} king forward to ${kingActive.square} — in the endgame the king is a fighting piece.${clockSuffix}`,
       };
     }
     if (pawnBreak) {
       return {
         headline: `${headline} (Pawn Break)`,
-        explanation: `${san} launches a timely pawn break on ${pawnBreak.square} to challenge ${p.oppPoss} pawn structure and open lines.${clockSuffix}`,
+        explanation: `${san} is a pawn break: it challenges ${p.oppPoss} pawns from ${pawnBreak.square} to open lines.${clockSuffix}`,
       };
     }
-    if (luft) {
+    if (luft && !isCaptureMove) {
       return {
         headline: `${headline} (Prophylactic Luft)`,
         explanation: `${san} creates a safe escape square ("luft") for ${p.poss} king, neutralizing future back-rank checkmate threats.${clockSuffix}`,
       };
     }
-    if (openFile) {
+    if (openFile && !isCaptureMove) {
       return {
         headline: `${headline} (Open File)`,
-        explanation: `${san} seizes control of the open ${openFile.square?.[0]}-file with the rook, activating it immediately.${clockSuffix}`,
+        explanation: `${san} puts the rook on the open ${openFile.square?.[0]}-file.${clockSuffix}`,
       };
     }
-    if (centralized) {
+    if (centralized && !isCaptureMove) {
       return {
         headline: `${headline} (Centralized Piece)`,
-        explanation: `${san} centralizes the piece onto ${centralized.square}, maximizing its scope across the entire board.${clockSuffix}`,
+        explanation: `${san} brings the piece to the central square ${centralized.square}, where it controls more of the board and can't be chased away right now.${clockSuffix}`,
       };
     }
-    if (spaceGain) {
+    if (spaceGain && !isCaptureMove) {
       return {
         headline: `${headline} (Space Advantage)`,
-        explanation: `${san} claims valuable space on ${spaceGain.square}, cramping ${p.oppPoss} pieces.${clockSuffix}`,
+        explanation: `${san} gains space on ${spaceGain.square}, taking squares away from ${p.oppPoss} pieces.${clockSuffix}`,
       };
     }
     if (castled) {
@@ -1384,6 +1701,24 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
         explanation: `${san} tucks ${p.poss} king safely away while bringing the rook into the game.${clockSuffix}`,
       };
     }
+  }
+
+  if (isPositiveMove && stillLosesMaterial && facts.refGain && typeof winPctAfter === 'number' && winPctAfter >= 60) {
+    return {
+      headline,
+      explanation: `${san} gives back ${facts.refGain} (${facts.refLine}), but ${p.subj === 'you' ? 'you stay' : `${p.subj} stays`} clearly ahead.${clockSuffix}`,
+    };
+  }
+  if (isPositiveMove && stillLosesMaterial && facts.refGain) {
+    const lostAnyway = typeof winPctBefore === 'number' && winPctBefore < 15;
+    return {
+      headline,
+      explanation: facts.refGain.includes('new queen')
+        ? `${san} lets ${p.oppSubj} promote a pawn (${facts.refLine})${lostAnyway ? ', but the position was already lost and the alternatives were no better' : ''}.${clockSuffix}`
+        : lostAnyway
+        ? `${san} gives up ${facts.refGain} (${facts.refLine}), but the position was already lost and the alternatives were no better.${clockSuffix}`
+        : `${san} gives up ${facts.refGain} (${facts.refLine}), but the engine sees enough compensation for it.${clockSuffix}`,
+    };
   }
 
   switch (classificationEffective) {
@@ -1417,59 +1752,58 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
         }${clockSuffix}`,
       };
     case 'inaccuracy':
-      return {
-        headline,
-        explanation: `${san} is an inaccuracy.${
-          topThreatSan
-            ? topThreatSan.includes('x')
-              ? ` It allows ${p.oppSubj} to capture with ${topThreatSan}.`
-              : topThreatSan.includes('+')
-              ? ` It allows ${p.oppSubj} to answer with check (${topThreatSan}).`
-              : ` It gives ${p.oppSubj} a comfortable reply in ${topThreatSan}.`
-            : ` It gives ${p.oppSubj} a bit more breathing room.`
-        } A better move was ${bestMoveSan}${bestBenefit}.${clockSuffix}`,
-      };
     case 'mistake':
-      return {
-        headline,
-        explanation: `${san} is a mistake.${
-          topThreatSan
-            ? topThreatSan.includes('x') && topThreatSan.includes('+')
-              ? ` This lets ${p.oppSubj} capture with check (${topThreatSan})!`
-              : topThreatSan.includes('x')
-              ? ` This lets ${p.oppSubj} win material with ${topThreatSan}.`
-              : topThreatSan.includes('+')
-              ? ` This lets ${p.oppSubj} strike with check (${topThreatSan}).`
-              : topThreatSan.includes('=')
-              ? ` This lets ${p.oppSubj} promote with ${topThreatSan}.`
-              : ` This lets ${p.oppSubj} answer strongly with ${topThreatSan}.`
-            : ` This weakens ${p.poss} position.`
-        } ${bestMoveSan} was much better${bestBenefit}.${clockSuffix}`,
-      };
-    case 'miss':
-      return {
-        headline,
-        explanation: `${san} is a miss. ${p.Subj} missed a decisive tactical chance with ${bestMoveSan}${
-          bestBenefit || (bestMoveSan.includes('x') ? ' to win material' : bestMoveSan.includes('+') ? ' with check' : '')
-        }.${clockSuffix}`,
-      };
     case 'blunder':
+    case 'miss': {
+      const article = classificationEffective === 'inaccuracy' ? 'an' : 'a';
+      const consequence = (() => {
+        const refChecks = facts.refOutcome?.plies.filter((pl, i) => i > 0 && pl.check && pl.color !== facts.refOutcome?.plies[0].color).length ?? 0;
+        const bigSwing = typeof winPctAfter === 'number' && typeof winPctBefore === 'number' && winPctBefore - winPctAfter >= 25;
+        if (facts.refGain && (facts.refOutcome?.net ?? 0) <= 1 && refChecks >= 2 && bigSwing) {
+          // The pawn is a side effect; the real problem is the attack on the king.
+          return ` It exposes ${p.poss} king: ${facts.refLine}, and ${p.oppSubj} ${p.oppSubj === 'you' ? 'have' : 'has'} a winning attack.`;
+        }
+        if (facts.refGain) {
+          // When the eval says far more than the material does, say so: the pawn isn't the point.
+          const muchWorse =
+            (facts.refOutcome?.net ?? 0) <= 2 &&
+            typeof winPctAfter === 'number' &&
+            winPctAfter < 25 &&
+            typeof winPctBefore === 'number' &&
+            winPctBefore - winPctAfter >= 30;
+          return ` ${OppSubj} can win ${facts.refGain}${facts.refLine ? `: ${facts.refLine}` : ''}${
+            muchWorse ? `, and the position after it is winning for ${p.oppSubj === 'you' ? 'you' : 'them'}` : ''
+          }.`;
+        }
+        const deepPlies = facts.deepRefLine.split(' ').length;
+        if (
+          facts.deepRefGain &&
+          (facts.deepRefGain !== 'a pawn' || deepPlies <= 6) &&
+          classificationEffective !== 'inaccuracy' &&
+          classificationEffective !== 'miss'
+        ) {
+          return ` ${OppSubj} eventually wins ${facts.deepRefGain}: ${facts.deepRefLine}.`;
+        }
+        if (!topThreatSan) return '';
+        const ref = facts.refLine || topThreatSan;
+        const after = typeof winPctAfter === 'number' ? winPctAfter : null;
+        const youAre = p.subj === 'you';
+        if (after === null) return ` ${OppSubj} answers with ${ref}.`;
+        if (after >= 60) return ` After ${ref}, ${youAre ? 'you are' : `${p.subj} is`} still better, but the advantage shrinks.`;
+        if (after >= 42) return ` After ${ref}, the position is about equal.`;
+        if (after >= 22) return ` After ${ref}, ${p.oppSubj} ${p.oppSubj === 'you' ? 'are' : 'is'} better.`;
+        return ` After ${ref}, ${p.oppSubj} ${p.oppSubj === 'you' ? 'are' : 'is'} winning.`;
+      })();
+      const better = bestWinsText
+        ? ` Instead, ${bestWinsText}.`
+        : classificationEffective === 'miss'
+        ? ` ${bestMoveSan} would have kept a much bigger advantage${describeBestMoveBenefit(fenBefore, bestMoveUci, bestMoveSan)}.`
+        : ` ${bestMoveSan} was stronger${describeBestMoveBenefit(fenBefore, bestMoveUci, bestMoveSan)}.`;
       return {
         headline,
-        explanation: `${san} is a blunder.${
-          topThreatSan
-            ? topThreatSan.includes('x') && topThreatSan.includes('+')
-              ? ` This lets ${p.oppSubj} capture with check (${topThreatSan}) for a winning attack!`
-              : topThreatSan.includes('x')
-              ? ` This lets ${p.oppSubj} win decisive material with ${topThreatSan}.`
-              : topThreatSan.includes('+')
-              ? ` This lets ${p.oppSubj} seize a winning attack with check (${topThreatSan}).`
-              : topThreatSan.includes('=')
-              ? ` This allows ${p.oppSubj} to promote with ${topThreatSan}.`
-              : ` This gives ${p.oppSubj} a winning reply in ${topThreatSan}.`
-            : ` This drops the evaluation sharply.`
-        } ${bestMoveSan} was much safer${bestBenefit}.${clockSuffix}`,
+        explanation: `${san} is ${article} ${classificationEffective}.${consequence}${better}${clockSuffix}`,
       };
+    }
     default:
       return {
         headline,

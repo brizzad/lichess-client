@@ -36,6 +36,14 @@ interface PersistedPluginRecord {
   reviewedHashes?: Record<string, string>;
   /** True when the registry entry carried a moderation record (or is a bundled first-party plugin). */
   moderated?: boolean;
+  /** True when a maintainer (not only the AI) approved this version; required for live-game use. */
+  maintainerApproved?: boolean;
+}
+
+/** Registry entries approved by a person carry `moderation.by` = "maintainer" or "maintainer:<login>". */
+function isMaintainerApproved(entry: PluginRegistryEntry): boolean {
+  const by = entry.moderation?.by;
+  return typeof by === 'string' && (by === 'maintainer' || by.startsWith('maintainer:'));
 }
 
 interface PersistedPluginsState {
@@ -244,6 +252,7 @@ export class PluginManager {
 
   private isLiveGameAllowedFor(rec: PersistedPluginRecord, manifest: PluginManifest): boolean {
     if (rec.source !== 'registry' || !manifest.permissions.includes('live-game-qol')) return false;
+    if (!rec.maintainerApproved) return false;
     return isLiveGameAllowed({
       manifest,
       source: rec.source,
@@ -335,7 +344,7 @@ export class PluginManager {
   installFromFolder(
     folderPath: string,
     source: 'local' | 'registry' = 'local',
-    review?: { reviewedHashes?: Record<string, string>; moderated?: boolean }
+    review?: { reviewedHashes?: Record<string, string>; moderated?: boolean; maintainerApproved?: boolean }
   ): InstalledPlugin {
     const manifestPath = path.join(folderPath, 'manifest.json');
     if (!fs.existsSync(manifestPath)) {
@@ -381,6 +390,7 @@ export class PluginManager {
       source,
       ...(source === 'registry' && review?.reviewedHashes ? { reviewedHashes: review.reviewedHashes } : {}),
       ...(source === 'registry' && review?.moderated ? { moderated: true } : {}),
+      ...(source === 'registry' && review?.moderated && review.maintainerApproved ? { maintainerApproved: true } : {}),
     };
     if (existingIdx >= 0) {
       this.state.installed[existingIdx] = rec;
@@ -401,7 +411,18 @@ export class PluginManager {
     };
   }
 
-  async installFromRegistry(entry: PluginRegistryEntry): Promise<InstalledPlugin> {
+  /**
+   * Installs a directory plugin by ID. The entry (download URL, pinned hashes, moderation record)
+   * is always taken from the registry this process loads itself, never from the renderer: plugin
+   * scripts run on the review page, so anything the page sends could be forged.
+   */
+  async installFromRegistry(pluginId: string): Promise<InstalledPlugin> {
+    const registry = await this.loadCatalogRegistry(true);
+    const entry = registry.plugins.find((p) => p?.manifest?.id === pluginId);
+    if (!entry) {
+      throw new Error(`"${pluginId}" is not in the plugin directory.`);
+    }
+    const maintainerApproved = isMaintainerApproved(entry);
     const validation = validatePluginManifest(entry.manifest);
     if (!validation.valid || !validation.manifest) {
       throw new Error(`Invalid registry plugin manifest: ${validation.errors.join('; ')}`);
@@ -429,7 +450,7 @@ export class PluginManager {
           }
         };
         walk(localExampleDir, '');
-        return this.installFromFolder(localExampleDir, 'registry', { reviewedHashes: bundledHashes, moderated: true });
+        return this.installFromFolder(localExampleDir, 'registry', { reviewedHashes: bundledHashes, moderated: true, maintainerApproved });
       }
     }
 
@@ -497,7 +518,7 @@ export class PluginManager {
 
       const reviewedHashes: Record<string, string> = {};
       for (const rel of files) reviewedHashes[rel] = pinned[rel].toLowerCase();
-      return this.installFromFolder(tmpDir, 'registry', { reviewedHashes, moderated: true });
+      return this.installFromFolder(tmpDir, 'registry', { reviewedHashes, moderated: true, maintainerApproved });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

@@ -119,9 +119,59 @@ function isPathClearBetween(ch: Chess, a: Square, b: Square): boolean {
   return true;
 }
 
+/**
+ * A queen-bishop battery only matters if the diagonal, continued past the front piece,
+ * actually reaches an enemy piece or the squares around the enemy king.
+ */
+const PIECE_NAMES: Record<PieceSymbol, string> = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+
+function batteryAimsAtTarget(ch: Chess, a: Square, b: Square, mover: Color): string | null {
+  const opp = opposite(mover);
+  const oppKing = findPieces(ch, opp, 'k')[0];
+  const [kf, kr] = oppKing ? sqToCoords(oppKing) : [-9, -9];
+  const [af, ar] = sqToCoords(a);
+  const [bf, br] = sqToCoords(b);
+  // Try both directions (either piece can be in front).
+  for (const [from, to] of [
+    [[af, ar], [bf, br]],
+    [[bf, br], [af, ar]],
+  ] as const) {
+    const df = Math.sign(to[0] - from[0]);
+    const dr = Math.sign(to[1] - from[1]);
+    let f = to[0] + df;
+    let r = to[1] + dr;
+    while (f >= 0 && f <= 7 && r >= 0 && r <= 7) {
+      if (Math.abs(f - kf) <= 1 && Math.abs(r - kr) <= 1) return 'the king';
+      const p = ch.get(coordsToSq(f, r)!);
+      if (p) {
+        if (p.color === opp && p.type !== 'p') return `the ${PIECE_NAMES[p.type]} on ${coordsToSq(f, r)}`;
+        break;
+      }
+      f += df;
+      r += dr;
+    }
+  }
+  return null;
+}
+
+/** Can `byColor` capture on `sq` right now? */
+function isAttackedBy(ch: Chess, sq: Square, byColor: Color): boolean {
+  const parts = ch.fen().split(' ');
+  parts[1] = byColor;
+  parts[3] = '-';
+  try {
+    const probe = new Chess(parts.join(' '));
+    return probe.moves({ verbose: true }).some((m) => m.to === sq);
+  } catch {
+    return false;
+  }
+}
+
 export interface PositionalEvalContext {
   moverWinBefore: number;
   moverWinAfter: number;
+  /** The opponent's best reply (UCI), to check that a gain survives it. */
+  replyUci?: string;
 }
 
 /**
@@ -204,7 +254,9 @@ export function detectPositionalMotifs(
   const fromSq = playedUci.slice(0, 2) as Square;
   const toSq = playedUci.slice(2, 4) as Square;
   const movedPiece = afterChess.get(toSq);
-  const capturedPiece = beforeChess.get(toSq);
+  // En passant lands on an empty square, but it is still a capture.
+  const isEnPassant = beforeChess.get(fromSq)?.type === 'p' && fromSq[0] !== toSq[0] && !beforeChess.get(toSq);
+  const capturedPiece = beforeChess.get(toSq) ?? (isEnPassant ? { type: 'p' as PieceSymbol, color: opposite(mover) } : undefined);
 
   if (!movedPiece || movedPiece.color !== mover) return motifs;
 
@@ -277,9 +329,10 @@ export function detectPositionalMotifs(
   }
 
   // 2b. Beneficial self-doubled pawns: building a protective pawn wall to safeguard your king
-  if (myPawnsAfter.doubled > myPawnsBefore.doubled && moverWinAfter >= 45) {
+  if (myPawnsAfter.doubled > myPawnsBefore.doubled && moverWinAfter >= 45 && npmAfter >= 20) {
     const myKing = findPieces(afterChess, mover, 'k')[0];
-    if (myKing) {
+    const kingHome = myKing && (mover === 'w' ? sqToCoords(myKing)[1] <= 1 : sqToCoords(myKing)[1] >= 6);
+    if (myKing && kingHome) {
       const [kf, kr] = sqToCoords(myKing);
       const newlyDoubledFiles: number[] = [];
       for (let f = 0; f < 8; f++) {
@@ -287,8 +340,10 @@ export function detectPositionalMotifs(
           newlyDoubledFiles.push(f);
         }
       }
+      // The pawn that just moved must itself be part of the king's shield (e.g. gxf6 next to
+      // a g8 king); a capture far from the king never "builds a pawn wall".
       const shieldsMyKing = myPawnsAfter.squares
-        .filter((p) => newlyDoubledFiles.includes(p.f))
+        .filter((p) => newlyDoubledFiles.includes(p.f) && p.sq === toSq)
         .some((p) => {
           const fileDist = Math.abs(p.f - kf);
           const rankDist = Math.abs(p.r - kr);
@@ -339,6 +394,7 @@ export function detectPositionalMotifs(
     motifs.push({ motif: 'space_gain', square: toSq, isFundamental: false });
   }
 
+  const fullMoveNum = Number(afterChess.fen().split(' ')[5] || 1);
   // 6. Prophylactic Luft (making an escape square h3/g3/h6/g6 for a castled king on the back rank)
   if (movedPiece.type === 'p' && !capturedPiece) {
     const myKing = findPieces(afterChess, mover, 'k')[0];
@@ -346,10 +402,20 @@ export function detectPositionalMotifs(
       const [kf, kr] = sqToCoords(myKing);
       const onBackRank = (mover === 'w' && kr === 0) || (mover === 'b' && kr === 7);
       const isOneStepPawn = Math.abs(tr - fr) === 1;
-      const nearCastledKing =
-        onBackRank &&
-        ((kf >= 5 && (tf === 6 || tf === 7)) || (kf <= 2 && (tf === 0 || tf === 1)));
-      if (nearCastledKing && isOneStepPawn) {
+      // Real luft: the pawn vacates a square next to the king, and before the move the king had
+      // no free square on the rank in front of it.
+      const [vf, vr] = sqToCoords(fromSq);
+      const vacatesKingSquare = Math.abs(vf - kf) <= 1 && Math.abs(vr - kr) === 1;
+      const fwdRank = mover === 'w' ? kr + 1 : kr - 1;
+      const hadNoFlight = [kf - 1, kf, kf + 1]
+        .filter((f) => f >= 0 && f <= 7)
+        .every((f) => {
+          const sq = coordsToSq(f, fwdRank);
+          return !sq || Boolean(beforeChess.get(sq));
+        });
+      const castledSide = kf >= 5 || kf <= 2;
+      const pastOpening = fullMoveNum > 8;
+      if (onBackRank && castledSide && pastOpening && isOneStepPawn && vacatesKingSquare && hadNoFlight) {
         motifs.push({ motif: 'prophylactic_luft', square: toSq, isFundamental: false });
       }
     }
@@ -395,7 +461,6 @@ export function detectPositionalMotifs(
   // Connected Rooks (any move that newly connects your two rooks on the back rank in opening/early middlegame)
   const rooksBefore = findPieces(beforeChess, mover, 'r');
   const rooksAfter = findPieces(afterChess, mover, 'r');
-  const fullMoveNum = Number(afterChess.fen().split(' ')[5] || 1);
   if (rooksBefore.length === 2 && rooksAfter.length === 2 && fullMoveNum <= 18 && npmAfter >= 24 && moverWinAfter >= 35) {
     const backRankIdx = mover === 'w' ? 0 : 7;
     const onBackAfter =
@@ -418,8 +483,12 @@ export function detectPositionalMotifs(
         if (qSq !== toSq && bSq !== toSq) continue;
         const [qf, qr] = sqToCoords(qSq);
         const [bf, br] = sqToCoords(bSq);
-        if (Math.abs(qf - bf) === Math.abs(qr - br) && isPathClearBetween(afterChess, qSq, bSq)) {
-          motifs.push({ motif: 'queen_bishop_battery', square: toSq, isFundamental: false });
+        const aim =
+          Math.abs(qf - bf) === Math.abs(qr - br) && isPathClearBetween(afterChess, qSq, bSq)
+            ? batteryAimsAtTarget(afterChess, qSq, bSq, mover)
+            : null;
+        if (aim) {
+          motifs.push({ motif: 'queen_bishop_battery', square: toSq, targetPiece: aim, isFundamental: false });
           break;
         }
       }
@@ -440,7 +509,28 @@ export function detectPositionalMotifs(
   const oppBishopsBefore = findPieces(beforeChess, opp, 'b').length;
   const oppBishopsAfter = findPieces(afterChess, opp, 'b').length;
   const myBishopsAfter = findPieces(afterChess, mover, 'b').length;
-  if (oppBishopsBefore === 2 && oppBishopsAfter === 1 && myBishopsAfter === 2 && moverWinAfter >= 35) {
+  // If our capturing bishop can simply be taken back, nobody ends up with the pair.
+  const capturerCanBeTaken = movedPiece.type === 'b' && isAttackedBy(afterChess, toSq, opp);
+  // ...and the pair must survive the opponent's best reply (e.g. Bxg7 taking our other bishop).
+  const pairSurvivesReply = (() => {
+    const r = evalCtx?.replyUci;
+    if (!r || r.length < 4) return true;
+    try {
+      const sim = new Chess(afterChess.fen());
+      sim.move({ from: r.slice(0, 2), to: r.slice(2, 4), promotion: r.length > 4 ? (r[4] as PieceSymbol) : undefined });
+      return findPieces(sim, mover, 'b').length === 2;
+    } catch {
+      return true;
+    }
+  })();
+  if (
+    oppBishopsBefore === 2 &&
+    oppBishopsAfter === 1 &&
+    myBishopsAfter === 2 &&
+    moverWinAfter >= 35 &&
+    !capturerCanBeTaken &&
+    pairSurvivesReply
+  ) {
     motifs.push({ motif: 'bishop_pair_won', isFundamental: false });
   }
 
@@ -454,7 +544,18 @@ export function detectPositionalMotifs(
       const supportedByPawn =
         (leftSup && afterChess.get(leftSup)?.type === 'p' && afterChess.get(leftSup)?.color === mover) ||
         (rightSup && afterChess.get(rightSup)?.type === 'p' && afterChess.get(rightSup)?.color === mover);
-      if (supportedByPawn) {
+      // A true outpost can never be attacked by an enemy pawn: no enemy pawn on an adjacent
+      // file that is still behind (and so could advance to hit) the square.
+      const enemyCanChase = afterChess
+        .board()
+        .flat()
+        .some((c) => {
+          if (!c || c.color !== opp || c.type !== 'p') return false;
+          const [pf, pr] = sqToCoords(c.square as Square);
+          if (Math.abs(pf - tf) !== 1) return false;
+          return opp === 'b' ? pr > tr : pr < tr;
+        });
+      if (supportedByPawn && !enemyCanChase) {
         motifs.push({ motif: 'outpost_knight', square: toSq, isFundamental: false });
       }
     }
@@ -467,11 +568,12 @@ export function detectPositionalMotifs(
     if (frontSq) {
       const ep = afterChess.get(frontSq);
       if (ep && ep.color === opp && ep.type === 'p') {
+        // Only a passed pawn that has started to advance (4th rank or beyond for its owner)
+        // needs blockading; a piece in front of an unmoved pawn is not a blockade.
         const isOppPassed = isPassedPawn(afterChess, frontSq, opp);
-        const leftOpp = tf > 0 ? oppPawnsAfter.files[tf - 1] : 0;
-        const rightOpp = tf < 7 ? oppPawnsAfter.files[tf + 1] : 0;
-        const isOppIsolated = leftOpp === 0 && rightOpp === 0;
-        if (isOppPassed || isOppIsolated) {
+        const pawnRank = sqToCoords(frontSq)[1];
+        const advanced = opp === 'w' ? pawnRank >= 3 : pawnRank <= 4;
+        if (isOppPassed && advanced) {
           motifs.push({
             motif: 'blockade_passed_pawn',
             square: toSq,
@@ -488,7 +590,9 @@ export function detectPositionalMotifs(
     moverWinAfter >= 30 &&
     (movedPiece.type === 'n' || movedPiece.type === 'b' || movedPiece.type === 'q') &&
     CENTER_SQUARES.has(toSq) &&
-    !CENTER_SQUARES.has(fromSq)
+    !CENTER_SQUARES.has(fromSq) &&
+    !capturedPiece &&
+    !isAttackedBy(afterChess, toSq, opp)
   ) {
     motifs.push({ motif: 'centralized_piece', square: toSq, isFundamental: false });
   }
@@ -506,7 +610,7 @@ export function detectPositionalMotifs(
   }
 
   // 15. Endgame King Activation & King Opposition (never praise walking into a mating net)
-  if (movedPiece.type === 'k' && npmAfter <= 24 && moverWinAfter >= 35 && !afterChess.inCheck()) {
+  if (movedPiece.type === 'k' && npmAfter <= 16 && moverWinAfter >= 35 && !afterChess.inCheck()) {
     const distBefore = Math.abs(ff - 3.5) + Math.abs(fr - 3.5);
     const distAfter = Math.abs(tf - 3.5) + Math.abs(tr - 3.5);
     const oppKing = findPieces(afterChess, opp, 'k')[0];

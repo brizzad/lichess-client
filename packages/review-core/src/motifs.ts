@@ -2,6 +2,7 @@ import { Chess, type Square, type PieceSymbol } from 'chess.js';
 import type { Color, MotifDetails, PositionEval } from './types.js';
 import { lineToMoverWinPct } from './evalMath.js';
 import { detectPositionalMotifs } from './positionalMotifs.js';
+import { castlingRightsOf, playOutLine, playOutReply } from './lineFacts.js';
 
 const PIECE_VALUE: Record<PieceSymbol, number> = {
   p: 1,
@@ -74,6 +75,18 @@ function isPieceHanging(chess: Chess, sq: Square, owner: Color, type: PieceSymbo
 
   const defenders = getAttackers(chess, sq, owner);
   return defenders.length === 0;
+}
+
+/** A forking/pinning piece only creates a real threat if it can't simply be taken. */
+export function isAttackerSafe(chess: Chess, sq: Square, owner: Color): boolean {
+  const piece = chess.get(sq);
+  if (!piece || piece.color !== owner) return false;
+  if (piece.type === 'k') return true;
+  if (piece.type === 'p') {
+    const attackers = getAttackers(chess, sq, opposite(owner));
+    return attackers.length === 0 || getAttackers(chess, sq, owner).length > 0;
+  }
+  return !isPieceHanging(chess, sq, owner, piece.type);
 }
 
 /**
@@ -271,7 +284,10 @@ function detectPinOrSkewer(
           const v2 = PIECE_VALUE[p.type];
           // A pawn is only a meaningful pin target when pinned directly to the King (absolute pin);
           // avoid noisy false-positive "pin pawn on b2 to rook on a1" calls on ordinary diagonals.
-          if (v2 > v1 && v2 >= 5 && (first.type !== 'p' || p.type === 'k')) {
+          // A pin only bites if the piece behind is worth more than the pinner (or is the king);
+          // "pinning" a knight to a queen with our own queen is just an offer to trade queens.
+          const backWorthMore = p.type === 'k' || v2 > PIECE_VALUE[piece.type];
+          if (v2 > v1 && v2 >= 5 && backWorthMore && (first.type !== 'p' || p.type === 'k')) {
             return {
               kind: 'pin',
               front: `${PIECE_NAME[first.type]} on ${first.sq}`,
@@ -391,7 +407,34 @@ export interface DetectMotifsInput {
   bestUci: string;
   evalBefore: PositionEval;
   evalAfter: PositionEval;
+  /** Position before the previous ply; used to measure a trade that is already in progress. */
+  prevFenBefore?: string;
+  prevMoveWasCapture?: boolean;
 }
+
+/** Squares named in a target description like "king on e6 and knight on b8". */
+function targetSquares(desc: string): string[] {
+  return Array.from(desc.matchAll(/(?:pawn|knight|bishop|rook|queen) on ([a-h][1-8])/g)).map((m) => m[1]);
+}
+
+/**
+ * Does `color` capture on one of `squares` within a few plies of the tactic (which starts at
+ * ply `startIdx`)? A fork/pin must cash in promptly; a capture on that square ten moves later
+ * is unrelated.
+ */
+function lineTakesOn(
+  outcome: { plies: Array<{ color: Color; captured?: PieceSymbol; uci: string }> },
+  color: Color,
+  squares: string[],
+  startIdx = 0
+): boolean {
+  return outcome.plies.some(
+    (pl, i) => i >= startIdx && i <= startIdx + 4 && pl.color === color && pl.captured && squares.includes(pl.uci.slice(2, 4))
+  );
+}
+
+/** Material (pawns) a tactic must actually win in the engine line before we name it. */
+const TACTIC_MIN_GAIN = 2;
 
 /**
  * Deterministic Motif Detector using chess.js + Stockfish PVs.
@@ -426,6 +469,27 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
   const playedIsBest = Boolean(bestUci && playedUci === bestUci);
   const winBeforeAll = lineToMoverWinPct(bestLineBefore, mover);
   const winAfterAll = lineToMoverWinPct(bestLineAfter, mover);
+
+  // Ground truth for every tactical claim: what the engine lines actually win.
+  const refPv = bestLineAfter?.pv ?? [];
+  const playedOutcome = playOutLine(fenBefore, [playedUci, ...refPv], mover, 7);
+  // If the opponent just captured, we are mid-trade: measure from before their capture
+  // so a plain recapture is never credited as winning material.
+  const tradeAdj =
+    input.prevMoveWasCapture && input.prevFenBefore
+      ? materialBalance(fenBefore, mover) - materialBalance(input.prevFenBefore, mover)
+      : 0;
+  const playedGain = playedOutcome.net + tradeAdj;
+  // Material a tactic wins BEYOND what the move itself captured (Qxh8 "pinning" a bishop
+  // is a capture, not a pin).
+  const capturedNow = (() => {
+    const c = beforeChess.get(playedUci.slice(2, 4) as Square);
+    return c && c.color === opp ? PIECE_VALUE[c.type] : 0;
+  })();
+  const tacticGain = playedGain - capturedNow;
+  // Missed/allowed tactics may cash in a few moves later (fork, check, then take), so look further.
+  const bestOutcome = playOutLine(fenBefore, bestLineBefore?.pv, mover, 10);
+  const refOutcome = playOutReply(fenBefore, playedUci, refPv, opp, 8);
 
   if (afterChess.isCheckmate()) {
     const oppKing = findKing(afterChess, opp);
@@ -504,8 +568,9 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
   }
 
   // Forced stalemate resource (desperado sacrifice / forced stalemate saving a losing endgame!)
-  const oppStalemateCaptureAfter = findImmediateStalemateMove(afterChess, toSqEarly);
-  const pvStalemateAfter = isDrawEvalAfter && pvEndsInStalemate(fenAfter, bestLineAfter?.pv ?? [], 6);
+  // Stalemate tricks only matter for a side that is down material; skip the search otherwise.
+  const oppStalemateCaptureAfter = matBalBefore <= -3 ? findImmediateStalemateMove(afterChess, toSqEarly) : null;
+  const pvStalemateAfter = isDrawEvalAfter && matBalBefore <= -3 && pvEndsInStalemate(fenAfter, bestLineAfter?.pv ?? [], 6);
   if (
     matBalBefore <= -3 &&
     isDrawEvalAfter &&
@@ -590,17 +655,24 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
   const movedPiece = afterChess.get(toSq);
   const capturedBefore = beforeChess.get(toSq);
   const capturedVal = capturedBefore ? PIECE_VALUE[capturedBefore.type] : 0;
+  // The opponent's best line really takes a piece of ours (not a pawn) and comes out ahead.
+  const refWinsOnSquare = (sq: string) =>
+    refOutcome.net >= TACTIC_MIN_GAIN &&
+    refOutcome.plies.some((pl) => pl.color === opp && pl.captured && pl.captured !== 'p' && pl.uci.slice(2, 4) === sq);
   if (movedPiece && movedPiece.color === mover && isPieceHanging(afterChess, toSq, mover, movedPiece.type)) {
     const movedVal = PIECE_VALUE[movedPiece.type];
     // Genuine sacrifice requires risking MORE material than what was just captured (never a routine equal trade!)
-    if (winBeforeAll - winAfterAll <= 6 && movedPiece.type !== 'p' && movedVal > capturedVal) {
+    // A real sacrifice stays a sacrifice: if the line wins the material straight back it is
+    // just a tactic (desperado / zwischenzug), not a sacrifice.
+    const staysDown = playedGain <= -2;
+    if (winBeforeAll - winAfterAll <= 6 && movedPiece.type !== 'p' && movedVal > capturedVal && staysDown) {
       motifs.push({
         motif: 'sacrifice',
         piece: PIECE_NAME[movedPiece.type],
         square: toSq,
         isFundamental: false,
       });
-    } else if (!playedIsBest && winBeforeAll - winAfterAll >= 10) {
+    } else if (!playedIsBest && winBeforeAll - winAfterAll >= 10 && refWinsOnSquare(toSq)) {
       motifs.push({
         motif: 'hanging_piece',
         piece: PIECE_NAME[movedPiece.type],
@@ -608,22 +680,17 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
         isFundamental: true,
       });
     }
-  } else if (!playedIsBest && winBeforeAll - winAfterAll >= 12) {
-    // Check if another friendly non-pawn piece is newly hanging and eval dropped significantly
-    for (const row of afterChess.board()) {
-      for (const sq of row) {
-        if (!sq || sq.color !== mover || sq.type === 'p' || sq.type === 'k') continue;
-        if (isPieceHanging(afterChess, sq.square as Square, mover, sq.type)) {
-          motifs.push({
-            motif: 'hanging_piece',
-            piece: PIECE_NAME[sq.type],
-            square: sq.square,
-            isFundamental: true,
-          });
-          break;
-        }
+  }
+  if (!motifs.some((m) => m.motif === 'hanging_piece') && !playedIsBest && winBeforeAll - winAfterAll >= 12) {
+    // Another piece of ours left en prise: name the one the opponent's line actually wins.
+    for (const pl of refOutcome.plies) {
+      if (pl.color !== opp || !pl.captured || pl.captured === 'p') continue;
+      const sq = pl.uci.slice(2, 4) as Square;
+      const victim = afterChess.get(sq);
+      if (victim && victim.color === mover && victim.type !== 'k' && refWinsOnSquare(sq) && isPieceHanging(afterChess, sq, mover, victim.type)) {
+        motifs.push({ motif: 'hanging_piece', piece: PIECE_NAME[victim.type], square: sq, isFundamental: true });
       }
-      if (motifs.some((m) => m.motif === 'hanging_piece')) break;
+      break;
     }
   }
 
@@ -635,9 +702,10 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
       targetPiece &&
       targetPiece.color === opp &&
       targetPiece.type !== 'p' &&
+      playedUci.slice(2, 4) !== bestTargetSq &&
       isPieceHanging(beforeChess, bestTargetSq, opp, targetPiece.type)
     ) {
-      if (winBeforeAll - winAfterAll >= 10) {
+      if (winBeforeAll - winAfterAll >= 10 && bestOutcome.net >= TACTIC_MIN_GAIN) {
         motifs.push({
           motif: 'missed_free_piece',
           targetPiece: PIECE_NAME[targetPiece.type],
@@ -655,7 +723,12 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
   const moveMaintainsEval = winAfterAll >= winBeforeAll - 5;
   if (moveMaintainsEval) {
     const fork = detectForkOnSquare(afterChess, toSq, mover);
-    if (fork) {
+    if (
+      fork &&
+      isAttackerSafe(afterChess, toSq, mover) &&
+      tacticGain >= TACTIC_MIN_GAIN &&
+      lineTakesOn(playedOutcome, mover, targetSquares(`${fork.target1} and ${fork.target2}`))
+    ) {
       motifs.push({
         motif: 'fork',
         piece: movedPiece ? PIECE_NAME[movedPiece.type] : undefined,
@@ -666,7 +739,27 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
     }
 
     const pinSkewer = detectPinOrSkewer(afterChess, toSq, mover);
-    if (pinSkewer) {
+    // If the "pinned" piece can just take the pinner (queen pinned by a queen), it's no pin.
+    const frontCanTakePinner = (() => {
+      const frontSq = pinSkewer?.front.match(/on ([a-h][1-8])/)?.[1];
+      if (!frontSq) return false;
+      const parts = afterChess.fen().split(' ');
+      parts[1] = opp;
+      parts[3] = '-';
+      try {
+        return new Chess(parts.join(' ')).moves({ square: frontSq as Square, verbose: true }).some((m) => m.to === toSq);
+      } catch {
+        return false;
+      }
+    })();
+    const pinIsReal =
+      pinSkewer &&
+      !frontCanTakePinner &&
+      !pinSkewer.front.startsWith('pawn') &&
+      isAttackerSafe(afterChess, toSq, mover) &&
+      ((pinSkewer.kind === 'pin' && pinSkewer.back.startsWith('king') && !pinSkewer.front.startsWith('pawn')) ||
+        (tacticGain >= TACTIC_MIN_GAIN && lineTakesOn(playedOutcome, mover, targetSquares(`${pinSkewer.front} ${pinSkewer.back}`))));
+    if (pinSkewer && pinIsReal) {
       motifs.push({
         motif: pinSkewer.kind,
         piece: movedPiece ? PIECE_NAME[movedPiece.type] : undefined,
@@ -677,7 +770,7 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
     }
 
     const playedDiscovered = detectDiscoveredAttack(afterChess, fromSq, mover);
-    if (playedDiscovered) {
+    if (playedDiscovered && (playedDiscovered.isCheck || tacticGain >= TACTIC_MIN_GAIN)) {
       // Check if the moved piece ITSELF also gives check -> Double Check!
       let isDoubleCheck = false;
       if (playedDiscovered.isCheck) {
@@ -715,7 +808,8 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
     capturedBefore.type === 'r' &&
     movedPiece &&
     (movedPiece.type === 'n' || movedPiece.type === 'b') &&
-    winAfterAll >= winBeforeAll - 5
+    winAfterAll >= winBeforeAll - 5 &&
+    playedGain >= TACTIC_MIN_GAIN
   ) {
     motifs.push({
       motif: 'wins_exchange',
@@ -749,6 +843,7 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
         to: bTo,
         promotion: (bestUci[4] as PieceSymbol | undefined) ?? 'q',
       });
+      const bestWins = bestOutcome.net >= TACTIC_MIN_GAIN;
       if (bMv) {
         if (bestUci.length === 5) {
           motifs.push({
@@ -758,8 +853,8 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
             isFundamental: true,
           });
         }
-        const mFork = detectForkOnSquare(simBest, bTo, mover);
-        if (mFork) {
+        const mFork = bestWins ? detectForkOnSquare(simBest, bTo, mover) : null;
+        if (mFork && isAttackerSafe(simBest, bTo, mover) && lineTakesOn(bestOutcome, mover, targetSquares(`${mFork.target1} and ${mFork.target2}`))) {
           motifs.push({
             motif: 'missed_fork',
             piece: PIECE_NAME[bMv.piece],
@@ -768,8 +863,8 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
             isFundamental: true,
           });
         }
-        const mPinSkewer = detectPinOrSkewer(simBest, bTo, mover);
-        if (mPinSkewer) {
+        const mPinSkewer = bestWins ? detectPinOrSkewer(simBest, bTo, mover) : null;
+        if (mPinSkewer && isAttackerSafe(simBest, bTo, mover) && lineTakesOn(bestOutcome, mover, targetSquares(`${mPinSkewer.front} ${mPinSkewer.back}`))) {
           motifs.push({
             motif: mPinSkewer.kind === 'skewer' ? 'missed_skewer' : 'missed_pin',
             piece: PIECE_NAME[bMv.piece],
@@ -778,7 +873,7 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
             isFundamental: true,
           });
         }
-        const mDisc = detectDiscoveredAttack(simBest, bFrom, mover);
+        const mDisc = bestWins ? detectDiscoveredAttack(simBest, bFrom, mover) : null;
         if (mDisc) {
           motifs.push({
             motif: 'missed_discovered_attack',
@@ -807,6 +902,7 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
         to: rTo,
         promotion: (refUci[4] as PieceSymbol | undefined) ?? 'q',
       });
+      const refWins = refOutcome.net >= TACTIC_MIN_GAIN;
       if (rMv) {
         if (refUci.length === 5) {
           motifs.push({
@@ -816,8 +912,8 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
             isFundamental: true,
           });
         }
-        const aFork = detectForkOnSquare(simOpp, rTo, opp);
-        if (aFork) {
+        const aFork = refWins ? detectForkOnSquare(simOpp, rTo, opp) : null;
+        if (aFork && isAttackerSafe(simOpp, rTo, opp) && lineTakesOn(refOutcome, opp, targetSquares(`${aFork.target1} and ${aFork.target2}`), 1)) {
           motifs.push({
             motif: 'allowed_fork',
             piece: PIECE_NAME[rMv.piece],
@@ -826,8 +922,8 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
             isFundamental: true,
           });
         }
-        const aPinSkewer = detectPinOrSkewer(simOpp, rTo, opp);
-        if (aPinSkewer) {
+        const aPinSkewer = refWins ? detectPinOrSkewer(simOpp, rTo, opp) : null;
+        if (aPinSkewer && isAttackerSafe(simOpp, rTo, opp) && lineTakesOn(refOutcome, opp, targetSquares(`${aPinSkewer.front} ${aPinSkewer.back}`), 1)) {
           motifs.push({
             motif: aPinSkewer.kind === 'skewer' ? 'allowed_skewer' : 'allowed_pin',
             piece: PIECE_NAME[rMv.piece],
@@ -836,7 +932,7 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
             isFundamental: true,
           });
         }
-        const aDisc = detectDiscoveredAttack(simOpp, rFrom, opp);
+        const aDisc = refWins ? detectDiscoveredAttack(simOpp, rFrom, opp) : null;
         if (aDisc) {
           motifs.push({
             motif: 'allowed_discovered_attack',
@@ -865,6 +961,28 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
     }
   }
 
+  // 6b. Forcing the enemy king to move and lose its castling rights (e.g. a queen trade
+  //     with check that must be recaptured by the king).
+  if (winBeforeAll - winAfterAll <= 8 && castlingRightsOf(fenBefore, opp) !== '' && refPv[0]) {
+    const replies = afterChess.moves({ verbose: true });
+    const allKingMoves = replies.length > 0 && replies.every((m) => m.piece === 'k');
+    const reply = refPv[0];
+    const replyPiece = afterChess.get(reply.slice(0, 2) as Square);
+    const recapturesQueenTrade =
+      capturedBefore?.type === 'q' && movedPiece?.type === 'q' && replyPiece?.type === 'k' && reply.slice(2, 4) === toSq;
+    if (replyPiece?.type === 'k' && (allKingMoves || recapturesQueenTrade)) {
+      const sim = new Chess(fenAfter);
+      try {
+        const rm = sim.move({ from: reply.slice(0, 2), to: reply.slice(2, 4) });
+        if (rm && !rm.san.startsWith('O-O') && castlingRightsOf(sim.fen(), opp) === '') {
+          motifs.push({ motif: 'denies_castling', square: rm.to, targetPiece: rm.san, isFundamental: false });
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   // 7. Positional & Strategic Motifs (context- & eval-aware, only credited when sound)
   const winB = lineToMoverWinPct(bestLineBefore, mover);
   const winA = lineToMoverWinPct(bestLineAfter, mover);
@@ -873,6 +991,7 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
       ...detectPositionalMotifs(beforeChess, afterChess, mover, playedUci, {
         moverWinBefore: winB,
         moverWinAfter: winA,
+        replyUci: refPv[0],
       })
     );
   }

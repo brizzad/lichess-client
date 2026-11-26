@@ -290,7 +290,7 @@ describe('Routine Move & Recapture Awareness', () => {
     expect(discCheck.headline).toContain('Discovered Check');
   });
 
-  it('grades allowing a fork/pin (without directly hanging a piece) as mistake instead of blunder', () => {
+  it('grades a 30% swing from allowing a fork as a blunder (leniency belongs to Elo mode, not the classic grade)', () => {
     const fenBefore = 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
     const fenAfter = 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N1P/PPPP1PP1/RNBQK2R b KQkq - 0 4';
     const graded = classifyMove({
@@ -317,7 +317,7 @@ describe('Routine Move & Recapture Awareness', () => {
       settings: DEFAULT_SETTINGS,
       effectiveElo: 1200,
     });
-    expect(graded.classificationClassic).toBe('mistake');
+    expect(graded.classificationClassic).toBe('blunder');
 
     const clutch = generateCoachNote({
       san: 'Bf8',
@@ -409,8 +409,8 @@ describe('Routine Move & Recapture Awareness', () => {
       mode: 'classic',
       effectiveElo: 1500,
     });
-    expect(drawThrowNote.headline).toContain('Allows Draw');
-    expect(drawThrowNote.explanation).toContain('draw (0.00)');
+    expect(drawThrowNote.headline).toContain('Threw Away the Win');
+    expect(drawThrowNote.explanation).toContain('dead level (0.00)');
   });
 
   it('detects brilliant forced stalemates, Rosen-style stalemate traps, and missed stalemate saves', () => {

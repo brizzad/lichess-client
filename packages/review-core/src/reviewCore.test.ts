@@ -540,10 +540,11 @@ describe('Personalized Player Skill Profiler & Improvement Coach', () => {
     expect(wallMotifs.some((m) => m.motif === 'isolated_pawn_forced')).toBe(false);
     expect(wallMotifs.some((m) => m.motif === 'doubled_pawns_forced')).toBe(false);
 
-    // 2. Player recaptures to create doubled pawns that form a protective pawn wall shielding their own king in an endgame!
-    //    White has pawns on f2 and g2, King on g1, Black knight on f3. White plays gxf3 creating doubled f2/f3 pawns shielding Kg1.
-    const selfBefore = '4k3/8/8/8/8/5n2/5PP1/6K1 w - - 0 1';
-    const selfAfter = '4k3/8/8/8/8/5P2/5P2/6K1 b - - 0 1';
+    // 2. Player recaptures to create doubled pawns that form a protective pawn wall around their castled king
+    //    in a middlegame (a bare pawn ending has no attack to shield against, so it never gets this label).
+    //    Black's bishop just took on f3; White recaptures gxf3, doubling the f-pawns next to Kg1.
+    const selfBefore = 'r2qk2r/8/8/8/8/5b2/5PPP/R2Q1RK1 w kq - 0 1';
+    const selfAfter = 'r2qk2r/8/8/8/8/5P2/5P1P/R2Q1RK1 b kq - 0 1';
     const equalEval: PositionEval = {
       fen: selfBefore,
       depth: 14,
@@ -890,7 +891,7 @@ describe('Personalized Player Skill Profiler & Improvement Coach', () => {
       uci: 'g1f3',
     });
     expect(devNote.explanation).toContain('Nf3 is the best move.');
-    expect(devNote.explanation).toContain('develops the knight to an active square on f3');
+    expect(devNote.explanation).toContain('develops the knight to f3');
 
     const blunderThreatNote = generateCoachNote({
       san: 'Ke2',
@@ -937,7 +938,7 @@ describe('Personalized Player Skill Profiler & Improvement Coach', () => {
       explanationStyle: 'simple',
     });
     expect(simpleBrill.explanation).toContain('brilliant move!!');
-    expect(simpleBrill.explanation).toContain('sacrificed a bishop');
+    expect(simpleBrill.explanation).toContain('give up the bishop');
   });
 });
 
