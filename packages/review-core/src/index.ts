@@ -20,3 +20,7 @@ export * from './advancedInsights.js';
 export * from './coachArrows.js';
 export * from './themes.js';
 export * from './themePackZip.js';
+export * from './trainingSuite.js';
+export * from './badges.js';
+export * from './avatars.js';
+export * from './staff.js';

@@ -2,7 +2,9 @@
 
 Lichess Client supports extensible, Fair-Play-safe plugins. **Game Review** itself is installed as a built-in default plugin (`game-review`) that you can toggle on or off anytime from **Plugins → Manage Plugins...** (`Ctrl+Shift+P`).
 
-> **New to programming?** Check out the optional **[Easy Scripting API Guide](./EASY_SCRIPTING_API.md)** — you can create a working plugin in 3–6 lines of plain-English commands (or with 1-click recipes inside the app). Standard HTML/CSS/JS plugins documented below remain the go-to for full-featured plugins.
+> **Just want custom colors, board, or chess pieces?** Use **Theme Studio** instead — no coding required! See the **[Theme Packs Guide](./THEMES.md)**.
+>
+> **New to programming?** Check out the optional **[Easy Scripting API Guide](./EASY_SCRIPTING_API.md)** — you can create a working plugin in 3–6 lines of plain-English commands (or with 1-click recipes inside the app). Standard HTML/CSS/JS plugins documented below (and the **[TypeScript SDK](./PLUGIN_SDK.md)**) remain the go-to for full-featured plugins.
 
 ## Plugin Structure
 
@@ -44,9 +46,10 @@ Calls to hooks your manifest didn't declare are ignored, with a console warning.
 
 ## Developing & Testing Locally
 
-1. Open **Plugins → Submit a Plugin** (`Ctrl+Shift+P`) inside Lichess Client.
-2. Fill in your plugin metadata and click **Create & Install Local Starter Plugin**, or load an existing local folder via **Plugins → Install Plugin from Folder...**.
-3. Click **Open Folder** on your installed plugin card to edit its files directly.
+1. Open **Plugins → Manage Plugins...** (`Ctrl+Shift+P`) inside Lichess Client and switch to **Create / Submit** in the left sidebar (or click **Plugins → Submit a Plugin...** from the top menu bar).
+2. Fill in your plugin name, description, and permissions (no GitHub repo or Lichess sign-in is needed for local testing yet) and click **Create Local Starter Plugin** — or load an existing local folder via **Plugins → Install Plugin from Folder...**.
+3. On **Installed Plugins**, click **Open Folder** on your plugin card to edit `manifest.json`, `content.js`, `style.css`, or `index.html` in your favorite editor.
+4. **Testing & reloading edits:** After saving a file in your plugin folder, click **← Lichess** and reload the page (`Ctrl+R`) — or toggle your plugin off and back on — to load your updated code. Note that local plugins always pause during live games (Fair-Play protection); test them on the Lichess home page, finished games, or Game Review.
 
 ## Submitting Your Plugin to the Community Directory
 

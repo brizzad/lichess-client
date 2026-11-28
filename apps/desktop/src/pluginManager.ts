@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   BUILTIN_GAME_REVIEW_MANIFEST,
+  DEFAULT_AVATAR_SERVICE_URL,
   GAME_REVIEW_PLUGIN_ID,
   PLUGIN_REGISTRY_URL,
   PLUGIN_REVOCATIONS_URL,
+  computeDefaultPluginEntry,
   createLccPackage,
   escapeHtml,
   findRevocation,
@@ -80,6 +82,7 @@ export class PluginManager {
     this.bundledCatalogDir = bundledCatalogDir;
     fs.mkdirSync(this.pluginsRootDir, { recursive: true });
     this.state = this.loadState();
+    this.revocations = this.loadLocalRevocations();
   }
 
   private loadState(): PersistedPluginsState {
@@ -176,8 +179,9 @@ export class PluginManager {
     if (id === GAME_REVIEW_PLUGIN_ID) {
       return this.state.enabledMap[GAME_REVIEW_PLUGIN_ID] !== false;
     }
-    const found = this.listPlugins().find((p) => p.manifest.id === id);
-    return Boolean(found?.enabled);
+    if (this.state.revokedMap?.[id]) return false;
+    if (!this.state.installed.some((r) => r.id === id)) return false;
+    return this.state.enabledMap[id] !== false;
   }
 
   togglePlugin(id: string, enabled: boolean): InstalledPlugin {
@@ -207,6 +211,7 @@ export class PluginManager {
   }
 
   resolvePluginAssetFile(pluginId: string, reqPath: string): string | null {
+    if (!this.isPluginEnabled(pluginId)) return null;
     const pluginDir = this.getPluginDir(pluginId);
     if (!pluginDir) return null;
 
@@ -272,7 +277,7 @@ export class PluginManager {
    * Downloads the moderation takedown list (falling back to the last cached copy and the bundled
    * one), then disables every installed plugin it matches. Returns the plugins newly disabled.
    */
-  async refreshRevocations(): Promise<Array<{ name: string; caseId: string; reason: string }>> {
+  private loadLocalRevocations(): PluginRevocation[] {
     const lists: PluginRevocation[][] = [];
     const bundled = path.join(this.bundledCatalogDir, 'revoked.json');
     for (const file of [bundled, this.revocationsCachePath]) {
@@ -282,6 +287,11 @@ export class PluginManager {
         // ignore corrupt cache
       }
     }
+    return lists.flat();
+  }
+
+  async refreshRevocations(): Promise<Array<{ name: string; caseId: string; reason: string }>> {
+    const lists: PluginRevocation[][] = [this.loadLocalRevocations()];
     try {
       const resp = await fetch(PLUGIN_REVOCATIONS_URL, { signal: AbortSignal.timeout(8000), cache: 'no-store' });
       if (resp.ok) {
@@ -291,6 +301,19 @@ export class PluginManager {
       }
     } catch {
       // offline: cached/bundled lists still apply
+    }
+    // Also merge live staff takedowns from the Lichess Client moderation worker
+    try {
+      const liveResp = await fetch(`${DEFAULT_AVATAR_SERVICE_URL}/v1/plugins/revoked`, {
+        signal: AbortSignal.timeout(6000),
+        cache: 'no-store',
+      });
+      if (liveResp.ok) {
+        const liveRaw = await liveResp.json();
+        lists.push(parseRevocationList(liveRaw));
+      }
+    } catch {
+      // offline: ignore live worker error
     }
     this.revocations = lists.flat();
     return this.applyRevocations();
@@ -369,16 +392,44 @@ export class PluginManager {
     }
 
     const destDir = path.join(this.pluginsRootDir, manifest.id);
-    fs.rmSync(destDir, { recursive: true, force: true });
-    this.copyDirSafely(folderPath, destDir);
+    const resolvedSrc = path.resolve(folderPath);
+    const resolvedDest = path.resolve(destDir);
+    if (resolvedSrc === resolvedDest || resolvedDest.startsWith(resolvedSrc + path.sep)) {
+      throw new Error('Cannot install a plugin from its own active installation folder.');
+    }
 
-    // Never install something moderation has taken down (also catches renamed copies by hash).
-    const takedown = findRevocation(manifest, this.computeInstalledHashes(manifest.id), this.revocations);
-    if (takedown) {
+    const stagingDir = path.join(this.pluginsRootDir, `.staging-${manifest.id}-${Date.now()}`);
+    try {
+      this.copyDirSafely(folderPath, stagingDir);
+
+      // Hash staged files before touching any existing installation.
+      const stagedHashes: Record<string, string> = {};
+      const walkStaged = (abs: string, rel: string) => {
+        for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
+          if (entry.isSymbolicLink()) continue;
+          const childAbs = path.join(abs, entry.name);
+          const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+          if (entry.isDirectory()) walkStaged(childAbs, childRel);
+          else if (entry.isFile()) {
+            stagedHashes[childRel] = crypto.createHash('sha256').update(fs.readFileSync(childAbs)).digest('hex');
+          }
+        }
+      };
+      walkStaged(stagingDir, '');
+
+      // Never install something moderation has taken down (also catches renamed copies by hash).
+      const takedown = findRevocation(manifest, stagedHashes, this.revocations);
+      if (takedown) {
+        throw new Error(
+          `This plugin was removed by Lichess Client moderation (case ${takedown.caseId}): ${takedown.reason}`
+        );
+      }
+
       fs.rmSync(destDir, { recursive: true, force: true });
-      throw new Error(
-        `This plugin was removed by Lichess Client moderation (case ${takedown.caseId}): ${takedown.reason}`
-      );
+      fs.renameSync(stagingDir, destDir);
+    } catch (err) {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+      throw err;
     }
     if (this.state.revokedMap?.[manifest.id]) delete this.state.revokedMap[manifest.id];
 
@@ -531,15 +582,14 @@ export class PluginManager {
       new Set<PluginPermission>([...input.permissions, ...(hasEasyScript ? (['lichess-dom'] as const) : []), ...inferred])
     );
 
+    const defaultEntry = computeDefaultPluginEntry(permissions, hasEasyScript);
     const entry = {
-      ...(permissions.includes('lichess-dom')
-        ? hasEasyScript
-          ? { script: 'content.js' }
-          : { css: 'style.css', script: 'content.js' }
-        : {}),
-      ...(permissions.includes('custom-page') ? { page: 'index.html' } : {}),
+      ...(defaultEntry ?? {}),
       ...(input.entry ?? {}),
     };
+    if (hasEasyScript && !input.entry?.css) {
+      delete entry.css;
+    }
 
     const validation = validatePluginManifest({
       ...input,
@@ -577,9 +627,43 @@ export class PluginManager {
       if (manifest.entry?.script) {
         const jsTarget = path.join(tmpDir, manifest.entry.script);
         fs.mkdirSync(path.dirname(jsTarget), { recursive: true });
-        const scriptContent = hasEasyScript
-          ? input.easyScriptCode!.trim() + '\n'
-          : `// ${safeCommentName} (${manifest.id})\n// Standard plugin script (optional Easy Scripting API is also available via LC.*).\n// Fair Play Reminder: Never provide engine assistance during live games.\nconsole.log('[Lichess Client Plugin] Loaded ${manifest.id}');\n`;
+        let scriptContent: string;
+        if (hasEasyScript) {
+          scriptContent = input.easyScriptCode!.trim() + '\n';
+        } else if (manifest.permissions.includes('review-hook')) {
+          scriptContent = `// ${safeCommentName} (${manifest.id})
+// Runs inside Lichess Client's built-in Game Review (requires "review-hook" permission).
+// Docs: https://github.com/brizzad/lichess-client/blob/main/plugins/PLUGIN_SDK.md
+window.LichessClientSDK?.definePlugin(
+  { id: ${JSON.stringify(manifest.id)}, name: ${JSON.stringify(manifest.name)}, version: ${JSON.stringify(manifest.version)} },
+  (ctx) => {
+    ctx.review.modify({
+      addPanelSection(move) {
+        return {
+          title: ${JSON.stringify(manifest.name)},
+          lines: [\`Move \${move.moveNumber}: \${move.san} (Best: \${move.bestMoveSan})\`],
+        };
+      },
+    });
+  }
+);
+`;
+        } else if (manifest.permissions.includes('game-finished-hook')) {
+          scriptContent = `// ${safeCommentName} (${manifest.id})
+// Runs on finished Lichess games (Fair-Play safe).
+// Docs: https://github.com/brizzad/lichess-client/blob/main/plugins/EASY_SCRIPTING_API.md
+LC.onGameFinished((game) => {
+  LC.toast('Finished game ' + game.id + ' — time to review!');
+});
+`;
+        } else {
+          scriptContent = `// ${safeCommentName} (${manifest.id})
+// Standard plugin script (Easy Scripting API is available via LC.*, and SDK via window.LichessClientSDK).
+// Fair Play Reminder: Scripts pause during live games unless reviewed with "live-game-qol".
+// Docs: https://github.com/brizzad/lichess-client/blob/main/plugins/README.md
+console.log('[Lichess Client Plugin] Loaded ${manifest.id}');
+`;
+        }
         fs.writeFileSync(jsTarget, scriptContent, 'utf-8');
       }
 
@@ -644,6 +728,10 @@ export class PluginManager {
     if (!fs.existsSync(lccFilePath)) {
       throw new Error('Selected .lcc file does not exist.');
     }
+    const stat = fs.statSync(lccFilePath);
+    if (stat.size > 15 * 1024 * 1024) {
+      throw new Error('Selected .lcc file exceeds the 15 MB size limit.');
+    }
     let parsed: unknown;
     try {
       parsed = JSON.parse(fs.readFileSync(lccFilePath, 'utf-8'));
@@ -657,6 +745,10 @@ export class PluginManager {
     }
 
     const { manifest, files, integrity } = validation.pkg;
+    const totalFileCount = Object.keys(files).length + (Object.prototype.hasOwnProperty.call(files, 'manifest.json') ? 0 : 1);
+    if (totalFileCount > MAX_PLUGIN_FILES) {
+      throw new Error(`Plugin archive contains too many files (max ${MAX_PLUGIN_FILES} including manifest.json).`);
+    }
     if (manifest.id === GAME_REVIEW_PLUGIN_ID) {
       throw new Error(`Plugin ID "${GAME_REVIEW_PLUGIN_ID}" is reserved for the built-in Game Review plugin.`);
     }
@@ -802,10 +894,19 @@ export class PluginManager {
       for (const item of remote.plugins) {
         if (item?.manifest?.id) {
           const existing = byId.get(item.manifest.id);
-          byId.set(item.manifest.id, {
+          const merged: PluginRegistryEntry = {
             ...existing,
             ...item,
-          });
+          };
+          if (
+            item.rawBaseUrl &&
+            !item.bundlePath &&
+            existing?.bundlePath &&
+            existing.manifest?.version !== item.manifest.version
+          ) {
+            delete merged.bundlePath;
+          }
+          byId.set(item.manifest.id, merged);
         }
       }
 

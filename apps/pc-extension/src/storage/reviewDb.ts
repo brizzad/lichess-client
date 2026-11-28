@@ -20,8 +20,11 @@ export interface StoredUserGame {
   game: LichessGame;
 }
 
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  const p = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -38,9 +41,24 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore(PROFILES_STORE, { keyPath: 'username' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        cachedDbPromise = null;
+      };
+      db.onclose = () => {
+        cachedDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedDbPromise = null;
+      reject(req.error);
+    };
   });
+  cachedDbPromise = p;
+  return p;
 }
 
 export async function saveReviewReport(report: GameReviewReport): Promise<void> {
@@ -50,6 +68,7 @@ export async function saveReviewReport(report: GameReviewReport): Promise<void> 
     tx.objectStore(REVIEWS_STORE).put(report);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
   });
 }
 
@@ -115,6 +134,7 @@ export async function saveUserGames(username: string, games: LichessGame[]): Pro
     }
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
   });
 }
 
@@ -157,6 +177,7 @@ export async function savePlayerProfile(profile: PlayerProfile): Promise<void> {
     tx.objectStore(PROFILES_STORE).put(profile);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
   });
 }
 
@@ -169,10 +190,23 @@ export async function recordReviewedGameInProfile(
 ): Promise<PlayerProfile | null> {
   const cleanUser = username.trim();
   if (!cleanUser) return null;
+  const userKey = cleanUser.toLowerCase();
   const snap = computeGameSkillSnapshot(report, cleanUser);
   if (!snap) return null;
-  const existing = await getPlayerProfile(cleanUser);
-  const updated = updatePlayerProfile(existing, cleanUser, snap);
-  await savePlayerProfile(updated);
-  return updated;
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(PROFILES_STORE, 'readwrite');
+    const store = tx.objectStore(PROFILES_STORE);
+    let updated: PlayerProfile | null = null;
+    const getReq = store.get(userKey);
+    getReq.onsuccess = () => {
+      const existing = (getReq.result as PlayerProfile | undefined) ?? null;
+      updated = updatePlayerProfile(existing, cleanUser, snap);
+      store.put(updated);
+    };
+    getReq.onerror = () => reject(getReq.error);
+    tx.oncomplete = () => resolve(updated);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+  });
 }

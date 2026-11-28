@@ -6,6 +6,7 @@ import {
   BUILTIN_GAME_REVIEW_MANIFEST,
   GAME_REVIEW_PLUGIN_ID,
   buildPluginSubmissionIssueUrl,
+  computeDefaultPluginEntry,
   createDefaultBuiltinPlugins,
   createLccPackage,
   escapeHtml,
@@ -192,5 +193,71 @@ describe('Plugin Manifest & Submission Helpers', () => {
     expect(escapeHtml('<script>alert("xss" & \'1\')</script>')).toBe(
       '&lt;script&gt;alert(&quot;xss&quot; &amp; &#39;1&#39;)&lt;/script&gt;'
     );
+  });
+
+  it('computes default manifest entry points for review-hook, easy script, and custom-page plugins', () => {
+    expect(computeDefaultPluginEntry(['review-hook', 'storage'], false)).toEqual({ script: 'content.js' });
+    expect(computeDefaultPluginEntry(['lichess-dom'], false)).toEqual({ css: 'style.css', script: 'content.js' });
+    expect(computeDefaultPluginEntry(['lichess-dom', 'game-finished-hook'], true)).toEqual({ script: 'content.js' });
+    expect(computeDefaultPluginEntry(['custom-page', 'menu'], false)).toEqual({ page: 'index.html' });
+    expect(computeDefaultPluginEntry(['storage'], false)).toBeUndefined();
+  });
+
+  it('hardens live-game integrity checks, revocation hash matching, and safe relative paths', () => {
+    const manifest = {
+      id: 'live-qol-test',
+      name: 'Live QoL',
+      version: '1.0.0',
+      author: 'Tester',
+      description: 'Test plugin',
+      category: 'utility' as const,
+      permissions: ['live-game-qol' as const],
+      entry: { script: 'content.js' },
+      fairPlaySafe: true as const,
+    };
+
+    // Deleting a reviewed file must not pass live-game integrity check
+    expect(
+      isLiveGameAllowed({
+        manifest,
+        source: 'registry',
+        moderated: true,
+        reviewedHashes: { 'manifest.json': 'aaa', 'content.js': 'bbb' },
+        installedHashes: { 'content.js': 'bbb' },
+      })
+    ).toBe(false);
+
+    // Prototype key in installedHashes must not throw
+    expect(
+      isLiveGameAllowed({
+        manifest,
+        source: 'registry',
+        moderated: true,
+        reviewedHashes: { 'content.js': 'bbb' },
+        installedHashes: { toString: 'bbb' },
+      })
+    ).toBe(false);
+
+    // Uppercase revoked file hash still matches lowercase installed hash
+    const hit = findRevocation(
+      { id: 'renamed-copy', version: '1.0.0' },
+      { 'content.js': 'deadbeef' },
+      [
+        {
+          id: 'original-bad',
+          fileHashes: { 'content.js': 'DEADBEEF' },
+          caseId: 'case-1',
+          reason: 'Cheating',
+          revokedAt: '2026-01-01T00:00:00Z',
+        },
+      ]
+    );
+    expect(hit?.caseId).toBe('case-1');
+
+    // Reject untrimmed paths and prototype pollution segments
+    expect(isSafeRelativePluginPath(' content.js')).toBe(false);
+    expect(isSafeRelativePluginPath('__proto__/evil.js')).toBe(false);
+    expect(isSafeRelativePluginPath('constructor/evil.js')).toBe(false);
+    expect(isSafeRelativePluginPath('src/content.js')).toBe(true);
   });
 });

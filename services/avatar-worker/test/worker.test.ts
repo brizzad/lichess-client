@@ -1,0 +1,530 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { handleRequest, _resetWorkerCachesForTests, type Env } from '../src/index.js';
+
+function createMockKv() {
+  const store = new Map<string, string | ArrayBuffer>();
+  let getCount = 0;
+  const kv = {
+    get _getCount() {
+      return getCount;
+    },
+    _resetGetCount() {
+      getCount = 0;
+    },
+    async get(key: string, type?: string) {
+      getCount++;
+      const val = store.get(key);
+      if (val === undefined) return null;
+      if (type === 'json') return typeof val === 'string' ? JSON.parse(val) : null;
+      if (type === 'arrayBuffer') return val instanceof ArrayBuffer ? val : null;
+      return val;
+    },
+    async put(key: string, value: string | ArrayBuffer) {
+      store.set(key, value);
+    },
+    async delete(key: string) {
+      store.delete(key);
+    },
+    async list(opts?: { prefix?: string; limit?: number }) {
+      const prefix = opts?.prefix ?? '';
+      const limit = opts?.limit ?? 1000;
+      const keys = Array.from(store.keys())
+        .filter((k) => k.startsWith(prefix))
+        .sort()
+        .slice(0, limit)
+        .map((name) => ({ name }));
+      return { keys, list_complete: true, cacheStatus: null };
+    },
+  };
+  return kv as unknown as KVNamespace & { _getCount: number; _resetGetCount: () => void };
+}
+
+const VALID_PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  _resetWorkerCachesForTests();
+});
+
+describe('Avatar Cloudflare Worker', () => {
+  it('verifies Lichess OAuth token, uploads PNG, serves it, batches, and deletes it', async () => {
+    const env: Env = { AVATARS_KV: createMockKv() };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({ id: 'drnykterstein', username: 'DrNykterstein' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    // 1. Rejects unauthenticated upload
+    const unauth = await handleRequest(
+      new Request('https://avatars.example/v1/avatar', { method: 'PUT', body: VALID_PNG }),
+      env
+    );
+    expect(unauth.status).toBe(401);
+
+    // 2. Rejects SVG upload even with valid token
+    const svgRes = await handleRequest(
+      new Request('https://avatars.example/v1/avatar', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer lip_valid_token_12345' },
+        body: '<svg onload="alert(1)"></svg>',
+      }),
+      env
+    );
+    expect(svgRes.status).toBe(415);
+
+    // 3. Accepts valid PNG upload
+    const putRes = await handleRequest(
+      new Request('https://avatars.example/v1/avatar', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer lip_valid_token_12345', 'Content-Type': 'image/png' },
+        body: VALID_PNG,
+      }),
+      env
+    );
+    expect(putRes.status).toBe(200);
+    const putJson = (await putRes.json()) as { ok: boolean; username: string; url: string };
+    expect(putJson.ok).toBe(true);
+    expect(putJson.username).toBe('drnykterstein');
+    expect(putJson.url).toContain('/v1/avatars/drnykterstein?v=');
+
+    // 4. Batch lookup returns the uploaded avatar and omits unknown users
+    const batchRes = await handleRequest(
+      new Request('https://avatars.example/v1/avatars/batch?users=DrNykterstein,unknown_user'),
+      env
+    );
+    expect(batchRes.status).toBe(200);
+    const batchJson = (await batchRes.json()) as { avatars: Record<string, { url: string }> };
+    expect(batchJson.avatars.drnykterstein?.url).toBe(putJson.url);
+    expect(batchJson.avatars.unknown_user).toBeUndefined();
+
+    // 5. GET single image serves PNG bytes with safe headers
+    const getRes = await handleRequest(new Request(putJson.url), env);
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get('Content-Type')).toBe('image/png');
+    expect(getRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
+
+    // 6. DELETE removes avatar
+    const delRes = await handleRequest(
+      new Request('https://avatars.example/v1/avatar', {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer lip_valid_token_12345' },
+      }),
+      env
+    );
+    expect(delRes.status).toBe(200);
+
+    const afterDel = await handleRequest(new Request('https://avatars.example/v1/avatars/drnykterstein'), env);
+    expect(afterDel.status).toBe(404);
+  });
+
+  it('supports granting 3+ custom badges, rejects official chess titles (GM/IM), and returns them in batch', async () => {
+    const env: Env = {
+      AVATARS_KV: createMockKv(),
+      ADMIN_SECRET: 'super-secret-admin-key-123456',
+    };
+
+    // Unauthenticated admin request rejected
+    const unauth = await handleRequest(
+      new Request('https://avatars.example/v1/admin/badges/brizzad', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ badges: ['DEV'] }),
+      }),
+      env
+    );
+    expect(unauth.status).toBe(401);
+
+    // Rejects official chess titles handled by Lichess
+    const gmAttempt = await handleRequest(
+      new Request('https://avatars.example/v1/admin/badges/brizzad', {
+        method: 'PUT',
+        headers: {
+          Authorization: 'Bearer super-secret-admin-key-123456',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ badges: ['IM', 'YT'] }),
+      }),
+      env
+    );
+    expect(gmAttempt.status).toBe(400);
+
+    // Grants 3+ custom badges (DEV, YT, TW, COACH)
+    const grantRes = await handleRequest(
+      new Request('https://avatars.example/v1/admin/badges/brizzad', {
+        method: 'PUT',
+        headers: {
+          Authorization: 'Bearer super-secret-admin-key-123456',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ badges: ['dev', 'YT', 'TW', 'COACH'] }),
+      }),
+      env
+    );
+    expect(grantRes.status).toBe(200);
+    const grantJson = (await grantRes.json()) as { badges: string[] };
+    expect(grantJson.badges).toEqual(['DEV', 'YT', 'TW', 'COACH']);
+
+    // Batch lookup returns all 4 badges
+    const batchRes = await handleRequest(
+      new Request('https://avatars.example/v1/avatars/batch?users=brizzad,someoneelse'),
+      env
+    );
+    expect(batchRes.status).toBe(200);
+    const batchJson = (await batchRes.json()) as { badges: Record<string, string[]> };
+    expect(batchJson.badges.brizzad).toEqual(['DEV', 'YT', 'TW', 'COACH']);
+    expect(batchJson.badges.someoneelse).toBeUndefined();
+  });
+
+  it('supports admin avatar takedown and banning/unbanning abusive accounts', async () => {
+    const env: Env = {
+      AVATARS_KV: createMockKv(),
+      ADMIN_SECRET: 'super-secret-admin-key-123456',
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({ id: 'badactor', username: 'BadActor' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    // User uploads an avatar
+    const upload1 = await handleRequest(
+      new Request('https://avatars.example/v1/avatar', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer lip_valid_token_12345' },
+        body: VALID_PNG,
+      }),
+      env
+    );
+    expect(upload1.status).toBe(200);
+
+    // Unauthenticated admin delete is rejected
+    const unauthDel = await handleRequest(
+      new Request('https://avatars.example/v1/admin/avatars/badactor', { method: 'DELETE' }),
+      env
+    );
+    expect(unauthDel.status).toBe(401);
+
+    // Admin removes the avatar
+    const adminDel = await handleRequest(
+      new Request('https://avatars.example/v1/admin/avatars/badactor', {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer super-secret-admin-key-123456' },
+      }),
+      env
+    );
+    expect(adminDel.status).toBe(200);
+    const afterTakedown = await handleRequest(
+      new Request('https://avatars.example/v1/avatars/badactor'),
+      env
+    );
+    expect(afterTakedown.status).toBe(404);
+
+    // User re-uploads, then admin bans them (which also removes their avatar)
+    const upload2 = await handleRequest(
+      new Request('https://avatars.example/v1/avatar', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer lip_valid_token_12345' },
+        body: VALID_PNG,
+      }),
+      env
+    );
+    expect(upload2.status).toBe(200);
+
+    const banRes = await handleRequest(
+      new Request('https://avatars.example/v1/admin/bans/badactor', {
+        method: 'PUT',
+        headers: {
+          Authorization: 'Bearer super-secret-admin-key-123456',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ reason: 'NSFW image' }),
+      }),
+      env
+    );
+    expect(banRes.status).toBe(200);
+
+    // Avatar was purged on ban
+    const afterBanGet = await handleRequest(
+      new Request('https://avatars.example/v1/avatars/badactor'),
+      env
+    );
+    expect(afterBanGet.status).toBe(404);
+
+    // Further uploads are rejected with 403
+    const blockedUpload = await handleRequest(
+      new Request('https://avatars.example/v1/avatar', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer lip_valid_token_12345' },
+        body: VALID_PNG,
+      }),
+      env
+    );
+    expect(blockedUpload.status).toBe(403);
+
+    // Admin unbans user -> uploads work again
+    const unbanRes = await handleRequest(
+      new Request('https://avatars.example/v1/admin/bans/badactor', {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer super-secret-admin-key-123456' },
+      }),
+      env
+    );
+    expect(unbanRes.status).toBe(200);
+
+    const upload3 = await handleRequest(
+      new Request('https://avatars.example/v1/avatar', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer lip_valid_token_12345' },
+        body: VALID_PNG,
+      }),
+      env
+    );
+    expect(upload3.status).toBe(200);
+  });
+
+  it('enforces owner (brizzad), moderator (toggleable MOD tag & limits), helper (helper reports), PFP override, and plugin takedowns', async () => {
+    const env: Env = { AVATARS_KV: createMockKv() };
+
+    // Map bearer tokens to different Lichess accounts
+    const tokenUsers: Record<string, { id: string; username: string }> = {
+      'Bearer tok_owner_1234': { id: 'brizzad', username: 'brizzad' },
+      'Bearer tok_mod_1234': { id: 'moduser', username: 'ModUser' },
+      'Bearer tok_helper_1234': { id: 'helperuser', username: 'HelperUser' },
+      'Bearer tok_regular_1234': { id: 'regularjoe', username: 'RegularJoe' },
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const auth = (init?.headers as Record<string, string>)?.Authorization ?? '';
+      const u = tokenUsers[auth];
+      if (!u) return new Response('Unauthorized', { status: 401 });
+      return new Response(JSON.stringify(u), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    // 1. brizzad automatically has owner role & full permissions
+    const ownerMe = await handleRequest(
+      new Request('https://avatars.example/v1/staff/me', { headers: { Authorization: 'Bearer tok_owner_1234' } }),
+      env
+    );
+    expect(ownerMe.status).toBe(200);
+    const ownerProfile = (await ownerMe.json()) as { role: string; permissions: { manageRoles: boolean; manageAnyPfp: boolean; revokePlugins: boolean } };
+    expect(ownerProfile.role).toBe('owner');
+    expect(ownerProfile.permissions.manageRoles).toBe(true);
+    expect(ownerProfile.permissions.manageAnyPfp).toBe(true);
+    expect(ownerProfile.permissions.revokePlugins).toBe(true);
+
+    // 2. Owner assigns moderator and helper roles
+    const assignMod = await handleRequest(
+      new Request('https://avatars.example/v1/staff/roles/moduser', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer tok_owner_1234', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'moderator' }),
+      }),
+      env
+    );
+    expect(assignMod.status).toBe(200);
+
+    const assignHelper = await handleRequest(
+      new Request('https://avatars.example/v1/staff/roles/helperuser', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer tok_owner_1234', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'helper' }),
+      }),
+      env
+    );
+    expect(assignHelper.status).toBe(200);
+
+    // 3. Moderator gets MOD badge by default and can toggle it off & back on
+    const batch1 = await (
+      await handleRequest(new Request('https://avatars.example/v1/avatars/batch?users=brizzad,moduser,helperuser'), env)
+    ).json() as { badges: Record<string, string[]> };
+    expect(batch1.badges.brizzad).toContain('DEV');
+    expect(batch1.badges.moduser).toContain('MOD');
+    expect(batch1.badges.helperuser).toContain('HELPER');
+
+    const toggleOff = await handleRequest(
+      new Request('https://avatars.example/v1/staff/tag', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer tok_mod_1234', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tag: 'MOD', visible: false }),
+      }),
+      env
+    );
+    expect(toggleOff.status).toBe(200);
+
+    const batch2 = await (
+      await handleRequest(new Request('https://avatars.example/v1/avatars/batch?users=moduser'), env)
+    ).json() as { badges: Record<string, string[]> };
+    expect(batch2.badges.moduser).toBeUndefined();
+
+    // 4. Moderator can change/remove regular user's PFP, but CANNOT touch owner's PFP or assign roles
+    const modSetRegularPfp = await handleRequest(
+      new Request('https://avatars.example/v1/staff/avatars/regularjoe', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer tok_mod_1234' },
+        body: VALID_PNG,
+      }),
+      env
+    );
+    expect(modSetRegularPfp.status).toBe(200);
+
+    const modTouchOwner = await handleRequest(
+      new Request('https://avatars.example/v1/staff/avatars/brizzad', {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer tok_mod_1234' },
+      }),
+      env
+    );
+    expect(modTouchOwner.status).toBe(403);
+
+    const modPromoteAttempt = await handleRequest(
+      new Request('https://avatars.example/v1/staff/roles/regularjoe', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer tok_mod_1234', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'moderator' }),
+      }),
+      env
+    );
+    expect(modPromoteAttempt.status).toBe(403);
+
+    // 5. Regular user submits a PFP report; Helper submits a Helper Report; Helper cannot see user reports
+    const userRep = await handleRequest(
+      new Request('https://avatars.example/v1/reports', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok_regular_1234', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ category: 'pfp', target: 'regularjoe', reason: 'Inappropriate profile picture' }),
+      }),
+      env
+    );
+    expect(userRep.status).toBe(201);
+
+    const helperRep = await handleRequest(
+      new Request('https://avatars.example/v1/reports', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok_helper_1234', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          queue: 'helper',
+          category: 'plugin',
+          target: 'bad-plugin',
+          reason: 'Suspicious script reported in Discord',
+        }),
+      }),
+      env
+    );
+    expect(helperRep.status).toBe(201);
+
+    const helperList = (await (
+      await handleRequest(new Request('https://avatars.example/v1/reports?queue=all'), env)
+    ).status);
+    expect(helperList).toBe(401);
+
+    const helperQueueRes = (await (
+      await handleRequest(
+        new Request('https://avatars.example/v1/reports?queue=all', {
+          headers: { Authorization: 'Bearer tok_helper_1234' },
+        }),
+        env
+      )
+    ).json()) as { reports: Array<{ queue: string }> };
+    expect(helperQueueRes.reports).toHaveLength(1);
+    expect(helperQueueRes.reports[0].queue).toBe('helper');
+
+    // 6. Owner revokes a plugin live and it appears in /v1/plugins/revoked
+    const revokeRes = await handleRequest(
+      new Request('https://avatars.example/v1/staff/plugins/revoke', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok_owner_1234', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'bad-plugin', reason: 'Fair-play violation' }),
+      }),
+      env
+    );
+    expect(revokeRes.status).toBe(200);
+
+    const liveRevoked = (await (
+      await handleRequest(new Request('https://avatars.example/v1/plugins/revoked'), env)
+    ).json()) as { revoked: Array<{ id: string }> };
+    expect(liveRevoked.revoked.some((r) => r.id === 'bad-plugin')).toBe(true);
+  });
+
+  it('uses 1 KV read per uncached user in batch, 0 on warm cache, and rate-limits spam bursts', async () => {
+    const kv = createMockKv();
+    const env: Env = { AVATARS_KV: kv };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({ id: 'spammer', username: 'Spammer' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    // Cold batch lookup for 5 users should do at most 5 KV reads (1 per user, not 3 per user)
+    kv._resetGetCount();
+    const batchCold = await handleRequest(
+      new Request('https://avatars.example/v1/avatars/batch?users=alice,bob,carol,dave,eve'),
+      env
+    );
+    expect(batchCold.status).toBe(200);
+    expect(kv._getCount).toBe(5);
+
+    // Second batch lookup for the same users hits isolate cache: 0 KV reads
+    kv._resetGetCount();
+    const batchWarm = await handleRequest(
+      new Request('https://avatars.example/v1/avatars/batch?users=eve,alice,bob,carol,dave'),
+      env
+    );
+    expect(batchWarm.status).toBe(200);
+    expect(kv._getCount).toBe(0);
+
+    // Rate-limit reports after 5 submissions from a regular user
+    for (let i = 0; i < 5; i++) {
+      const r = await handleRequest(
+        new Request('https://avatars.example/v1/reports', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tok_spammer_1234', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ category: 'pfp', target: `user_${i}`, reason: `Report number ${i}` }),
+        }),
+        env
+      );
+      expect(r.status).toBe(201);
+    }
+    const r6 = await handleRequest(
+      new Request('https://avatars.example/v1/reports', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok_spammer_1234', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ category: 'pfp', target: 'user_6', reason: 'Too many reports' }),
+      }),
+      env
+    );
+    expect(r6.status).toBe(429);
+    expect(Number(r6.headers.get('Retry-After'))).toBeGreaterThan(0);
+
+    // Rate-limit avatar uploads after 6 uploads from a regular user
+    for (let i = 0; i < 6; i++) {
+      const up = await handleRequest(
+        new Request('https://avatars.example/v1/avatar', {
+          method: 'PUT',
+          headers: { Authorization: 'Bearer tok_spammer_1234', 'Content-Type': 'image/png' },
+          body: VALID_PNG,
+        }),
+        env
+      );
+      expect(up.status).toBe(200);
+    }
+    const up7 = await handleRequest(
+      new Request('https://avatars.example/v1/avatar', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer tok_spammer_1234', 'Content-Type': 'image/png' },
+        body: VALID_PNG,
+      }),
+      env
+    );
+    expect(up7.status).toBe(429);
+  });
+});

@@ -141,20 +141,39 @@ export function isSafeThemeColor(val: unknown): val is string {
   return SAFE_COLOR_RE.test(trimmed);
 }
 
+function safeCssCommentText(raw: string): string {
+  return String(raw).replace(/\/\*|\*\//g, '').replace(/[\r\n]+/g, ' ').trim();
+}
+
 export function isSafeThemeImageUrl(val: unknown): val is string {
   if (typeof val !== 'string') return false;
   const trimmed = val.trim();
   if (!trimmed || trimmed.length > 350_000) return false;
-  if (/^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml)(;charset=[^;,]+)?(;base64)?,/i.test(trimmed)) {
-    // Reject embedded script tags inside SVG data URIs
-    const decoded = (() => {
-      try {
-        return decodeURIComponent(trimmed);
-      } catch {
-        return trimmed;
+  const dataMatch = trimmed.match(/^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml)(?:;charset=[^;,]+)?(;base64)?,(.*)$/i);
+  if (dataMatch) {
+    const subtype = dataMatch[1].toLowerCase();
+    const isBase64 = Boolean(dataMatch[2]);
+    const payload = dataMatch[3];
+    if (subtype === 'svg+xml') {
+      let decoded: string;
+      if (isBase64) {
+        try {
+          decoded =
+            typeof Buffer !== 'undefined'
+              ? Buffer.from(payload, 'base64').toString('utf8')
+              : atob(payload);
+        } catch {
+          return false;
+        }
+      } else {
+        try {
+          decoded = decodeURIComponent(payload);
+        } catch {
+          decoded = payload;
+        }
       }
-    })();
-    if (/<script\b|javascript:|on\w+\s*=/i.test(decoded)) return false;
+      if (/<script\b|javascript:|on\w+\s*=/i.test(decoded)) return false;
+    }
     return true;
   }
   try {
@@ -553,6 +572,9 @@ export function mergeThemeStack(activePacksTopFirst: LichessTheme[]): LichessThe
     if (typeof pack.backgroundOpacity === 'number') backgroundOpacity = pack.backgroundOpacity;
 
     if (pack.board) {
+      if (pack.board.lightSquare && pack.board.darkSquare && !pack.board.boardImageUrl) {
+        delete mergedBoard.boardImageUrl;
+      }
       for (const [k, v] of Object.entries(pack.board)) {
         if (typeof v === 'string' && v.trim()) {
           mergedBoard[k as keyof ThemeBoardStyle] = v;
@@ -575,7 +597,7 @@ export function mergeThemeStack(activePacksTopFirst: LichessTheme[]): LichessThe
     }
 
     if (pack.customCss && pack.customCss.trim()) {
-      cssLayers.push(`/* Layer: ${pack.name} */\n${pack.customCss.trim()}`);
+      cssLayers.push(`/* Layer: ${safeCssCommentText(pack.name)} */\n${pack.customCss.trim()}`);
     }
   }
 
@@ -634,8 +656,14 @@ export function compileThemeCss(
 
   const p: ThemePalette = {
     ...(LICHESS_DEFAULT_THEME.palette as ThemePalette),
-    ...(theme.palette ?? {}),
   };
+  if (theme.palette) {
+    for (const [k, v] of Object.entries(theme.palette)) {
+      if (typeof v === 'string' && isSafeThemeColor(v)) {
+        p[k as keyof ThemePalette] = v.trim();
+      }
+    }
+  }
   const radius =
     typeof theme.borderRadiusPx === 'number'
       ? `${Math.max(0, Math.min(12, Math.round(theme.borderRadiusPx)))}px`
@@ -666,8 +694,10 @@ export function compileThemeCss(
       ? '0 2px 6px rgba(44, 32, 64, 0.08), 0 1px 2px rgba(44, 32, 64, 0.06)'
       : '0 2px 2px 0 rgba(0, 0, 0, 0.14), 0 3px 1px -2px rgba(0, 0, 0, 0.2), 0 1px 5px 0 rgba(0, 0, 0, 0.12)';
 
+  const safeName = safeCssCommentText(theme.name);
+  const safeId = safeCssCommentText(theme.id);
   const lichessCss = `
-/* Lichess Client Theme: ${theme.name} (${theme.id}) */
+/* Lichess Client Theme: ${safeName} (${safeId}) */
 :root, body {
   color-scheme: ${colorScheme};
   --c-bg-page: ${p.bgPage} !important;
@@ -721,7 +751,7 @@ ${guardCss}
 `.trim();
 
   const clientGuiCss = `
-/* Lichess Client GUI Theme: ${theme.name} (${theme.id}) */
+/* Lichess Client GUI Theme: ${safeName} (${safeId}) */
 :root {
   color-scheme: ${colorScheme};
   /* Client Manager / Plugins tokens */

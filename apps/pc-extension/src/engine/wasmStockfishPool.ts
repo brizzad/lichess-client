@@ -22,6 +22,7 @@ class WasmStockfishWorker {
   private currentMultiPv = 2;
   private currentJob: PendingJob | null = null;
   private linesByMultiPv = new Map<number, EngineLine>();
+  private initTimer: ReturnType<typeof setTimeout> | null = null;
   private onIdle: () => void;
   private onDead: (err: Error) => void;
 
@@ -29,6 +30,29 @@ class WasmStockfishWorker {
     this.onIdle = onIdle;
     this.onDead = onDead;
     this.worker = new Worker(workerUrl);
+
+    const failWorker = (reason: string) => {
+      if (this.dead) return;
+      this.dead = true;
+      this.ready = false;
+      this.busy = false;
+      if (this.initTimer !== null) {
+        clearTimeout(this.initTimer);
+        this.initTimer = null;
+      }
+      const workerErr = new Error(reason);
+      if (this.currentJob) {
+        const job = this.currentJob;
+        this.currentJob = null;
+        job.reject(workerErr);
+      }
+      try {
+        this.worker.terminate();
+      } catch {
+        // ignore
+      }
+      this.onDead(workerErr);
+    };
 
     this.worker.onmessage = (ev: MessageEvent<string>) => {
       const data = typeof ev.data === 'string' ? ev.data : String(ev.data ?? '');
@@ -39,18 +63,18 @@ class WasmStockfishWorker {
     };
 
     this.worker.onerror = (err) => {
-      if (this.dead) return;
-      this.dead = true;
-      this.ready = false;
-      this.busy = false;
-      const workerErr = new Error(`Stockfish WASM worker error: ${err.message || 'unknown error'}`);
-      if (this.currentJob) {
-        const job = this.currentJob;
-        this.currentJob = null;
-        job.reject(workerErr);
-      }
-      this.onDead(workerErr);
+      failWorker(`Stockfish WASM worker error: ${err.message || 'unknown error'}`);
     };
+
+    this.worker.onmessageerror = () => {
+      failWorker('Stockfish WASM worker message deserialization error.');
+    };
+
+    this.initTimer = setTimeout(() => {
+      if (!this.ready && !this.dead) {
+        failWorker('Stockfish WASM worker timed out during initialization.');
+      }
+    }, 15_000);
 
     this.worker.postMessage('uci');
     this.worker.postMessage('setoption name Hash value 32');
@@ -78,7 +102,22 @@ class WasmStockfishWorker {
     this.worker.postMessage(`go depth ${job.depth}`);
   }
 
-  public destroy(): void {
+  public destroy(reason?: Error): void {
+    this.dead = true;
+    this.ready = false;
+    this.busy = false;
+    if (this.initTimer !== null) {
+      clearTimeout(this.initTimer);
+      this.initTimer = null;
+    }
+    if (this.currentJob) {
+      const job = this.currentJob;
+      this.currentJob = null;
+      job.reject(reason ?? new Error('Stockfish WASM worker destroyed.'));
+    }
+    this.worker.onmessage = null;
+    this.worker.onerror = null;
+    this.worker.onmessageerror = null;
     try {
       this.worker.postMessage('quit');
       this.worker.terminate();
@@ -89,6 +128,10 @@ class WasmStockfishWorker {
 
   private handleLine(line: string): void {
     if (line === 'readyok') {
+      if (this.initTimer !== null) {
+        clearTimeout(this.initTimer);
+        this.initTimer = null;
+      }
       this.ready = true;
       this.onIdle();
       return;
@@ -211,8 +254,8 @@ export class WasmStockfishPool implements PositionEvaluator {
     options: { depth: number; multiPv: number },
     onProgress?: (completed: number, total: number) => void
   ): Promise<PositionEval[]> {
-    // Cap WASM depth at 15 for snappy ~4-8s standalone reviews while keeping high accuracy
-    const wasmDepth = Math.min(15, Math.max(10, options.depth));
+    // Cap WASM depth at 15 while respecting lower depths requested by beginner coach bots
+    const wasmDepth = Math.min(15, Math.max(1, options.depth));
     let completed = 0;
     const total = fens.length;
 
@@ -234,7 +277,7 @@ export class WasmStockfishPool implements PositionEvaluator {
       this.queue.shift()!.reject(err);
     }
     for (const w of this.workers) {
-      w.destroy();
+      w.destroy(err);
     }
     this.workers = [];
   }

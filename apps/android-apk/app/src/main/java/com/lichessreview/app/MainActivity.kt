@@ -123,12 +123,14 @@ class MainActivity : AppCompatActivity() {
                 try {
                   var u = new URL(href);
                   var segs = u.pathname.split('/').filter(Boolean);
-                  for (var i = 0; i < segs.length; i++) {
-                    var s = segs[i];
-                    if (s.charAt(0) === '@') return null;
-                    if (NON_GAME[s.toLowerCase()]) continue;
-                    if (/^[a-zA-Z0-9]{8,12}$/.test(s)) return s.slice(0, 8);
+                  if (segs.length === 0) return null;
+                  var first = segs[0];
+                  if (first.charAt(0) === '@') return null;
+                  if (first.toLowerCase() === 'game' && segs[1] && segs[1].toLowerCase() === 'export' && segs[2]) {
+                    return /^[a-zA-Z0-9]{8,12}$/.test(segs[2]) ? segs[2].slice(0, 8) : null;
                   }
+                  if (NON_GAME[first.toLowerCase()]) return null;
+                  if (/^[a-zA-Z0-9]{8,12}$/.test(first)) return first.slice(0, 8);
                 } catch(e) {}
                 return null;
               }
@@ -144,7 +146,7 @@ class MainActivity : AppCompatActivity() {
                 if (rw && rw.textContent && rw.textContent.trim().length > 0) return true;
                 if (document.querySelector('.follow-up, .rematch, .rclock.outoftime')) return true;
                 if (document.querySelector('.analyse__tools, .analyse__underboard, .game__meta__infos')) return true;
-                if (document.querySelector('a.fbt.analysis, a[href*="/analysis"]')) return true;
+                if (document.querySelector('.follow-up a[href*="/analysis"], .round__underboard a[href*="/analysis"], a.fbt.analysis')) return true;
                 return false;
               }
               var lastUrl = '';
@@ -197,7 +199,6 @@ class MainActivity : AppCompatActivity() {
               }
               var t = null;
               function sched() {
-                syncDasherClientBtn();
                 if (t !== null) return;
                 t = setTimeout(function() { t = null; syncBtn(); syncDasherClientBtn(); }, 250);
               }
@@ -303,6 +304,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var cachedAvatarRuntimeJs: String? = null
+
+    private fun applyAndroidAvatarInjection(webView: WebView?) {
+        val wv = webView ?: return
+        val script = cachedAvatarRuntimeJs ?: try {
+            assets.open("review/avatar-runtime.js").bufferedReader().use { it.readText() }.also {
+                cachedAvatarRuntimeJs = it
+            }
+        } catch (_: Exception) {
+            return
+        }
+        wv.evaluateJavascript(script, null)
+    }
+
     private fun applyAndroidThemeCss(webView: WebView?, isClientGui: Boolean) {
         val wv = webView ?: return
         val prefs = getSharedPreferences("lichess_client_themes", MODE_PRIVATE)
@@ -364,13 +379,30 @@ class MainActivity : AppCompatActivity() {
 
     private fun isRevoked(item: JSONObject, revoked: JSONArray?): Boolean {
         if (revoked == null) return false
+        val itemHashes = HashSet<String>()
+        val script = item.optString("script", "")
+        if (script.isNotEmpty()) itemHashes.add(sha256Hex(script).lowercase())
+        val css = item.optString("css", "")
+        if (css.isNotEmpty()) itemHashes.add(sha256Hex(css).lowercase())
+
         for (i in 0 until revoked.length()) {
             val rv = revoked.optJSONObject(i) ?: continue
-            if (rv.optString("id") != item.optString("id")) continue
-            val versions = rv.optJSONArray("versions") ?: return true
-            for (j in 0 until versions.length()) {
-                val v = versions.optString(j)
-                if (v == "*" || v == item.optString("version")) return true
+            if (rv.optString("id") == item.optString("id")) {
+                val versions = rv.optJSONArray("versions") ?: return true
+                for (j in 0 until versions.length()) {
+                    val v = versions.optString(j)
+                    if (v == "*" || v == item.optString("version")) return true
+                }
+            }
+            val fileHashes = rv.optJSONObject("fileHashes")
+            if (fileHashes != null && itemHashes.isNotEmpty()) {
+                val keys = fileHashes.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    if (key == "manifest.json") continue
+                    val h = fileHashes.optString(key, "").lowercase()
+                    if (h.isNotEmpty() && itemHashes.contains(h)) return true
+                }
             }
         }
         return false
@@ -381,10 +413,10 @@ class MainActivity : AppCompatActivity() {
         val safeId = jsString(id)
         return """
             (() => {
+              if (!window.__lichessClientRunWhenSafe) return;
               window.__lichessClientPluginsLoaded = window.__lichessClientPluginsLoaded || {};
               if (window.__lichessClientPluginsLoaded[$safeId]) return;
               window.__lichessClientPluginsLoaded[$safeId] = true;
-              if (!window.__lichessClientRunWhenSafe) return;
               window.__lichessClientRunWhenSafe($safeId, ${if (allowLive) "true" else "false"}, () => {
                 const LC = window.__lichessClientCreateEasyApi($safeId, $permissions);
                 const previousSdk = window.LichessClientSDK;
@@ -613,6 +645,7 @@ class MainActivity : AppCompatActivity() {
                         view?.evaluateJavascript(INJECT_LICHESS_BUTTON_JS, null)
                         applyAndroidPluginInjections(view)
                         applyAndroidThemeCss(view, false)
+                        applyAndroidAvatarInjection(view)
                     }
                 }
 
@@ -954,10 +987,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun downloadAndInstallApk(apkUrl: String, version: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(
+                this,
+                "Allow 'Install unknown apps' for Lichess Client, then tap Update again.",
+                Toast.LENGTH_LONG
+            ).show()
+            try {
+                startActivity(
+                    Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (_: Exception) {
+                // Settings activity unavailable
+            }
+            return
+        }
         Toast.makeText(this, "Downloading Lichess Client v$version...", Toast.LENGTH_SHORT).show()
         thread(isDaemon = true) {
             try {
                 val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+                // Prune older cached APKs/temp files so cacheDir doesn't grow unbounded
+                updatesDir.listFiles()?.forEach { f ->
+                    if (f.name.endsWith(".apk") || f.name.endsWith(".tmp")) {
+                        f.delete()
+                    }
+                }
+                val tmpFile = File(updatesDir, "LichessClient-$version.apk.tmp")
                 val apkFile = File(updatesDir, "LichessClient-$version.apk")
                 val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = true
@@ -970,11 +1028,15 @@ class MainActivity : AppCompatActivity() {
                     throw Exception("HTTP ${conn.responseCode}")
                 }
                 conn.inputStream.use { input ->
-                    apkFile.outputStream().use { output ->
+                    tmpFile.outputStream().use { output ->
                         input.copyTo(output)
                     }
                 }
                 conn.disconnect()
+                if (!tmpFile.renameTo(apkFile)) {
+                    tmpFile.copyTo(apkFile, overwrite = true)
+                    tmpFile.delete()
+                }
 
                 val contentUri = FileProvider.getUriForFile(
                     this,

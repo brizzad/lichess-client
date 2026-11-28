@@ -158,7 +158,66 @@ describe('Optional Easy Scripting API', () => {
       'game-finished-hook',
       'live-game-qol',
     ]);
+    expect(inferPermissionsFromScript("LC.fetchGame('abcd1234')")).toEqual(['game-finished-hook']);
     expect(inferPermissionsFromScript("LC.hide('chat')")).toEqual([]);
+  });
+
+  it('supports defineSettings, auto-cleaned timers, richer getGameInfo, and fetchGame fair-play guard', async () => {
+    const store = new Map<string, string>();
+    const clearedIntervals: number[] = [];
+    const clearedTimeouts: number[] = [];
+    let nextTimerId = 1;
+
+    const page = makeFakePage('/abcd1234', ['main.round', 'main.round .result-wrap']);
+    page.win.localStorage = {
+      getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+      get length() { return store.size; },
+      key: (i: number) => Array.from(store.keys())[i] ?? null,
+    };
+    page.win.setInterval = () => nextTimerId++;
+    page.win.clearInterval = (id: number) => clearedIntervals.push(id);
+    page.win.setTimeout = () => nextTimerId++;
+    page.win.clearTimeout = (id: number) => clearedTimeouts.push(id);
+
+    const api = page.win.__lichessClientCreateEasyApi('test-plugin', ['lichess-dom', 'game-finished-hook']);
+
+    // 1. Declarative settings with defaults + persistence + onChange
+    const changes: Array<Record<string, unknown>> = [];
+    const settings = api.defineSettings([
+      { key: 'threshold', label: 'Low-time (sec)', type: 'number', default: 15 },
+      { key: 'sound', label: 'Play chime', type: 'boolean', default: true },
+    ]);
+    settings.onChange((vals: Record<string, unknown>) => changes.push(vals));
+    expect(settings.get('threshold')).toBe(15);
+    expect(settings.get('sound')).toBe(true);
+    settings.set('threshold', 10);
+    expect(api.getSetting('threshold')).toBe(10);
+    expect(changes).toEqual([{ threshold: 10, sound: true }]);
+
+    // 2. Auto-cleaned timers
+    api.every(500, () => {});
+    api.after(1000, () => {});
+    page.win.__lichessClientCleanupEasyApi('test-plugin');
+    expect(clearedIntervals.length).toBe(1);
+    expect(clearedTimeouts.length).toBe(1);
+
+    // 3. Richer getGameInfo fields exist
+    const info = api.getGameInfo();
+    expect(info).toMatchObject({
+      id: 'abcd1234',
+      myColor: null,
+      me: null,
+      opponent: null,
+      result: null,
+      resultText: null,
+    });
+
+    // 4. fetchGame refuses during live games
+    const livePage = makeFakePage('/abcd1234', ['main.round', '.rclock.running']);
+    const liveApi = livePage.win.__lichessClientCreateEasyApi('p-live', ['game-finished-hook']);
+    expect(await liveApi.fetchGame('abcd1234')).toBeNull();
   });
 });
 

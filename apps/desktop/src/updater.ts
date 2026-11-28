@@ -115,9 +115,10 @@ export function initAutoUpdater(windowGetter: () => BrowserWindow | null): void 
 
   if (app.isPackaged) {
     // Silent background check shortly after launch + periodically while open
-    setTimeout(() => {
+    const startupTimer = setTimeout(() => {
       void autoUpdater.checkForUpdates().catch(() => {});
     }, 5000);
+    startupTimer.unref();
 
     checkIntervalHandle = setInterval(() => {
       void autoUpdater.checkForUpdates().catch(() => {});
@@ -144,8 +145,29 @@ export function checkForUpdatesManual(): void {
     return;
   }
 
+  if (manualCheckInFlight) return;
   manualCheckInFlight = true;
-  void autoUpdater.checkForUpdates().catch(() => {
-    // Handled by the 'error' listener above
-  });
+  void autoUpdater
+    .checkForUpdates()
+    .then((res) => {
+      if (res === null && manualCheckInFlight) {
+        manualCheckInFlight = false;
+        const win = getWindow();
+        const opts: Electron.MessageBoxOptions = {
+          type: 'info',
+          title: 'Lichess Client',
+          message: 'Auto-updates are not enabled for this installation format.',
+          detail: `Installed version: v${app.getVersion()}. Download new releases from GitHub Releases.`,
+          buttons: ['OK'],
+        };
+        if (win && !win.isDestroyed()) {
+          void dialog.showMessageBox(win, opts);
+        } else {
+          void dialog.showMessageBox(opts);
+        }
+      }
+    })
+    .catch(() => {
+      // Handled by the 'error' listener above
+    });
 }

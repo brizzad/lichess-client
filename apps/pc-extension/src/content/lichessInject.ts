@@ -1,4 +1,13 @@
-import { extractLichessGameId } from '@lichessreview/review-core';
+import {
+  DEFAULT_AVATAR_SERVICE_URL,
+  LCC_BADGE_CATALOG,
+  extractLichessGameId,
+  isSafeAvatarServiceUrl,
+  normalizeAvatarUsername,
+  sanitizeLccBadges,
+  type AvatarSettings,
+  type LccBadgeId,
+} from '@lichessreview/review-core';
 
 /**
  * Content script injected on https://lichess.org/*
@@ -48,8 +57,8 @@ function isFinishedOrPastGameInDom(): boolean {
     return true;
   }
 
-  // 3. Finished game page with Analysis board link
-  if (document.querySelector('a.fbt.analysis, a[href*="/analysis"]')) {
+  // 3. Finished game page with Analysis board link (scoped to game area, not global #topnav)
+  if (document.querySelector('.follow-up a[href*="/analysis"], .round__underboard a[href*="/analysis"], a.fbt.analysis')) {
     return true;
   }
 
@@ -169,14 +178,266 @@ function injectDasherClientButton(): void {
   prefsLink.insertAdjacentElement('afterend', btn);
 }
 
+const AVATAR_STYLE_ID = 'lcc-avatar-style';
+const AVATAR_CLASS = 'lcc-user-avatar';
+const BADGES_WRAP_CLASS = 'lcc-badges-wrap';
+const BADGE_CLASS = 'lcc-badge';
+const HIDDEN_ICON_CLASS = 'lcc-avatar-replaced-icon';
+const MAX_AVATAR_CACHE = 1000;
+const avatarCache = new Map<string, { url: string | null; badges: LccBadgeId[]; expiresAt: number }>();
+const avatarPending = new Set<string>();
+const avatarInFlight = new Set<string>();
+const avatarFailedUrls = new Set<string>();
+let avatarGeneration = 0;
+let avatarBatchTimer: number | null = null;
+
+function setAvatarCacheEntry(
+  username: string,
+  entry: { url: string | null; badges: LccBadgeId[]; expiresAt: number }
+): void {
+  if (avatarCache.has(username)) avatarCache.delete(username);
+  avatarCache.set(username, entry);
+  if (avatarCache.size > MAX_AVATAR_CACHE) {
+    const oldest = avatarCache.keys().next().value;
+    if (oldest !== undefined) avatarCache.delete(oldest);
+  }
+}
+let avatarSettings: AvatarSettings = {
+  enabled: true,
+  showBadges: true,
+  serviceUrl: DEFAULT_AVATAR_SERVICE_URL,
+};
+
+function ensureAvatarStyle(): void {
+  if (document.getElementById(AVATAR_STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = AVATAR_STYLE_ID;
+  style.textContent =
+    `.${AVATAR_CLASS}{display:inline-block;width:1.35em;height:1.35em;border-radius:50%;` +
+    `object-fit:cover;vertical-align:-0.24em;margin-right:0.35em;background:#262421;` +
+    `border:1px solid rgba(255,255,255,0.16);flex-shrink:0;}` +
+    `.user-link.online > .${AVATAR_CLASS}{box-shadow:0 0 0 1.5px #629924;border-color:transparent;}` +
+    `h1.user-link > .${AVATAR_CLASS},#user_tag > .${AVATAR_CLASS}{width:1.45em;height:1.45em;vertical-align:-0.28em;margin-right:0.4em;}` +
+    `.${BADGES_WRAP_CLASS}{display:inline-flex;align-items:center;gap:3px;flex-wrap:wrap;vertical-align:middle;margin:0 0.34em 0 0.16em;line-height:1;}` +
+    `.${BADGE_CLASS}{display:inline-flex;align-items:center;padding:1px 5px;border-radius:3px;font-size:0.68em;font-weight:700;letter-spacing:0.04em;line-height:1.25;text-transform:uppercase;white-space:nowrap;border:1px solid transparent;font-family:"Noto Sans",system-ui,-apple-system,sans-serif;}` +
+    `h1.user-link .${BADGE_CLASS}{font-size:0.48em;padding:2px 6px;}` +
+    `.${HIDDEN_ICON_CLASS}{display:none !important;}`;
+  (document.head || document.documentElement).appendChild(style);
+}
+
+function cleanupAvatars(): void {
+  document.querySelectorAll(`img.${AVATAR_CLASS}`).forEach((img) => img.remove());
+  document.querySelectorAll(`.${HIDDEN_ICON_CLASS}`).forEach((el) => el.classList.remove(HIDDEN_ICON_CLASS));
+}
+
+function cleanupBadges(): void {
+  document.querySelectorAll(`.${BADGES_WRAP_CLASS}`).forEach((el) => el.remove());
+}
+
+function extractUsernameFromEl(el: Element): string | null {
+  if (el.id === 'user_tag') {
+    const clone = el.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll(`i, .utitle, .${AVATAR_CLASS}, .${BADGES_WRAP_CLASS}`).forEach((n) => n.remove());
+    return normalizeAvatarUsername(clone.textContent || '');
+  }
+  const href = el.getAttribute('href') || el.getAttribute('data-href') || '';
+  const m = href.match(/\/@\/([a-zA-Z0-9_-]{2,30})(?:[/?#]|$)/);
+  if (m) return normalizeAvatarUsername(m[1]);
+  if (el.tagName === 'H1' && el.classList.contains('user-link')) {
+    const pm = window.location.pathname.match(/\/@\/([a-zA-Z0-9_-]{2,30})(?:[/?#]|$)/);
+    if (pm) return normalizeAvatarUsername(pm[1]);
+  }
+  if (el.classList.contains('user-link')) {
+    const clone = el.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll(`i, .utitle, .rating, .${AVATAR_CLASS}, .${BADGES_WRAP_CLASS}`).forEach((n) => n.remove());
+    const token = (clone.textContent || '').trim().split(/\s+/)[0] || '';
+    const u = normalizeAvatarUsername(token);
+    if (u && u !== 'anonymous' && u !== 'stockfish') return u;
+  }
+  return null;
+}
+
+function applyAvatarToElement(el: Element, username: string, url: string | null, showAvatars: boolean): void {
+  const existing = el.querySelector<HTMLImageElement>(`:scope > img.${AVATAR_CLASS}`);
+  const icon = el.querySelector(`:scope > i.line`);
+  if (!showAvatars || !url || avatarFailedUrls.has(url)) {
+    existing?.remove();
+    icon?.classList.remove(HIDDEN_ICON_CLASS);
+    return;
+  }
+  if (existing) {
+    if (existing.getAttribute('data-lcc-src') !== url) {
+      existing.setAttribute('data-lcc-src', url);
+      existing.src = url;
+    }
+    icon?.classList.add(HIDDEN_ICON_CLASS);
+    return;
+  }
+  const img = document.createElement('img');
+  img.className = AVATAR_CLASS;
+  img.alt = '';
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  img.referrerPolicy = 'no-referrer';
+  img.setAttribute('data-lcc-user', username);
+  img.setAttribute('data-lcc-src', url);
+  img.src = url;
+  img.addEventListener('error', () => {
+    avatarFailedUrls.add(url);
+    const prev = avatarCache.get(username);
+    if (prev && prev.url === url) {
+      setAvatarCacheEntry(username, {
+        url: null,
+        badges: prev.badges,
+        expiresAt: Date.now() + 2 * 60 * 1000,
+      });
+    }
+    img.remove();
+    icon?.classList.remove(HIDDEN_ICON_CLASS);
+  });
+  if (icon) {
+    icon.classList.add(HIDDEN_ICON_CLASS);
+    el.insertBefore(img, icon);
+  } else {
+    el.insertBefore(img, el.firstChild);
+  }
+}
+
+function applyBadgesToElement(el: Element, username: string, badges: LccBadgeId[], showBadges: boolean): void {
+  const existing = el.querySelector<HTMLSpanElement>(`:scope > span.${BADGES_WRAP_CLASS}`);
+  if (!showBadges || badges.length === 0) {
+    existing?.remove();
+    return;
+  }
+  const sig = badges.join(',');
+  if (existing && existing.getAttribute('data-lcc-badges') === sig) return;
+  existing?.remove();
+
+  const wrap = document.createElement('span');
+  wrap.className = BADGES_WRAP_CLASS;
+  wrap.setAttribute('data-lcc-user', username);
+  wrap.setAttribute('data-lcc-badges', sig);
+  for (const id of badges) {
+    const def = LCC_BADGE_CATALOG[id];
+    if (!def) continue;
+    const pill = document.createElement('span');
+    pill.className = BADGE_CLASS;
+    pill.setAttribute('data-lcc-badge', def.id);
+    pill.title = def.title;
+    pill.textContent = def.label;
+    pill.style.background = def.bg;
+    pill.style.color = def.fg;
+    pill.style.borderColor = def.border;
+    wrap.appendChild(pill);
+  }
+  if (wrap.childElementCount === 0) return;
+
+  const utitle = el.querySelector(':scope > .utitle');
+  if (utitle && utitle.parentNode === el) {
+    el.insertBefore(wrap, utitle.nextSibling);
+    return;
+  }
+  const icon = el.querySelector(':scope > i.line');
+  if (icon && icon.parentNode === el) {
+    el.insertBefore(wrap, icon.nextSibling);
+    return;
+  }
+  const avatar = el.querySelector(`:scope > img.${AVATAR_CLASS}`);
+  if (avatar && avatar.parentNode === el) {
+    el.insertBefore(wrap, avatar.nextSibling);
+    return;
+  }
+  el.insertBefore(wrap, el.firstChild);
+}
+
+function flushAvatarBatch(): void {
+  avatarBatchTimer = null;
+  const showAny = avatarSettings.enabled || avatarSettings.showBadges !== false;
+  if (!showAny || !isSafeAvatarServiceUrl(avatarSettings.serviceUrl)) {
+    avatarPending.clear();
+    return;
+  }
+  if (avatarPending.size === 0) return;
+  const users = Array.from(avatarPending).slice(0, 50);
+  for (const u of users) {
+    avatarPending.delete(u);
+    avatarInFlight.add(u);
+  }
+  if (avatarPending.size > 0 && avatarBatchTimer === null) {
+    avatarBatchTimer = window.setTimeout(flushAvatarBatch, 150);
+  }
+  const reqGen = avatarGeneration;
+  const base = avatarSettings.serviceUrl.replace(/\/+$/, '');
+  fetch(`${base}/v1/avatars/batch?users=${encodeURIComponent(users.join(','))}`, {
+    method: 'GET',
+    mode: 'cors',
+    credentials: 'omit',
+  })
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+    .then((data: { avatars?: Record<string, { url?: string }>; badges?: Record<string, string[]> }) => {
+      if (reqGen !== avatarGeneration) return;
+      const avatarMap = data?.avatars ?? {};
+      const badgeMap = data?.badges ?? {};
+      const now = Date.now();
+      for (const u of users) {
+        avatarInFlight.delete(u);
+        const rawUrl =
+          typeof avatarMap[u]?.url === 'string' && isSafeAvatarServiceUrl(avatarMap[u].url)
+            ? avatarMap[u].url
+            : null;
+        const url = rawUrl && !avatarFailedUrls.has(rawUrl) ? rawUrl : null;
+        const badges = sanitizeLccBadges(badgeMap[u] ?? []);
+        const hasAny = Boolean(url) || badges.length > 0;
+        setAvatarCacheEntry(u, { url, badges, expiresAt: now + (hasAny ? 5 * 60 * 1000 : 2 * 60 * 1000) });
+      }
+      scanLichessAvatars();
+    })
+    .catch(() => {
+      if (reqGen !== avatarGeneration) return;
+      const now = Date.now();
+      for (const u of users) {
+        avatarInFlight.delete(u);
+        setAvatarCacheEntry(u, { url: null, badges: [], expiresAt: now + 30 * 1000 });
+      }
+    });
+}
+
+function scanLichessAvatars(): void {
+  const showAvatars = Boolean(avatarSettings.enabled);
+  const showBadges = avatarSettings.showBadges !== false;
+  if (!showAvatars) cleanupAvatars();
+  if (!showBadges) cleanupBadges();
+  if (!showAvatars && !showBadges) return;
+  if (!document.body) return;
+  ensureAvatarStyle();
+  const nodes = document.querySelectorAll('a.user-link, span.user-link, h1.user-link, #user_tag');
+  const now = Date.now();
+  let needFetch = false;
+  nodes.forEach((el) => {
+    const u = extractUsernameFromEl(el);
+    if (!u || u === 'anonymous' || u === 'stockfish') return;
+    const cached = avatarCache.get(u);
+    if (cached && now <= cached.expiresAt) {
+      applyAvatarToElement(el, u, cached.url, showAvatars);
+      applyBadgesToElement(el, u, cached.badges, showBadges);
+    } else if (isSafeAvatarServiceUrl(avatarSettings.serviceUrl) && !avatarInFlight.has(u) && !avatarPending.has(u)) {
+      avatarPending.add(u);
+      needFetch = true;
+    }
+  });
+  if (needFetch && avatarBatchTimer === null) {
+    avatarBatchTimer = window.setTimeout(flushAvatarBatch, 120);
+  }
+}
+
 let injectTimer: number | null = null;
 function scheduleInjectCheck(): void {
-  injectDasherClientButton();
   if (injectTimer !== null) return;
   injectTimer = window.setTimeout(() => {
     injectTimer = null;
     injectButtonIfReady();
     injectDasherClientButton();
+    scanLichessAvatars();
   }, 250);
 }
 
@@ -185,16 +446,29 @@ observer.observe(document.documentElement, { childList: true, subtree: true });
 window.addEventListener('popstate', () => {
   injectButtonIfReady();
   injectDasherClientButton();
+  scanLichessAvatars();
 });
 injectDasherClientButton();
 
 if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-  chrome.storage.local.get(['activeThemeCompiled'], (res) => {
+  chrome.storage.local.get(['activeThemeCompiled', 'lccAvatarSettings'], (res) => {
     const bundle = res.activeThemeCompiled as { lichessCss?: string } | undefined;
     if (bundle && typeof bundle.lichessCss === 'string') {
       applyLichessThemeCss(bundle.lichessCss);
     }
+    const savedAv = res.lccAvatarSettings as Partial<AvatarSettings> | undefined;
+    if (savedAv) {
+      avatarSettings = {
+        enabled: typeof savedAv.enabled === 'boolean' ? savedAv.enabled : true,
+        showBadges: typeof savedAv.showBadges === 'boolean' ? savedAv.showBadges : true,
+        serviceUrl:
+          typeof savedAv.serviceUrl === 'string' ? savedAv.serviceUrl : DEFAULT_AVATAR_SERVICE_URL,
+      };
+    }
+    scanLichessAvatars();
   });
+} else {
+  scanLichessAvatars();
 }
 
 if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
@@ -210,6 +484,25 @@ if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
     if (areaName === 'local' && 'activeThemeCompiled' in changes) {
       const next = changes.activeThemeCompiled.newValue as { lichessCss?: string } | undefined;
       applyLichessThemeCss(next?.lichessCss ?? '');
+    }
+    if (areaName === 'local' && 'lccAvatarSettings' in changes) {
+      const next = changes.lccAvatarSettings.newValue as Partial<AvatarSettings> | undefined;
+      avatarSettings = {
+        enabled: typeof next?.enabled === 'boolean' ? next.enabled : true,
+        showBadges: typeof next?.showBadges === 'boolean' ? next.showBadges : true,
+        serviceUrl:
+          typeof next?.serviceUrl === 'string' ? next.serviceUrl : DEFAULT_AVATAR_SERVICE_URL,
+      };
+      avatarGeneration++;
+      avatarCache.clear();
+      avatarPending.clear();
+      avatarInFlight.clear();
+      avatarFailedUrls.clear();
+      if (avatarBatchTimer !== null) {
+        window.clearTimeout(avatarBatchTimer);
+        avatarBatchTimer = null;
+      }
+      scanLichessAvatars();
     }
   });
 } else {

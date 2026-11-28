@@ -8,6 +8,7 @@ interface StoredWatcherConfig {
   lichessUsername?: string;
   lichessToken?: string;
   lastSeenGameId?: string;
+  lastSeenUsername?: string;
   autoOpen?: boolean;
   gameReviewEnabled?: boolean;
   updateManifestUrl?: string;
@@ -43,20 +44,35 @@ async function getStoredLichessToken(): Promise<string | undefined> {
   return undefined;
 }
 
+async function ensureAlarms(): Promise<void> {
+  const existingPoll = await chrome.alarms.get(POLL_ALARM);
+  if (!existingPoll) {
+    chrome.alarms.create(POLL_ALARM, { periodInMinutes: 1 });
+  }
+  const existingUpdate = await chrome.alarms.get(UPDATE_ALARM);
+  if (!existingUpdate) {
+    chrome.alarms.create(UPDATE_ALARM, { periodInMinutes: 720 }); // twice daily
+  }
+}
+
+async function runUpdateCheckWithConfig(): Promise<void> {
+  const cfg = (await chrome.storage.sync.get(['updateManifestUrl'])) as StoredWatcherConfig;
+  await checkForExtensionUpdate(cfg.updateManifestUrl);
+}
+
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.alarms.create(POLL_ALARM, { periodInMinutes: 1 });
-  chrome.alarms.create(UPDATE_ALARM, { periodInMinutes: 720 }); // twice daily
-  checkForExtensionUpdate();
+  void ensureAlarms();
+  void runUpdateCheckWithConfig();
 });
 
 chrome.runtime.onStartup?.addListener(() => {
-  checkForExtensionUpdate();
+  void ensureAlarms();
+  void runUpdateCheckWithConfig();
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === UPDATE_ALARM) {
-    const cfg = (await chrome.storage.sync.get(['updateManifestUrl'])) as StoredWatcherConfig;
-    await checkForExtensionUpdate(cfg.updateManifestUrl);
+    await runUpdateCheckWithConfig();
     return;
   }
 
@@ -64,6 +80,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   const cfg = (await chrome.storage.sync.get([
     'lichessUsername',
     'lastSeenGameId',
+    'lastSeenUsername',
     'autoOpen',
     'gameReviewEnabled',
   ])) as StoredWatcherConfig;
@@ -72,6 +89,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 
   const username = cfg.lichessUsername?.trim();
   if (!username) return;
+  const normUser = username.toLowerCase();
 
   try {
     const token = await getStoredLichessToken();
@@ -82,8 +100,9 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     const latest = games[0];
     if (!latest || !isGameFinished(latest)) return;
 
-    if (cfg.lastSeenGameId && cfg.lastSeenGameId !== latest.id) {
-      await chrome.storage.sync.set({ lastSeenGameId: latest.id });
+    const sameUser = cfg.lastSeenUsername?.toLowerCase() === normUser;
+    if (sameUser && cfg.lastSeenGameId && cfg.lastSeenGameId !== latest.id) {
+      await chrome.storage.sync.set({ lastSeenGameId: latest.id, lastSeenUsername: normUser });
       if (cfg.autoOpen) {
         openReviewTab(latest.id, true);
       } else {
@@ -94,8 +113,8 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
           message: `${latest.white.name} vs ${latest.black.name} (${latest.status}). Click to open Game Review.`,
         });
       }
-    } else if (!cfg.lastSeenGameId) {
-      await chrome.storage.sync.set({ lastSeenGameId: latest.id });
+    } else if (!sameUser || !cfg.lastSeenGameId) {
+      await chrome.storage.sync.set({ lastSeenGameId: latest.id, lastSeenUsername: normUser });
     }
   } catch {
     // silent retry

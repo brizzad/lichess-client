@@ -4,13 +4,16 @@ import type { Api as CgApi } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import { Chess, type Square } from 'chess.js';
 import {
+  COACH_BOT_PERSONALITIES,
   classifyMove,
   computeEpLoss,
   detectMotifs,
   generateCoachNote,
   lineToMoverWinPct,
   lineToWhiteWinPct,
+  pickPersonalityBotMove,
   uciToSanLine,
+  type CoachBotPersonality,
   type Color,
   type LichessGame,
   type MoveClassification,
@@ -21,10 +24,23 @@ import { StandaloneEvaluator } from '../engine/hybridEvaluator';
 import { playMoveSound } from './soundEngine';
 import { isTtsSupported, speakCoachText, stopCoachSpeech } from './ttsEngine';
 
+export interface PlayCoachInitialPosition {
+  fen: string;
+  userColor: Color;
+  title?: string;
+  subtitle?: string;
+  mode?: 'game' | 'practice';
+  botId?: string;
+  drillId?: string;
+  drillGoal?: 'win' | 'draw';
+}
+
 interface Props {
   username?: string;
+  initialPosition?: PlayCoachInitialPosition | null;
   onClose?: () => void;
   onAnalyzeTrainingGame?: (game: LichessGame) => void;
+  onDrillCompleted?: (drillId: string) => void;
 }
 
 interface CoachFeedback {
@@ -35,15 +51,6 @@ interface CoachFeedback {
   bestMoveSan?: string;
   isBlunderWarning?: boolean;
 }
-
-const ELO_PRESETS = [
-  { elo: 800, label: '800 · Beginner', depth: 10, mistakeChance: 0.45 },
-  { elo: 1100, label: '1100 · Casual', depth: 10, mistakeChance: 0.3 },
-  { elo: 1400, label: '1400 · Club', depth: 11, mistakeChance: 0.16 },
-  { elo: 1700, label: '1700 · Strong', depth: 12, mistakeChance: 0.08 },
-  { elo: 2000, label: '2000 · Expert', depth: 13, mistakeChance: 0.02 },
-  { elo: 2300, label: '2300 · Master', depth: 14, mistakeChance: 0 },
-];
 
 const PIECE_NAMES: Record<string, string> = {
   p: 'pawn',
@@ -82,12 +89,21 @@ function getLegalDests(chess: Chess): Map<Key, Key[]> {
 
 export const PlayVsCoachPanel: React.FC<Props> = ({
   username,
+  initialPosition,
   onClose,
   onAnalyzeTrainingGame,
+  onDrillCompleted,
 }) => {
-  const [targetElo, setTargetElo] = useState(1400);
-  const [userColor, setUserColor] = useState<Color>('w');
-  const [orientation, setOrientation] = useState<'white' | 'black'>('white');
+  const [selectedBotId, setSelectedBotId] = useState<string>(
+    () => initialPosition?.botId ?? 'sofia-1300'
+  );
+  const activeBot: CoachBotPersonality =
+    COACH_BOT_PERSONALITIES.find((b) => b.id === selectedBotId) ?? COACH_BOT_PERSONALITIES[3];
+  const targetElo = activeBot.elo;
+  const [userColor, setUserColor] = useState<Color>(() => initialPosition?.userColor ?? 'w');
+  const [orientation, setOrientation] = useState<'white' | 'black'>(() =>
+    (initialPosition?.userColor ?? 'w') === 'w' ? 'white' : 'black'
+  );
   const [coachMode, setCoachMode] = useState<ReviewMode>('elo-auto');
   const [showEvalBar, setShowEvalBar] = useState(true);
   const [voiceOn, setVoiceOn] = useState(false);
@@ -97,6 +113,7 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
    * 'practice' — takebacks and hints are allowed.
    */
   const [playMode, setPlayMode] = useState<'game' | 'practice'>(() => {
+    if (initialPosition?.mode) return initialPosition.mode;
     try {
       return window.localStorage.getItem('playCoachMode') === 'practice' ? 'practice' : 'game';
     } catch {
@@ -106,9 +123,11 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
   const practice = playMode === 'practice';
   /** Position before the user's last move (where a "best move" arrow actually applies). */
   const [lastUserFenBefore, setLastUserFenBefore] = useState<string | null>(null);
+  const [startFenBase, setStartFenBase] = useState<string>(() => initialPosition?.fen ?? new Chess().fen());
+  const [customBannerTitle, setCustomBannerTitle] = useState<string | null>(() => initialPosition?.title ?? null);
 
-  const [fen, setFen] = useState(() => new Chess().fen());
-  const [fenStack, setFenStack] = useState<string[]>([new Chess().fen()]);
+  const [fen, setFen] = useState(() => initialPosition?.fen ?? new Chess().fen());
+  const [fenStack, setFenStack] = useState<string[]>(() => [initialPosition?.fen ?? new Chess().fen()]);
   const [sanHistory, setSanHistory] = useState<string[]>([]);
   const [lastMove, setLastMove] = useState<[Key, Key] | undefined>(undefined);
   const [whiteBarPct, setWhiteBarPct] = useState(50);
@@ -118,11 +137,14 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
   const [hintMoveUci, setHintMoveUci] = useState<string | null>(null);
   const [showBestArrow, setShowBestArrow] = useState<string | null>(null);
   const [gameOverText, setGameOverText] = useState<string | null>(null);
-  const [coach, setCoach] = useState<CoachFeedback>({
-    headline: 'Ready to Train!',
-    explanation:
-      'Play a move on the board. I will comment on every move live. Choose Practice mode if you want takebacks and hints.',
-  });
+  const [coach, setCoach] = useState<CoachFeedback>(() => ({
+    headline: initialPosition?.title
+      ? initialPosition.title
+      : `${activeBot.name} (${activeBot.elo})`,
+    explanation: initialPosition?.subtitle
+      ? initialPosition.subtitle
+      : activeBot.greetings,
+  }));
 
   const boardRef = useRef<HTMLDivElement | null>(null);
   const cgRef = useRef<CgApi | null>(null);
@@ -169,7 +191,24 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
     return res;
   };
 
-  const checkGameOver = (ch: Chess): string | null => {
+  const [activeDrill, setActiveDrill] = useState<{ id: string; goal?: 'win' | 'draw' } | null>(() =>
+    initialPosition?.drillId ? { id: initialPosition.drillId, goal: initialPosition.drillGoal } : null
+  );
+
+  const isThreefoldInHistory = (historyFens: string[], candidateFen: string): boolean => {
+    const keyOf = (f: string) => f.split(' ').slice(0, 4).join(' ');
+    const target = keyOf(candidateFen);
+    let count = 0;
+    for (const f of historyFens) {
+      if (keyOf(f) === target) count++;
+    }
+    return count >= 3;
+  };
+
+  const checkGameOver = (ch: Chess, historyFens?: string[]): string | null => {
+    if (historyFens && isThreefoldInHistory(historyFens, ch.fen())) {
+      return 'Draw by repetition.';
+    }
     if (!ch.isGameOver()) return null;
     if (ch.isCheckmate()) {
       const winner = ch.turn() === 'w' ? 'Black' : 'White';
@@ -181,27 +220,35 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
     return 'Game drawn.';
   };
 
-  const playBotReply = async (currentFen: string, currentReqId: number) => {
+  const maybeCompleteDrill = (ch: Chess, overText: string) => {
+    if (!activeDrill || !onDrillCompleted) return;
+    const userWon = ch.isCheckmate() && ch.turn() !== userColor;
+    const isDraw = ch.isDraw() || overText.toLowerCase().includes('draw');
+    if (
+      (activeDrill.goal === 'win' && userWon) ||
+      (activeDrill.goal === 'draw' && (isDraw || userWon))
+    ) {
+      onDrillCompleted(activeDrill.id);
+    }
+  };
+
+  const playBotReply = async (currentFen: string, currentReqId: number, currentStack?: string[]) => {
     const ch = new Chess(currentFen);
-    const over = checkGameOver(ch);
+    const over = checkGameOver(ch, currentStack);
     if (over) {
       setGameOverText(over);
+      maybeCompleteDrill(ch, over);
       setThinking(false);
       return;
     }
 
     setThinking(true);
     try {
-      const preset = ELO_PRESETS.find((p) => p.elo === targetElo) ?? ELO_PRESETS[2];
-      const ev = await evaluatePosition(currentFen, preset.depth, 3);
+      const ev = await evaluatePosition(currentFen, activeBot.depth, 3);
       if (reqIdRef.current !== currentReqId) return;
 
-      // Pick a human-calibrated move based on target Elo preset
-      let chosenUci = ev.lines[0]?.pv[0];
-      if (preset.mistakeChance > 0 && Math.random() < preset.mistakeChance && ev.lines.length > 1) {
-        const pickIdx = Math.min(ev.lines.length - 1, Math.random() < 0.65 ? 1 : 2);
-        chosenUci = ev.lines[pickIdx]?.pv[0] ?? chosenUci;
-      }
+      // Pick a personality-calibrated move based on the active bot's Elo & style
+      const chosenUci = pickPersonalityBotMove(currentFen, ev.lines, activeBot) ?? ev.lines[0]?.pv[0];
 
       if (!chosenUci || chosenUci.length < 4) {
         setThinking(false);
@@ -219,9 +266,10 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
       }
 
       const nextFen = ch.fen();
+      const nextStack = [...(currentStack ?? fenStack), nextFen];
       playMoveSound(moved.san, 'good');
       setFen(nextFen);
-      setFenStack((prev) => [...prev, nextFen]);
+      setFenStack(nextStack);
       setSanHistory((prev) => [...prev, moved.san]);
       setLastMove([moved.from as Key, moved.to as Key]);
       setHintStage(0);
@@ -232,9 +280,17 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
       if (reqIdRef.current !== currentReqId) return;
       updateEvalDisplay(afterEv);
 
-      const postOver = checkGameOver(ch);
+      const postOver = checkGameOver(ch, nextStack);
       if (postOver) {
         setGameOverText(postOver);
+        maybeCompleteDrill(ch, postOver);
+      }
+    } catch {
+      if (reqIdRef.current === currentReqId) {
+        setCoach({
+          headline: 'Engine hiccup',
+          explanation: 'Stockfish could not finish calculating a reply. Try making your move again or start a new game.',
+        });
       }
     } finally {
       if (reqIdRef.current === currentReqId) {
@@ -342,10 +398,20 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
         cls.classificationEffective === 'mistake' ||
         cls.classificationEffective === 'miss';
 
+      const isGoodHighlight =
+        cls.classificationEffective === 'brilliant' ||
+        cls.classificationEffective === 'great' ||
+        cls.classificationEffective === 'best';
+      const banter = isBlunderWarning
+        ? ` ${activeBot.name}: "${activeBot.onUserBlunder}"`
+        : isGoodHighlight && Math.random() < 0.45
+        ? ` ${activeBot.name}: "${activeBot.onUserGoodMove}"`
+        : '';
+
       const feedback: CoachFeedback = {
         classification: cls.classificationEffective,
         headline: `${moved.san} — ${note.headline}`,
-        explanation: note.explanation,
+        explanation: `${note.explanation}${banter}`,
         bestMoveUci: bestUci,
         bestMoveSan,
         isBlunderWarning,
@@ -355,15 +421,17 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
         speakCoachText(`${note.headline}. ${note.explanation}`);
       }
 
-      const over = checkGameOver(ch);
+      const nextStackAfterUser = [...fenStack, fenAfter];
+      const over = checkGameOver(ch, nextStackAfterUser);
       if (over) {
         setGameOverText(over);
+        maybeCompleteDrill(ch, over);
         setThinking(false);
         return;
       }
 
       // If it was a Mistake/Blunder, pause briefly? Let the bot play, and user can still hit Takeback anytime!
-      await playBotReply(fenAfter, reqId);
+      await playBotReply(fenAfter, reqId, nextStackAfterUser);
     } catch {
       if (reqIdRef.current === reqId) {
         setThinking(false);
@@ -371,14 +439,19 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
     }
   };
 
-  const startNewGame = (nextColor: Color = userColor) => {
+  const startNewGame = (nextColor: Color = userColor, customFen?: string, customTitle?: string) => {
     reqIdRef.current++;
     stopCoachSpeech();
-    const startFen = new Chess().fen();
+    const nextFen = customFen ?? new Chess().fen();
+    if (!customFen) {
+      setActiveDrill(null);
+    }
+    setStartFenBase(nextFen);
+    setCustomBannerTitle(customTitle ?? null);
     setUserColor(nextColor);
     setOrientation(nextColor === 'w' ? 'white' : 'black');
-    setFen(startFen);
-    setFenStack([startFen]);
+    setFen(nextFen);
+    setFenStack([nextFen]);
     setSanHistory([]);
     setLastMove(undefined);
     setWhiteBarPct(50);
@@ -389,18 +462,33 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
     setGameOverText(null);
     setThinking(false);
     setCoach({
-      headline: `New Training Game vs ${targetElo} Elo`,
-      explanation:
-        nextColor === 'w'
-          ? 'You have the White pieces. Develop toward the center and I will coach every move live!'
-          : 'You have the Black pieces. Let me make the first move...',
+      headline: customTitle ? customTitle : `${activeBot.name} (${activeBot.elo})`,
+      explanation: customTitle
+        ? 'Position reset! Play your move on the board — takebacks and hints are available in Practice mode.'
+        : activeBot.greetings,
     });
 
-    if (nextColor === 'b') {
+    const ch = new Chess(nextFen);
+    if (ch.turn() !== nextColor) {
       const reqId = ++reqIdRef.current;
-      void playBotReply(startFen, reqId);
+      void playBotReply(nextFen, reqId);
     }
   };
+
+  // If mounted with a custom initialPosition where it's the bot's turn, let the bot move right away
+  useEffect(() => {
+    if (!initialPosition?.fen) return;
+    try {
+      const ch = new Chess(initialPosition.fen);
+      if (ch.turn() !== initialPosition.userColor && !ch.isGameOver()) {
+        const reqId = ++reqIdRef.current;
+        void playBotReply(initialPosition.fen, reqId);
+      }
+    } catch {
+      // ignore invalid fen
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleTakeback = (showBest = false) => {
     if (thinking || !practice) return;
@@ -484,6 +572,13 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
           bestMoveSan: bestSan,
         });
       }
+    } catch {
+      if (reqIdRef.current === reqId) {
+        setCoach({
+          headline: 'Hint unavailable',
+          explanation: 'Could not compute a hint right now. Try again in a moment.',
+        });
+      }
     } finally {
       if (reqIdRef.current === reqId) setThinking(false);
     }
@@ -498,6 +593,7 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
         : 'white'
       : undefined;
 
+    const standardStartFen = new Chess().fen();
     const syntheticGame: LichessGame = {
       id: `coach_${Date.now().toString(36)}`,
       url: 'https://lichess.org',
@@ -514,9 +610,13 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
         rating: targetElo,
       },
       moves: sanHistory.join(' '),
+      ...(startFenBase !== standardStartFen ? { initialFen: startFenBase } : {}),
     };
     onAnalyzeTrainingGame(syntheticGame);
   };
+
+  const handleUserMoveRef = useRef(handleUserMove);
+  handleUserMoveRef.current = handleUserMove;
 
   // Sync Chessground board
   useEffect(() => {
@@ -552,7 +652,7 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
         dests: canMove ? getLegalDests(ch) : new Map(),
         events: {
           after: (orig: Key, dest: Key) => {
-            void handleUserMove(orig, dest);
+            void handleUserMoveRef.current(orig, dest);
           },
         },
       },
@@ -575,19 +675,34 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
     <div className="play-coach-shell">
       <div className="play-coach-topbar">
         <div className="play-coach-title">
-          <strong>Play vs. Coach</strong>
-          <span className="play-coach-badge">Offline Training · Fair-Play Safe</span>
+          <strong>{customBannerTitle || `Play vs. ${activeBot.name}`}</strong>
+          <span
+            className="play-coach-badge"
+            style={{ borderColor: activeBot.accentColor, color: activeBot.accentColor }}
+          >
+            {activeBot.elo} Elo · {activeBot.style}
+          </span>
         </div>
         <div className="play-coach-setup">
           <select
-            value={targetElo}
-            onChange={(e) => setTargetElo(Number(e.target.value))}
+            value={selectedBotId}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              setSelectedBotId(nextId);
+              const nextBot = COACH_BOT_PERSONALITIES.find((b) => b.id === nextId);
+              if (nextBot) {
+                setCoach({
+                  headline: `${nextBot.name} (${nextBot.elo})`,
+                  explanation: nextBot.greetings,
+                });
+              }
+            }}
             className="play-coach-select"
-            title="Opponent Strength"
+            title="Choose a Coach Bot Personality & Strength"
           >
-            {ELO_PRESETS.map((p) => (
-              <option key={p.elo} value={p.elo}>
-                {p.label}
+            {COACH_BOT_PERSONALITIES.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name} ({b.elo} · {b.style})
               </option>
             ))}
           </select>
@@ -609,6 +724,16 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
             <option value="game">Real game (no takebacks)</option>
             <option value="practice">Practice (takebacks & hints)</option>
           </select>
+          {customBannerTitle && (
+            <button
+              type="button"
+              className="li-btn"
+              onClick={() => startNewGame(userColor, startFenBase, customBannerTitle)}
+              title="Restart from the custom practice position"
+            >
+              ↺ Reset Position
+            </button>
+          )}
           <button type="button" className="li-btn" onClick={() => startNewGame('w')}>
             Play White
           </button>

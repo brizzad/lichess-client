@@ -43,38 +43,72 @@ if (window.location.origin === 'lichessclient://app') {
     openPluginPage: (pluginId: string) => ipcRenderer.send('open-plugin-page', pluginId),
   });
 
-  contextBridge.exposeInMainWorld('lichessClientThemes', {
-    syncActiveTheme: (payload: {
-      themeId: string;
-      mode: 'dark' | 'light';
-      lichessCss: string;
-      clientGuiCss: string;
-    }) => ipcRenderer.invoke('themes:sync-active', payload),
-  });
+  // Privileged plugin/auth/theme management bridges are ONLY exposed on plugins.html,
+  // never on review.html (where third-party review-hook plugin scripts execute).
+  if (window.location.pathname.endsWith('/plugins.html')) {
+    contextBridge.exposeInMainWorld('lichessClientThemes', {
+      syncActiveTheme: (payload: {
+        themeId: string;
+        mode: 'dark' | 'light';
+        lichessCss: string;
+        clientGuiCss: string;
+      }) => ipcRenderer.invoke('themes:sync-active', payload),
+    });
 
-  contextBridge.exposeInMainWorld('lichessClientPlugins', {
-    list: () => ipcRenderer.invoke('plugins:list'),
-    isEnabled: (id: string) => ipcRenderer.invoke('plugins:is-enabled', id),
-    toggle: (id: string, enabled: boolean) => ipcRenderer.invoke('plugins:toggle', id, enabled),
-    installFromFolder: () => ipcRenderer.invoke('plugins:install-folder'),
-    importLcc: () => ipcRenderer.invoke('plugins:import-lcc'),
-    exportLcc: (id: string) => ipcRenderer.invoke('plugins:export-lcc', id),
-    getLccAccount: () => ipcRenderer.invoke('lcc:get-account'),
-    signInWithLichess: () => ipcRenderer.invoke('lcc:sign-in'),
-    signOutLcc: () => ipcRenderer.invoke('lcc:sign-out'),
-    installFromRegistry: (entry: unknown) => ipcRenderer.invoke('plugins:install-registry', entry),
-    scaffoldPlugin: (input: unknown) => ipcRenderer.invoke('plugins:scaffold', input),
-    uninstall: (id: string) => ipcRenderer.invoke('plugins:uninstall', id),
-    openFolder: (id: string) => ipcRenderer.invoke('plugins:open-folder', id),
-    getRegistry: (includeRemote = true) => ipcRenderer.invoke('plugins:get-registry', includeRemote),
-    openExternal: (url: string) => ipcRenderer.invoke('plugins:open-external', url),
-    openPluginPage: (pluginId: string) => ipcRenderer.send('open-plugin-page', pluginId),
-    onPluginsChanged: (cb: (plugins: unknown[]) => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, plugins: unknown[]) => cb(plugins);
-      ipcRenderer.on('plugins:state-changed', listener);
-      return () => ipcRenderer.removeListener('plugins:state-changed', listener);
-    },
-  });
+    contextBridge.exposeInMainWorld('lichessClientPlugins', {
+      list: () => ipcRenderer.invoke('plugins:list'),
+      isEnabled: (id: string) => ipcRenderer.invoke('plugins:is-enabled', id),
+      toggle: (id: string, enabled: boolean) => ipcRenderer.invoke('plugins:toggle', id, enabled),
+      installFromFolder: () => ipcRenderer.invoke('plugins:install-folder'),
+      importLcc: () => ipcRenderer.invoke('plugins:import-lcc'),
+      exportLcc: (id: string) => ipcRenderer.invoke('plugins:export-lcc', id),
+      getLccAccount: () => ipcRenderer.invoke('lcc:get-account'),
+      signInWithLichess: () => ipcRenderer.invoke('lcc:sign-in'),
+      signOutLcc: () => ipcRenderer.invoke('lcc:sign-out'),
+      setLccAvatar: (dataUrl: string) => ipcRenderer.invoke('lcc:set-avatar', dataUrl),
+      removeLccAvatar: () => ipcRenderer.invoke('lcc:remove-avatar'),
+      getAvatarSettings: () => ipcRenderer.invoke('lcc:get-avatar-settings'),
+      setAvatarSettings: (settings: { enabled?: boolean; showBadges?: boolean; serviceUrl?: string }) =>
+        ipcRenderer.invoke('lcc:set-avatar-settings', settings),
+      installFromRegistry: (entry: unknown) => ipcRenderer.invoke('plugins:install-registry', entry),
+      scaffoldPlugin: (input: unknown) => ipcRenderer.invoke('plugins:scaffold', input),
+      uninstall: (id: string) => ipcRenderer.invoke('plugins:uninstall', id),
+      openFolder: (id: string) => ipcRenderer.invoke('plugins:open-folder', id),
+      getRegistry: (includeRemote = true) => ipcRenderer.invoke('plugins:get-registry', includeRemote),
+      openExternal: (url: string) => ipcRenderer.invoke('plugins:open-external', url),
+      openPluginPage: (pluginId: string) => ipcRenderer.send('open-plugin-page', pluginId),
+      onPluginsChanged: (cb: (plugins: unknown[]) => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, plugins: unknown[]) => cb(plugins);
+        ipcRenderer.on('plugins:state-changed', listener);
+        return () => ipcRenderer.removeListener('plugins:state-changed', listener);
+      },
+    });
+
+    contextBridge.exposeInMainWorld('lichessClientStaff', {
+      getProfile: () => ipcRenderer.invoke('staff:me'),
+      toggleTag: (tag: 'MOD' | 'HELPER', visible: boolean) => ipcRenderer.invoke('staff:toggle-tag', tag, visible),
+      submitReport: (payload: { category: string; target: string; reason: string; queue?: 'user' | 'helper' }) =>
+        ipcRenderer.invoke('reports:submit', payload),
+      listReports: (queue = 'all', status = 'all') => ipcRenderer.invoke('reports:list', queue, status),
+      updateReport: (id: string, status: string, resolutionNote?: string) =>
+        ipcRenderer.invoke('reports:update', id, status, resolutionNote),
+      lookupUser: (username: string) => ipcRenderer.invoke('staff:lookup-user', username),
+      setUserAvatar: (username: string, dataUrl: string) =>
+        ipcRenderer.invoke('staff:set-avatar', username, dataUrl),
+      removeUserAvatar: (username: string) => ipcRenderer.invoke('staff:remove-avatar', username),
+      banUser: (username: string, reason: string) => ipcRenderer.invoke('staff:ban-user', username, reason),
+      unbanUser: (username: string) => ipcRenderer.invoke('staff:unban-user', username),
+      setUserBadges: (username: string, badges: string[]) =>
+        ipcRenderer.invoke('staff:set-badges', username, badges),
+      listRevokedPlugins: () => ipcRenderer.invoke('staff:list-revoked-plugins'),
+      revokePlugin: (id: string, reason: string) => ipcRenderer.invoke('staff:revoke-plugin', id, reason),
+      unrevokePlugin: (id: string) => ipcRenderer.invoke('staff:unrevoke-plugin', id),
+      listRoles: () => ipcRenderer.invoke('staff:list-roles'),
+      setRole: (username: string, role: 'moderator' | 'helper' | 'user') =>
+        ipcRenderer.invoke('staff:set-role', username, role),
+      getAuditLog: () => ipcRenderer.invoke('staff:audit'),
+    });
+  }
 } else if (window.location.protocol === 'lichessclient:' && window.location.hostname === 'plugin') {
   // Third-party plugin pages only receive a safe navigation return hook — never privileged plugin/auth IPC.
   contextBridge.exposeInMainWorld('lichessReviewDesktop', {
@@ -86,12 +120,17 @@ function extractGameId(href: string): string | null {
   try {
     const u = new URL(href);
     const segments = u.pathname.split('/').filter(Boolean);
-    for (const seg of segments) {
-      if (seg.startsWith('@')) return null;
-      if (NON_GAME_SEGMENTS.has(seg.toLowerCase())) continue;
-      if (/^[a-zA-Z0-9]{8,12}$/.test(seg)) {
-        return seg.slice(0, 8);
-      }
+    if (segments.length === 0) return null;
+    const first = segments[0];
+    if (first.startsWith('@')) return null;
+    // Allow /game/export/<id>
+    if (first.toLowerCase() === 'game' && segments[1]?.toLowerCase() === 'export' && segments[2]) {
+      return /^[a-zA-Z0-9]{8,12}$/.test(segments[2]) ? segments[2].slice(0, 8) : null;
+    }
+    // Reject non-game routes like /study/<id>, /tournament/<id>, /broadcast/..., etc.
+    if (NON_GAME_SEGMENTS.has(first.toLowerCase())) return null;
+    if (/^[a-zA-Z0-9]{8,12}$/.test(first)) {
+      return first.slice(0, 8);
     }
   } catch {
     return null;
@@ -118,7 +157,7 @@ function isFinishedOrPastGameInDom(): boolean {
   if (document.querySelector('.analyse__tools, .analyse__underboard, .game__meta__infos')) {
     return true;
   }
-  if (document.querySelector('a.fbt.analysis, a[href*="/analysis"]')) {
+  if (document.querySelector('.follow-up a[href*="/analysis"], .round__underboard a[href*="/analysis"], a.fbt.analysis')) {
     return true;
   }
   return false;
@@ -232,7 +271,6 @@ function injectDasherClientButton(): void {
 
 let timer: number | null = null;
 function scheduleCheck(): void {
-  injectDasherClientButton();
   if (timer !== null) return;
   timer = window.setTimeout(() => {
     timer = null;

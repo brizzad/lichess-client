@@ -4,6 +4,7 @@ import {
   AMETHYST_MIST_THEME,
   LICHESS_DEFAULT_THEME,
   PIECE_KEY_META,
+  THEME_DOCS_URL,
   packThemeToZip,
   sanitizeThemeCss,
   slugifyPluginId,
@@ -58,12 +59,31 @@ function cloneThemeForEditing(src: LichessTheme): LichessTheme {
     format: 'lctheme',
     id: isBuiltin ? `${src.id}-custom` : src.id,
     name: isBuiltin ? `${src.name} (Custom)` : src.name,
+    author: isBuiltin ? '' : src.author,
     builtin: false,
     palette: { ...(src.palette ?? {}) },
     board: src.board ? { ...src.board } : undefined,
     pieces: src.pieces
       ? { scope: src.pieces.scope, images: { ...src.pieces.images } }
       : { scope: 'both', images: {} },
+  };
+}
+
+function createBlankThemeDraft(): LichessTheme {
+  return {
+    format: 'lctheme',
+    id: 'my-theme-pack',
+    name: 'My Theme Pack',
+    author: '',
+    version: '1.0.0',
+    description: 'Custom Lichess Client theme pack.',
+    mode: undefined,
+    builtin: false,
+    palette: {},
+    borderRadiusPx: undefined,
+    board: undefined,
+    pieces: { scope: 'both', images: {} },
+    customCss: '',
   };
 }
 
@@ -97,7 +117,22 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
   const [filter, setFilter] = useState<'all' | 'light' | 'dark' | 'pieces'>('all');
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState<LichessTheme>(() => cloneThemeForEditing(AMETHYST_MIST_THEME));
+  const [idTouched, setIdTouched] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const openInStudio = (theme: LichessTheme, lockId: boolean) => {
+    setDraft(cloneThemeForEditing(theme));
+    setIdTouched(lockId);
+    onSwitchMode('studio');
+  };
+
+  const openThemeDocs = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    const bridge = typeof window !== 'undefined' ? window.lichessClientPlugins : undefined;
+    if (bridge?.openExternal) {
+      e.preventDefault();
+      void bridge.openExternal(THEME_DOCS_URL);
+    }
+  };
 
   const activeStack = useMemo(() => resolveActiveThemeStack(state), [state]);
   const installedThemes = useMemo(() => getInstalledThemes(state), [state]);
@@ -226,13 +261,14 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
       const imported: LichessTheme = { ...res.theme, builtin: false };
       const existing = state.customThemes.filter((t) => t.id !== imported.id);
       const nextActive = [imported.id, ...state.activeThemeIds.filter((id) => id !== imported.id)];
+      const kindLabel = lower.endsWith('.zip') || file.type === 'application/zip' ? '.zip pack' : 'theme file';
       commitState(
         {
           ...state,
           activeThemeIds: nextActive,
           customThemes: [...existing, imported],
         },
-        `Imported "${imported.name}" (.zip pack) and placed it at the top of your Theme Stack.`
+        `Imported "${imported.name}" (${kindLabel}) and placed it at the top of your Theme Stack.`
       );
       onSwitchMode('manager');
     } catch {
@@ -298,6 +334,19 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
       }));
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleExportDraftZip = () => {
+    const check = validateLichessTheme({ ...draft, builtin: false }, { allowPartialPalette: true });
+    if (!check.valid || !check.theme) {
+      onBanner({ kind: 'error', text: check.errors[0] || 'Please fix theme fields before exporting.' });
+      return;
+    }
+    downloadThemeZip(check.theme);
+    onBanner({
+      kind: 'success',
+      text: `Exported "${check.theme.id}.zip". Share it or unzip it to tweak individual files!`,
+    });
   };
 
   const handleSaveDraftTheme = () => {
@@ -398,6 +447,17 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
             >
               + Import .zip Pack
             </button>
+            <button
+              type="button"
+              className="pl-btn"
+              onClick={() => {
+                setDraft(createBlankThemeDraft());
+                setIdTouched(false);
+                onSwitchMode('studio');
+              }}
+            >
+              + Create Pack
+            </button>
             <button type="button" className="pl-btn" onClick={() => onSwitchMode('browser')}>
               Browse Themes
             </button>
@@ -412,7 +472,10 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
         <div className="th-toolbar">
           <div style={{ fontSize: 12.5, color: 'var(--c-font-dim)' }}>
             Tip: Export any pack as a <code>.zip</code>, delete any file inside <code>assets/</code> you
-            dislike (e.g. a single piece SVG or <code>palette.json</code>), and re-import it.
+            dislike (e.g. a single piece SVG or <code>palette.json</code>), and re-import it.{' '}
+            <a href={THEME_DOCS_URL} target="_blank" rel="noreferrer" onClick={openThemeDocs}>
+              Theme Packs Guide
+            </a>
           </div>
 
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--c-font-dim)' }}>
@@ -491,6 +554,15 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                       </div>
 
                       <div className="th-stack-actions">
+                        <button
+                          type="button"
+                          className="pl-btn"
+                          style={{ padding: '4px 8px', fontSize: 11 }}
+                          title="Open in Theme Studio to customize"
+                          onClick={() => openInStudio(pack, !pack.builtin)}
+                        >
+                          Edit
+                        </button>
                         <button
                           type="button"
                           className="pl-btn"
@@ -593,10 +665,7 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                             type="button"
                             className="pl-btn"
                             style={{ padding: '4px 8px', fontSize: 11 }}
-                            onClick={() => {
-                              setDraft(cloneThemeForEditing(pack));
-                              onSwitchMode('studio');
-                            }}
+                            onClick={() => openInStudio(pack, !pack.builtin)}
                           >
                             Edit
                           </button>
@@ -633,20 +702,24 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
   // ===== 2. THEME STUDIO (Create / Edit & Export .zip Pack) =====
   if (mode === 'studio') {
     const pieceScope: PieceScope = draft.pieces?.scope ?? 'both';
+    const draftLayers = describePackLayers(draft);
     return (
       <div>
         <div className="pl-box-top">
           <div>
             <h1 className="pl-box-title">Theme Studio</h1>
             <p className="pl-box-subtitle">
-              Create or customize a Theme Pack. Leave any section blank to inherit from lower packs in your Theme Manager stack.
+              Create or customize a Theme Pack — no coding required. Leave any section blank to inherit from lower packs in your Theme Manager stack.{' '}
+              <a href={THEME_DOCS_URL} target="_blank" rel="noreferrer" onClick={openThemeDocs}>
+                Theme Packs Guide
+              </a>
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="pl-btn" onClick={() => onSwitchMode('manager')}>
               ← Theme Manager
             </button>
-            <button type="button" className="pl-btn" onClick={() => downloadThemeZip(draft)}>
+            <button type="button" className="pl-btn" onClick={handleExportDraftZip}>
               Export .zip Pack
             </button>
             <button type="button" className="pl-btn pl-btn-primary" onClick={handleSaveDraftTheme}>
@@ -656,6 +729,99 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
         </div>
 
         <div className="pl-box-body" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          {/* Live Preview & Starter Presets */}
+          <section
+            style={{
+              border: '1px solid var(--c-border-page)',
+              borderRadius: 4,
+              overflow: 'hidden',
+              background: 'var(--c-bg-mid)',
+            }}
+          >
+            {renderPreviewStrip(draft)}
+            <div
+              style={{
+                padding: '10px 14px',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--c-font-clearer)' }}>
+                  Live Preview:
+                </span>
+                {draftLayers.length > 0 ? (
+                  draftLayers.map((l) => (
+                    <span key={l} className="pl-badge">
+                      {l}
+                    </span>
+                  ))
+                ) : (
+                  <span style={{ fontSize: 12, color: 'var(--c-font-dim)' }}>
+                    Empty pack (inherits everything from lower packs)
+                  </span>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 11.5, color: 'var(--c-font-dim)' }}>Start from:</span>
+                <button
+                  type="button"
+                  className="pl-btn"
+                  style={{ padding: '4px 8px', fontSize: 11, textTransform: 'none' }}
+                  onClick={() => {
+                    setDraft(createBlankThemeDraft());
+                    setIdTouched(false);
+                  }}
+                >
+                  Blank / Partial
+                </button>
+                <button
+                  type="button"
+                  className="pl-btn"
+                  style={{ padding: '4px 8px', fontSize: 11, textTransform: 'none' }}
+                  onClick={() => {
+                    setDraft(cloneThemeForEditing(LICHESS_DEFAULT_THEME));
+                    setIdTouched(false);
+                  }}
+                >
+                  Dark Base
+                </button>
+                <button
+                  type="button"
+                  className="pl-btn"
+                  style={{ padding: '4px 8px', fontSize: 11, textTransform: 'none' }}
+                  onClick={() => {
+                    setDraft(cloneThemeForEditing(AMETHYST_MIST_THEME));
+                    setIdTouched(false);
+                  }}
+                >
+                  Light Base
+                </button>
+                <button
+                  type="button"
+                  className="pl-btn"
+                  style={{ padding: '4px 8px', fontSize: 11, textTransform: 'none' }}
+                  onClick={() => {
+                    setDraft({
+                      ...createBlankThemeDraft(),
+                      id: 'my-piece-pack',
+                      name: 'My Piece Pack',
+                      description: 'Custom chess piece set (inherits site & board colors from lower packs).',
+                      pieces: { scope: 'both', images: { ...(AMETHYST_MIST_THEME.pieces?.images ?? {}) } },
+                    });
+                    setIdTouched(false);
+                  }}
+                >
+                  Pieces Only
+                </button>
+              </div>
+            </div>
+          </section>
+
           <section>
             <h2 className="th-section-heading">Pack Metadata (pack.json)</h2>
             <div className="pl-form-grid">
@@ -669,7 +835,7 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                     setDraft((prev) => ({
                       ...prev,
                       name,
-                      id: prev.id || slugifyPluginId(name),
+                      id: idTouched ? prev.id : slugifyPluginId(name),
                     }));
                   }}
                   placeholder="e.g. Lavender Twilight"
@@ -680,8 +846,29 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                 <input
                   className="pl-input"
                   value={draft.id}
-                  onChange={(e) => setDraft((prev) => ({ ...prev, id: e.target.value.toLowerCase() }))}
+                  onChange={(e) => {
+                    setIdTouched(true);
+                    setDraft((prev) => ({ ...prev, id: e.target.value.toLowerCase() }));
+                  }}
                   placeholder="e.g. lavender-twilight"
+                />
+              </div>
+              <div className="pl-field">
+                <label className="pl-label">Author</label>
+                <input
+                  className="pl-input"
+                  value={draft.author}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, author: e.target.value }))}
+                  placeholder="e.g. @yourhandle"
+                />
+              </div>
+              <div className="pl-field">
+                <label className="pl-label">Version</label>
+                <input
+                  className="pl-input"
+                  value={draft.version}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, version: e.target.value }))}
+                  placeholder="1.0.0"
                 />
               </div>
               <div className="pl-field">
@@ -714,6 +901,31 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                   max={12}
                   value={draft.borderRadiusPx ?? 3}
                   onChange={(e) => setDraft((prev) => ({ ...prev, borderRadiusPx: Number(e.target.value) }))}
+                />
+              </div>
+              <div className="pl-field">
+                <label className="pl-label">Font Family (optional)</label>
+                <input
+                  className="pl-input"
+                  value={draft.fontFamily ?? ''}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, fontFamily: e.target.value || undefined }))
+                  }
+                  placeholder="e.g. Inter, Georgia, 'JetBrains Mono'"
+                />
+              </div>
+              <div className="pl-field">
+                <label className="pl-label">Page Background Image URL (optional)</label>
+                <input
+                  className="pl-input"
+                  value={draft.backgroundImageUrl ?? ''}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      backgroundImageUrl: e.target.value || undefined,
+                    }))
+                  }
+                  placeholder="https://... or leave empty"
                 />
               </div>
               <div className="pl-field full">
@@ -941,17 +1153,29 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
                       </div>
                       <input
                         className="pl-input"
-                        style={{ padding: '4px 7px', fontSize: 11.5, marginTop: 4 }}
-                        value={img.startsWith('data:') ? '(embedded image)' : img}
-                        onChange={(e) =>
+                        style={{
+                          padding: '4px 7px',
+                          fontSize: 11.5,
+                          marginTop: 4,
+                          ...(img.startsWith('data:') ? { opacity: 0.8, cursor: 'default' } : {}),
+                        }}
+                        value={img.startsWith('data:') ? '(embedded image — click Upload or Clear)' : img}
+                        readOnly={img.startsWith('data:')}
+                        title={
+                          img.startsWith('data:')
+                            ? 'Uploaded image is embedded in this pack. Click Upload to replace or Clear to remove.'
+                            : 'Paste an https:// image URL or click Upload'
+                        }
+                        onChange={(e) => {
+                          if (img.startsWith('data:')) return;
                           setDraft((prev) => ({
                             ...prev,
                             pieces: {
                               scope: prev.pieces?.scope ?? 'both',
                               images: { ...(prev.pieces?.images ?? {}), [pk]: e.target.value },
                             },
-                          }))
-                        }
+                          }));
+                        }}
                         placeholder="https://... or upload"
                       />
                       <div style={{ display: 'flex', gap: 6, marginTop: 5 }}>
@@ -1037,10 +1261,7 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
           <button
             type="button"
             className="pl-btn pl-btn-primary"
-            onClick={() => {
-              setDraft(cloneThemeForEditing(AMETHYST_MIST_THEME));
-              onSwitchMode('studio');
-            }}
+            onClick={() => openInStudio(AMETHYST_MIST_THEME, false)}
           >
             + Create Pack
           </button>

@@ -20,6 +20,13 @@ fs.cpSync(extDistBase, assetsOut, { recursive: true });
 // The web page never supplies it, so page code can't swap in a gate that always says "safe".
 const core = await import(pathToFileURL(path.join(repoRoot, 'packages/review-core/dist/index.js')).href);
 fs.writeFileSync(path.join(assetsOut, 'plugin-runtime.js'), core.buildEasyPluginApiRuntimeScript());
+fs.writeFileSync(
+  path.join(assetsOut, 'avatar-runtime.js'),
+  core.buildLichessAvatarInjectorScript({
+    enabled: true,
+    serviceUrl: core.DEFAULT_AVATAR_SERVICE_URL,
+  })
+);
 
 // Ensure Android launcher icons use the official Lichess mobile app logo across all densities
 const densityMap = [

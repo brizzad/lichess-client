@@ -507,6 +507,109 @@ var CRC32_TABLE = (() => {
 })();
 var textEncoder = new TextEncoder();
 var textDecoder = new TextDecoder("utf-8");
+var MAX_UNCOMPRESSED_FILE_BYTES = 10 * 1024 * 1024;
+var MAX_TOTAL_UNCOMPRESSED_BYTES = 25 * 1024 * 1024;
+
+// ../../packages/review-core/dist/trainingSuite.js
+var DAY_MS = 24 * 60 * 60 * 1e3;
+
+// ../../packages/review-core/dist/badges.js
+var LCC_BADGE_CATALOG = {
+  DEV: {
+    id: "DEV",
+    label: "DEV",
+    title: "Lichess Client Developer",
+    description: "Core developer who builds and maintains Lichess Client.",
+    bg: "rgba(139, 111, 214, 0.22)",
+    fg: "#cbb8ff",
+    border: "rgba(139, 111, 214, 0.65)"
+  },
+  MOD: {
+    id: "MOD",
+    label: "MOD",
+    title: "Lichess Client Moderator",
+    description: "Community and plugin moderation team member.",
+    bg: "rgba(27, 172, 166, 0.22)",
+    fg: "#7be8e3",
+    border: "rgba(27, 172, 166, 0.65)"
+  },
+  HELPER: {
+    id: "HELPER",
+    label: "HELPER",
+    title: "Lichess Client Helper",
+    description: "Community helper who assists users, escalates reports to staff, and has Helper permissions in Discord.",
+    bg: "rgba(56, 189, 248, 0.22)",
+    fg: "#7dd3fc",
+    border: "rgba(56, 189, 248, 0.65)"
+  },
+  CONTRIB: {
+    id: "CONTRIB",
+    label: "CONTRIB",
+    title: "Open-Source Contributor",
+    description: "Helped build Lichess Client via code, themes, or plugins.",
+    bg: "rgba(54, 146, 231, 0.22)",
+    fg: "#8ec8ff",
+    border: "rgba(54, 146, 231, 0.65)"
+  },
+  YT: {
+    id: "YT",
+    label: "YT",
+    title: "Verified Chess YouTuber",
+    description: "Verified YouTube chess creator.",
+    bg: "rgba(229, 57, 53, 0.22)",
+    fg: "#ff9693",
+    border: "rgba(229, 57, 53, 0.7)"
+  },
+  TW: {
+    id: "TW",
+    label: "TW",
+    title: "Verified Twitch Streamer",
+    description: "Verified Twitch chess streamer.",
+    bg: "rgba(145, 70, 255, 0.24)",
+    fg: "#d4b3ff",
+    border: "rgba(145, 70, 255, 0.72)"
+  },
+  CREATOR: {
+    id: "CREATOR",
+    label: "CREATOR",
+    title: "Chess Content Creator",
+    description: "Verified chess content creator across platforms.",
+    bg: "rgba(229, 143, 42, 0.22)",
+    fg: "#ffc880",
+    border: "rgba(229, 143, 42, 0.68)"
+  },
+  COACH: {
+    id: "COACH",
+    label: "COACH",
+    title: "Community Chess Coach",
+    description: "Verified chess coach in the Lichess Client community.",
+    bg: "rgba(98, 153, 36, 0.24)",
+    fg: "#b6e67a",
+    border: "rgba(98, 153, 36, 0.7)"
+  },
+  SUPPORTER: {
+    id: "SUPPORTER",
+    label: "SUPPORTER",
+    title: "Lichess Client Supporter",
+    description: "Supports the open-source development of Lichess Client.",
+    bg: "rgba(212, 160, 23, 0.22)",
+    fg: "#ffe082",
+    border: "rgba(212, 160, 23, 0.68)"
+  },
+  VIP: {
+    id: "VIP",
+    label: "VIP",
+    title: "Community VIP",
+    description: "Recognized Lichess Client community member.",
+    bg: "rgba(216, 90, 152, 0.22)",
+    fg: "#ffa8d1",
+    border: "rgba(216, 90, 152, 0.68)"
+  }
+};
+var ALL_LCC_BADGE_IDS = Object.keys(LCC_BADGE_CATALOG);
+
+// ../../packages/review-core/dist/avatars.js
+var MAX_AVATAR_BYTES = 128 * 1024;
 
 // src/background/updater.ts
 var DEFAULT_UPDATE_MANIFEST_URL = "https://raw.githubusercontent.com/brizzad/lichess-client/main/release/updates.json";
@@ -536,7 +639,7 @@ async function checkForExtensionUpdate(customUrl) {
     const res = await fetch(url, { cache: "no-store" });
     if (!res.ok) return null;
     const data = await res.json();
-    const addonEntry = data.addons?.["lichessreview@local.dev"];
+    const addonEntry = data.addons?.["lichess-client@brizzad.github.io"] ?? data.addons?.["lichessreview@local.dev"];
     const updates = addonEntry?.updates ?? [];
     if (updates.length === 0) return null;
     const latest = updates[updates.length - 1];
@@ -586,30 +689,45 @@ async function getStoredLichessToken() {
   }
   return void 0;
 }
+async function ensureAlarms() {
+  const existingPoll = await chrome.alarms.get(POLL_ALARM);
+  if (!existingPoll) {
+    chrome.alarms.create(POLL_ALARM, { periodInMinutes: 1 });
+  }
+  const existingUpdate = await chrome.alarms.get(UPDATE_ALARM);
+  if (!existingUpdate) {
+    chrome.alarms.create(UPDATE_ALARM, { periodInMinutes: 720 });
+  }
+}
+async function runUpdateCheckWithConfig() {
+  const cfg = await chrome.storage.sync.get(["updateManifestUrl"]);
+  await checkForExtensionUpdate(cfg.updateManifestUrl);
+}
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.alarms.create(POLL_ALARM, { periodInMinutes: 1 });
-  chrome.alarms.create(UPDATE_ALARM, { periodInMinutes: 720 });
-  checkForExtensionUpdate();
+  void ensureAlarms();
+  void runUpdateCheckWithConfig();
 });
 chrome.runtime.onStartup?.addListener(() => {
-  checkForExtensionUpdate();
+  void ensureAlarms();
+  void runUpdateCheckWithConfig();
 });
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === UPDATE_ALARM) {
-    const cfg2 = await chrome.storage.sync.get(["updateManifestUrl"]);
-    await checkForExtensionUpdate(cfg2.updateManifestUrl);
+    await runUpdateCheckWithConfig();
     return;
   }
   if (alarm.name !== POLL_ALARM) return;
   const cfg = await chrome.storage.sync.get([
     "lichessUsername",
     "lastSeenGameId",
+    "lastSeenUsername",
     "autoOpen",
     "gameReviewEnabled"
   ]);
   if (cfg.gameReviewEnabled === false) return;
   const username = cfg.lichessUsername?.trim();
   if (!username) return;
+  const normUser = username.toLowerCase();
   try {
     const token = await getStoredLichessToken();
     const games = await fetchRecentUserGames(username, {
@@ -618,8 +736,9 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     });
     const latest = games[0];
     if (!latest || !isGameFinished(latest)) return;
-    if (cfg.lastSeenGameId && cfg.lastSeenGameId !== latest.id) {
-      await chrome.storage.sync.set({ lastSeenGameId: latest.id });
+    const sameUser = cfg.lastSeenUsername?.toLowerCase() === normUser;
+    if (sameUser && cfg.lastSeenGameId && cfg.lastSeenGameId !== latest.id) {
+      await chrome.storage.sync.set({ lastSeenGameId: latest.id, lastSeenUsername: normUser });
       if (cfg.autoOpen) {
         openReviewTab(latest.id, true);
       } else {
@@ -630,8 +749,8 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
           message: `${latest.white.name} vs ${latest.black.name} (${latest.status}). Click to open Game Review.`
         });
       }
-    } else if (!cfg.lastSeenGameId) {
-      await chrome.storage.sync.set({ lastSeenGameId: latest.id });
+    } else if (!sameUser || !cfg.lastSeenGameId) {
+      await chrome.storage.sync.set({ lastSeenGameId: latest.id, lastSeenUsername: normUser });
     }
   } catch {
   }

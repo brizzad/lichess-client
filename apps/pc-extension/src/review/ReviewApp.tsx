@@ -45,7 +45,8 @@ import { getEngineStatus, StandaloneEvaluator, type EngineStatus } from '../engi
 import { playMoveSound, preloadSounds, unlockSoundEngine } from './soundEngine';
 import { isTtsSupported, speakCoachText, stopCoachSpeech } from './ttsEngine';
 import { AdvancedInsightsPanel } from './AdvancedInsightsPanel';
-import { PlayVsCoachPanel } from './PlayVsCoachPanel';
+import { PlayVsCoachPanel, type PlayCoachInitialPosition } from './PlayVsCoachPanel';
+import { TrainingHubPanel, type TrainingHubTab } from './TrainingHubPanel';
 import {
   getPlayerProfile,
   getReviewReport,
@@ -256,6 +257,40 @@ export const ReviewApp: React.FC = () => {
   // Play From Here (vs Stockfish Bot)
   const [playBotActive, setPlayBotActive] = useState(false);
   const [playCoachOpen, setPlayCoachOpen] = useState(false);
+  const [coachInitialPosition, setCoachInitialPosition] = useState<PlayCoachInitialPosition | null>(null);
+  const [trainingHubOpen, setTrainingHubOpen] = useState(false);
+  const [trainingHubTab, setTrainingHubTab] = useState<TrainingHubTab>('plan');
+  const [completedDrillIds, setCompletedDrillIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('lichessclient.completedDrills.v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const markDrillCompleted = (drillId: string) => {
+    setCompletedDrillIds((prev) => {
+      if (prev.includes(drillId)) return prev;
+      const next = [...prev, drillId];
+      try {
+        window.localStorage.setItem('lichessclient.completedDrills.v1', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+  const openCoachWithPosition = (pos: PlayCoachInitialPosition | null) => {
+    setTrainingHubOpen(false);
+    setCoachInitialPosition(pos);
+    setPlayCoachOpen(true);
+  };
+  const openTrainingHub = (tab: TrainingHubTab = 'plan') => {
+    setPlayCoachOpen(false);
+    setTrainingHubTab(tab);
+    setTrainingHubOpen(true);
+  };
   const [pluginHookTick, setPluginHookTick] = useState(0);
   const [playBotStartFen, setPlayBotStartFen] = useState<string>('');
   const [playBotFen, setPlayBotFen] = useState<string>('');
@@ -1404,6 +1439,7 @@ export const ReviewApp: React.FC = () => {
     playBotLastMove,
     pluginHookTick,
     playCoachOpen,
+    trainingHubOpen,
   ]);
 
   const switchMode = (mode: ReviewMode, manualElo?: number) => {
@@ -1812,11 +1848,33 @@ export const ReviewApp: React.FC = () => {
           <button
             type="button"
             className={`li-btn ${playCoachOpen ? 'blue' : 'green'}`}
-            onClick={() => setPlayCoachOpen((v) => !v)}
-            title="Play an offline guided training game with live Coach feedback, blunder warnings, takebacks & hints"
+            onClick={() => {
+              if (playCoachOpen) {
+                setPlayCoachOpen(false);
+                setCoachInitialPosition(null);
+              } else {
+                openCoachWithPosition(null);
+              }
+            }}
+            title="Play an offline guided training game against Personality Bots with live Coach feedback"
             style={{ padding: '4px 10px', fontSize: 12 }}
           >
             {playCoachOpen ? '← Back to Review' : '★ Play vs. Coach'}
+          </button>
+          <button
+            type="button"
+            className={`li-btn ${trainingHubOpen ? 'blue' : ''}`}
+            onClick={() => {
+              if (trainingHubOpen) {
+                setTrainingHubOpen(false);
+              } else {
+                openTrainingHub('plan');
+              }
+            }}
+            title="Personal Training Plan, My Mistakes spaced-repetition puzzles, Endgame Drills & Vision Trainer"
+            style={{ padding: '4px 10px', fontSize: 12 }}
+          >
+            {trainingHubOpen ? '← Back to Review' : 'Training Hub'}
           </button>
         </div>
 
@@ -1859,9 +1917,29 @@ export const ReviewApp: React.FC = () => {
       <main className="li-shell">
         {playCoachOpen ? (
           <PlayVsCoachPanel
+            key={`${coachInitialPosition?.fen ?? 'standard'}:${coachInitialPosition?.botId ?? 'default'}`}
             username={savedUsername || profileUser || undefined}
-            onClose={() => setPlayCoachOpen(false)}
+            initialPosition={coachInitialPosition}
+            onDrillCompleted={markDrillCompleted}
+            onClose={() => {
+              setPlayCoachOpen(false);
+              setCoachInitialPosition(null);
+            }}
             onAnalyzeTrainingGame={(g) => void runTrainingGameReview(g)}
+          />
+        ) : trainingHubOpen ? (
+          <TrainingHubPanel
+            username={savedUsername || profileUser || ''}
+            profile={profile}
+            modeFilter={profileModeFilter}
+            initialTab={trainingHubTab}
+            completedDrillIds={completedDrillIds}
+            onStartCoachSession={(pos) => openCoachWithPosition(pos)}
+            onOpenGameReview={(gid) => {
+              setTrainingHubOpen(false);
+              void runReview(gid);
+            }}
+            onClose={() => setTrainingHubOpen(false)}
           />
         ) : (
           <>
@@ -3751,9 +3829,25 @@ export const ReviewApp: React.FC = () => {
                                   startPlayVsBot(currentMove.fenBefore);
                                 }
                               }}
-                              title="Play out this position against the local Stockfish Coach bot"
+                              title="Play out this position inline against Stockfish"
                             >
                               {playBotActive ? <><IconX size={13} /> Exit Bot</> : <><IconKnight size={13} /> Play vs Bot</>}
+                            </button>
+
+                            <button
+                              className="li-btn green"
+                              onClick={() =>
+                                openCoachWithPosition({
+                                  fen: currentMove.fenBefore,
+                                  userColor: currentMove.color,
+                                  title: `Practice Move ${currentMove.moveNumber}${currentMove.color === 'w' ? '.' : '...'} vs. Coach`,
+                                  subtitle: `In the game ${currentMove.san} was played (best: ${currentMove.bestMoveSan}). Play out this position with live Coach feedback, hints & takebacks!`,
+                                  mode: 'practice',
+                                })
+                              }
+                              title="Open full Play vs. Coach at this exact position with live coaching, takebacks & hints"
+                            >
+                              ★ Practice vs. Coach
                             </button>
 
                             {practiceQueue.length > 0 && (

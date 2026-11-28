@@ -29,7 +29,7 @@ execSync(`cd "${path.join(extRoot, 'dist-chrome')}" && zip -qr "${chromeZip}" .`
 // Firefox native self-hosted auto-update manifest
 const updatesJson = {
   addons: {
-    'lichessreview@local.dev': {
+    'lichess-client@brizzad.github.io': {
       updates: [
         {
           version,
@@ -47,8 +47,8 @@ fs.writeFileSync(path.join(releaseDir, 'updates.json'), JSON.stringify(updatesJs
 // Chrome self-hosted auto-update XML template
 const updatesXml = `<?xml version='1.0' encoding='UTF-8'?>
 <gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>
-  <app appid='lichessreview-extension-id'>
-    <updatecheck codebase='${baseUrl}/lichessreview-${version}-chrome.crx' version='${version}' />
+  <app appid='lichess-client-extension-id'>
+    <updatecheck codebase='${baseUrl}/lichess-client-${version}-chrome.crx' version='${version}' />
   </app>
 </gupdate>
 `;

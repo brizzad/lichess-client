@@ -137,13 +137,12 @@ const PIECE_VALUES: Record<string, number> = {
 };
 
 export function nonPawnMaterial(fen: string): number {
-  const chess = new Chess(fen);
+  const boardPart = fen.split(' ')[0] ?? '';
   let total = 0;
-  for (const row of chess.board()) {
-    for (const sq of row) {
-      if (sq && sq.type !== 'p' && sq.type !== 'k') {
-        total += PIECE_VALUES[sq.type] ?? 0;
-      }
+  for (let i = 0; i < boardPart.length; i++) {
+    const ch = boardPart[i].toLowerCase();
+    if (ch === 'n' || ch === 'b' || ch === 'r' || ch === 'q') {
+      total += PIECE_VALUES[ch] ?? 0;
     }
   }
   return total;

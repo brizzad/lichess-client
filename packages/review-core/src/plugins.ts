@@ -15,6 +15,13 @@ export interface LccAccount {
   title?: string;
   url: string;
   verifiedAt: string;
+  /** Public avatar URL hosted on the Lichess Client avatar service (visible to other LCC users) */
+  avatarUrl?: string;
+  /** Local preview/fallback data URL (resized PNG/WebP) */
+  avatarDataUrl?: string;
+  avatarUpdatedAt?: string;
+  /** Custom Lichess Client community titles (e.g. ["DEV", "YT", "TW"]) */
+  badges?: string[];
 }
 
 export interface LccPluginPackage {
@@ -132,6 +139,11 @@ export const PLUGIN_REGISTRY_URL =
 export const PLUGIN_REVOCATIONS_URL =
   'https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/revoked.json';
 export const PLUGIN_RULES_URL = 'https://github.com/brizzad/lichess-client/blob/main/plugins/RULES.md';
+export const PLUGIN_DOCS_URL = 'https://github.com/brizzad/lichess-client/blob/main/plugins/README.md';
+export const EASY_SCRIPTING_DOCS_URL =
+  'https://github.com/brizzad/lichess-client/blob/main/plugins/EASY_SCRIPTING_API.md';
+export const PLUGIN_SDK_DOCS_URL = 'https://github.com/brizzad/lichess-client/blob/main/plugins/PLUGIN_SDK.md';
+export const THEME_DOCS_URL = 'https://github.com/brizzad/lichess-client/blob/main/plugins/THEMES.md';
 export const PLUGIN_REPORT_URL =
   'https://github.com/brizzad/lichess-client/issues/new?template=plugin-report.yml';
 
@@ -178,7 +190,7 @@ export function findRevocation(
     }
     const revokedHashes = Object.entries(r.fileHashes || {})
       .filter(([p]) => p !== 'manifest.json')
-      .map(([, h]) => h);
+      .map(([, h]) => h.toLowerCase());
     if (revokedHashes.length > 0 && revokedHashes.some((h) => hashes.has(h))) return r;
   }
   return null;
@@ -198,10 +210,16 @@ export function isLiveGameAllowed(params: {
   const { manifest, source, reviewedHashes, installedHashes, moderated } = params;
   if (source !== 'registry' || !moderated) return false;
   if (!manifest.permissions.includes('live-game-qol')) return false;
-  if (!reviewedHashes || Object.keys(reviewedHashes).length === 0) return false;
+  if (!reviewedHashes) return false;
+  const reviewedPaths = Object.keys(reviewedHashes);
   const installedPaths = Object.keys(installedHashes);
-  if (installedPaths.length === 0) return false;
-  return installedPaths.every((p) => reviewedHashes[p] && reviewedHashes[p].toLowerCase() === installedHashes[p].toLowerCase());
+  if (reviewedPaths.length === 0 || installedPaths.length !== reviewedPaths.length) return false;
+  return installedPaths.every(
+    (p) =>
+      Object.prototype.hasOwnProperty.call(reviewedHashes, p) &&
+      typeof reviewedHashes[p] === 'string' &&
+      reviewedHashes[p].toLowerCase() === installedHashes[p].toLowerCase()
+  );
 }
 
 export interface PluginRegistry {
@@ -333,10 +351,23 @@ export function slugifyPluginId(raw: string): string {
 export function isSafeRelativePluginPath(filePath: string): boolean {
   if (!filePath || typeof filePath !== 'string') return false;
   const trimmed = filePath.trim();
+  if (trimmed !== filePath) return false;
   if (!trimmed || trimmed.startsWith('/') || trimmed.startsWith('\\')) return false;
   if (/^[a-zA-Z]:/.test(trimmed)) return false;
   const segments = trimmed.split(/[\\/]+/);
-  if (segments.some((s) => s === '..' || s === '.' || s.length === 0)) return false;
+  if (
+    segments.some(
+      (s) =>
+        s === '..' ||
+        s === '.' ||
+        s === '__proto__' ||
+        s === 'constructor' ||
+        s === 'prototype' ||
+        s.length === 0
+    )
+  ) {
+    return false;
+  }
   return /^[a-zA-Z0-9._/-]+$/.test(trimmed);
 }
 
@@ -501,6 +532,35 @@ export function createDefaultBuiltinPlugins(installedAt = new Date().toISOString
       source: 'builtin',
     },
   ];
+}
+
+const SCRIPT_PERMISSIONS: readonly PluginPermission[] = [
+  'lichess-dom',
+  'live-game-qol',
+  'game-finished-hook',
+  'review-hook',
+];
+
+/**
+ * Computes default manifest `entry` points for a plugin based on its declared permissions
+ * and whether it uses the Easy Scripting API (which only needs `content.js`).
+ */
+export function computeDefaultPluginEntry(
+  permissions: readonly PluginPermission[],
+  useEasyScript = false
+): PluginEntryPoints | undefined {
+  const entry: PluginEntryPoints = {};
+  const needsScript = permissions.some((p) => SCRIPT_PERMISSIONS.includes(p));
+  if (permissions.includes('lichess-dom') && !useEasyScript) {
+    entry.css = 'style.css';
+  }
+  if (needsScript || useEasyScript) {
+    entry.script = 'content.js';
+  }
+  if (permissions.includes('custom-page')) {
+    entry.page = 'index.html';
+  }
+  return Object.keys(entry).length > 0 ? entry : undefined;
 }
 
 export function buildPluginSubmissionIssueUrl(

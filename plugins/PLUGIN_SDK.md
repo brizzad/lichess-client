@@ -69,3 +69,11 @@ Declare `"review-hook"` in `manifest.json` to run your plugin inside the built-i
   "fairPlaySafe": true
 }
 ```
+
+## No-Bundler Usage & Local Testing
+
+You don't need a bundler if you write plain JavaScript: `window.LichessClientSDK.definePlugin(manifest, (ctx) => { ... })` is injected automatically into every plugin script.
+
+1. In Lichess Client, open **Plugins → Manage Plugins...** (`Ctrl+Shift+P`) → **Create / Submit**.
+2. Check **Modify Built-in Game Review** (`review-hook`) and click **Create Local Starter Plugin** — this scaffolds a working `manifest.json` and `content.js`.
+3. Click **Open Folder** on your plugin in **Installed Plugins** to edit `content.js`, then reload Game Review (`Ctrl+R`) to test your changes.

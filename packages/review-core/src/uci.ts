@@ -21,7 +21,9 @@ export function sanitizeFenForUci(fen: string): string {
  * Parses a Stockfish UCI `info` line and normalizes cp/mate to WHITE's perspective.
  */
 export function parseUciInfoLine(line: string, fen: string): EngineLine | null {
-  const tokens = line.split(/\s+/);
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+  const tokens = trimmed.split(/\s+/);
   let depth = 0;
   let multipv = 1;
   let scoreCp: number | undefined;

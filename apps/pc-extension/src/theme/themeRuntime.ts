@@ -224,6 +224,8 @@ export function saveAndSyncThemeState(state: StoredThemeState): CompiledThemeBun
   return compiled;
 }
 
+let clientThemeListenersAttached = false;
+
 export function applySavedThemeOnClientPage(): void {
   if (typeof window === 'undefined') return;
   if (isThemeSafeMode()) {
@@ -236,6 +238,9 @@ export function applySavedThemeOnClientPage(): void {
   const scopeOverride = state.pieceScopeOverride === 'theme' ? undefined : state.pieceScopeOverride;
   const compiled = compileThemeStack(stack, { pieceScopeOverride: scopeOverride });
   applyCompiledCssToDocument(compiled.clientGuiCss);
+
+  if (clientThemeListenersAttached) return;
+  clientThemeListenersAttached = true;
 
   // Listen for cross-tab localStorage updates
   window.addEventListener('storage', (ev) => {

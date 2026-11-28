@@ -50,7 +50,9 @@ export async function checkForExtensionUpdate(customUrl?: string): Promise<Avail
       >;
     };
 
-    const addonEntry = data.addons?.['lichessreview@local.dev'];
+    const addonEntry =
+      data.addons?.['lichess-client@brizzad.github.io'] ??
+      data.addons?.['lichessreview@local.dev'];
     const updates = addonEntry?.updates ?? [];
     if (updates.length === 0) return null;
 

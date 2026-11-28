@@ -2,22 +2,30 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ALLOWED_PLUGIN_CATEGORIES,
   ALLOWED_PLUGIN_PERMISSIONS,
+  DEFAULT_AVATAR_SERVICE_URL,
   EASY_HIDE_TARGETS,
+  EASY_SCRIPTING_DOCS_URL,
   EASY_SCRIPT_RECIPES,
   GAME_REVIEW_PLUGIN_ID,
+  PLUGIN_DOCS_URL,
   PLUGIN_PERMISSION_META,
   PLUGIN_REGISTRY_URL,
   PLUGIN_REPORT_URL,
   PLUGIN_REVOCATIONS_URL,
   PLUGIN_RULES_URL,
+  PLUGIN_SDK_DOCS_URL,
   buildPluginSubmissionIssueUrl,
+  computeDefaultPluginEntry,
   createDefaultBuiltinPlugins,
+  createLccPackage,
   findRevocation,
+  inferPermissionsFromScript,
   isLiveGameAllowed,
   parseRevocationList,
   slugifyPluginId,
   validateLccPackage,
   validatePluginManifest,
+  type AvatarSettings,
   type ExplanationStyle,
   type InstalledPlugin,
   type LccAccount,
@@ -27,9 +35,12 @@ import {
   type PluginRegistryEntry,
   type PluginSubmissionInput,
   type ReviewMode,
+  type StaffProfile,
 } from '@lichessreview/review-core';
 import { IconCheck, IconCopy, IconKnight, IconRefresh, IconSliders, IconStar } from '../components/Icons';
 import { ThemeBrowser, type ThemeViewMode } from './ThemeBrowser';
+import { ProfilePictureSection } from './ProfilePictureSection';
+import { ReportCenterPanel, StaffModerationPanel } from './StaffModerationPanel';
 import { applySavedThemeOnClientPage } from '../theme/themeRuntime';
 
 interface DesktopBridge {
@@ -49,6 +60,16 @@ interface DesktopPluginsBridge {
   getLccAccount: () => Promise<LccAccount | null>;
   signInWithLichess: () => Promise<{ ok: boolean; account?: LccAccount; error?: string }>;
   signOutLcc: () => Promise<{ ok: boolean }>;
+  setLccAvatar?: (dataUrl: string) => Promise<{
+    ok: boolean;
+    account?: LccAccount;
+    syncedToServer?: boolean;
+    warning?: string;
+    error?: string;
+  }>;
+  removeLccAvatar?: () => Promise<{ ok: boolean; account?: LccAccount; error?: string }>;
+  getAvatarSettings?: () => Promise<AvatarSettings>;
+  setAvatarSettings?: (settings: Partial<AvatarSettings>) => Promise<AvatarSettings>;
   installFromRegistry: (
     entry: PluginRegistryEntry
   ) => Promise<{ ok: boolean; plugin?: InstalledPlugin; error?: string; plugins: InstalledPlugin[] }>;
@@ -70,7 +91,7 @@ declare global {
   }
 }
 
-type ActiveSection = 'plugins' | 'themes' | 'settings';
+type ActiveSection = 'plugins' | 'themes' | 'settings' | 'report' | 'staff';
 type ActiveTab = 'installed' | 'directory' | 'submit';
 type ThemeTab = ThemeViewMode;
 
@@ -189,6 +210,7 @@ function readInitialNotice(): string | null {
 export const PluginsApp: React.FC = () => {
   const desktop = typeof window !== 'undefined' ? window.lichessReviewDesktop : undefined;
   const bridge = typeof window !== 'undefined' ? window.lichessClientPlugins : undefined;
+  const staffBridge = typeof window !== 'undefined' ? window.lichessClientStaff : undefined;
   const isDesktop = Boolean(bridge);
 
   const [activeSection, setActiveSection] = useState<ActiveSection>(readInitialSection);
@@ -207,7 +229,45 @@ export const PluginsApp: React.FC = () => {
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [plugins, setPlugins] = useState<InstalledPlugin[]>(() => createDefaultBuiltinPlugins());
   const [lccAccount, setLccAccount] = useState<LccAccount | null>(null);
+  const [staffProfile, setStaffProfile] = useState<StaffProfile | null>(null);
   const [signingInLcc, setSigningInLcc] = useState(false);
+
+  const refreshStaffProfile = React.useCallback(() => {
+    if (!staffBridge || !lccAccount) {
+      setStaffProfile(null);
+      return;
+    }
+    staffBridge
+      .getProfile()
+      .then((res) => {
+        if (res.ok && res.data) {
+          setStaffProfile(res.data);
+        } else {
+          setStaffProfile(null);
+        }
+      })
+      .catch(() => setStaffProfile(null));
+  }, [staffBridge, lccAccount]);
+
+  useEffect(() => {
+    refreshStaffProfile();
+  }, [refreshStaffProfile]);
+  const [avatarSettings, setAvatarSettings] = useState<AvatarSettings>(() => {
+    try {
+      const raw = window.localStorage.getItem('lichessclient.avatarSettings.v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<AvatarSettings>;
+        return {
+          enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
+          showBadges: typeof parsed.showBadges === 'boolean' ? parsed.showBadges : true,
+          serviceUrl: typeof parsed.serviceUrl === 'string' ? parsed.serviceUrl : DEFAULT_AVATAR_SERVICE_URL,
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return { enabled: true, showBadges: true, serviceUrl: DEFAULT_AVATAR_SERVICE_URL };
+  });
   const [registry, setRegistry] = useState<PluginRegistry | null>(null);
   const [loadingRegistry, setLoadingRegistry] = useState(false);
   const [browserSearch, setBrowserSearch] = useState('');
@@ -249,6 +309,12 @@ export const PluginsApp: React.FC = () => {
         .then((acct) => {
           setLccAccount(acct);
           if (acct) setSubAuthor(`@${acct.username}`);
+        })
+        .catch(() => {});
+      bridge
+        .getAvatarSettings?.()
+        .then((cfg) => {
+          if (cfg) setAvatarSettings(cfg);
         })
         .catch(() => {});
       const unsub = bridge.onPluginsChanged?.((updated) => {
@@ -748,17 +814,16 @@ export const PluginsApp: React.FC = () => {
     }
   };
 
-  const submissionEntry = useMemo(() => {
-    const e: { css?: string; script?: string; page?: string } = {};
-    if (subPermissions.includes('lichess-dom')) {
-      e.css = 'style.css';
-      e.script = 'content.js';
-    }
-    if (subPermissions.includes('custom-page')) {
-      e.page = 'index.html';
-    }
-    return Object.keys(e).length > 0 ? e : undefined;
-  }, [subPermissions]);
+  const effectivePermissions = useMemo(() => {
+    if (!useEasyScript || !easyScriptCode.trim()) return subPermissions;
+    const inferred = inferPermissionsFromScript(easyScriptCode) as PluginPermission[];
+    return Array.from(new Set<PluginPermission>([...subPermissions, ...inferred]));
+  }, [subPermissions, useEasyScript, easyScriptCode]);
+
+  const submissionEntry = useMemo(
+    () => computeDefaultPluginEntry(effectivePermissions, useEasyScript),
+    [effectivePermissions, useEasyScript]
+  );
 
   const effectiveAuthor = lccAccount ? `@${lccAccount.username}` : subAuthor.trim();
 
@@ -770,7 +835,7 @@ export const PluginsApp: React.FC = () => {
       author: effectiveAuthor,
       description: subDescription.trim(),
       category: subCategory,
-      permissions: subPermissions,
+      permissions: effectivePermissions,
       repository: subRepo.trim(),
       homepage: subHomepage.trim() || undefined,
       fairPlaySafe: subFairPlay,
@@ -784,7 +849,7 @@ export const PluginsApp: React.FC = () => {
       effectiveAuthor,
       subDescription,
       subCategory,
-      subPermissions,
+      effectivePermissions,
       subRepo,
       subHomepage,
       subFairPlay,
@@ -794,29 +859,53 @@ export const PluginsApp: React.FC = () => {
     ]
   );
 
-  const submissionValidation = useMemo(() => {
-    const base = validatePluginManifest(submissionInput);
+  const localStarterValidation = useMemo(() => {
+    const base = validatePluginManifest({
+      ...submissionInput,
+      author: submissionInput.author || 'local-dev',
+      repository: submissionInput.repository || undefined,
+    });
     const errors = [...base.errors];
-    if (isDesktop && !lccAccount) {
-      errors.unshift('You must sign in to your LCC account with Lichess before submitting a plugin.');
-    }
     if (submissionInput.id === GAME_REVIEW_PLUGIN_ID) {
       errors.push(`"${GAME_REVIEW_PLUGIN_ID}" is reserved for the built-in Game Review plugin.`);
     }
-    if (!submissionInput.repository) {
-      errors.push('repository URL is required for community plugin submissions.');
-    } else if (!/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/?$/.test(submissionInput.repository)) {
-      errors.push('repository must be a public GitHub repository (https://github.com/owner/repo).');
-    }
     return { valid: errors.length === 0, errors, manifest: base.manifest };
+  }, [submissionInput]);
+
+  const submissionOnlyErrors = useMemo(() => {
+    const errs: string[] = [];
+    if (isDesktop && !lccAccount) {
+      errs.push('Sign in with Lichess (for verified @author attribution in the Community Directory).');
+    } else if (!submissionInput.author) {
+      errs.push('Author name is required for community submissions.');
+    }
+    if (!submissionInput.repository) {
+      errs.push('Public GitHub Repository URL (https://github.com/owner/repo).');
+    } else if (!/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/?$/.test(submissionInput.repository)) {
+      errs.push('Repository must be a public GitHub URL (https://github.com/owner/repo).');
+    }
+    return errs;
   }, [submissionInput, isDesktop, lccAccount]);
 
+  const submissionValidation = useMemo(() => {
+    const errors = [...localStarterValidation.errors, ...submissionOnlyErrors];
+    return { valid: errors.length === 0, errors, manifest: localStarterValidation.manifest };
+  }, [localStarterValidation, submissionOnlyErrors]);
+
   const generatedManifestJson = useMemo(() => {
-    const obj = submissionValidation.manifest ?? {
+    const obj = localStarterValidation.manifest ?? {
       ...submissionInput,
+      author: submissionInput.author || 'your-handle',
     };
     return JSON.stringify(obj, null, 2);
-  }, [submissionValidation, submissionInput]);
+  }, [localStarterValidation, submissionInput]);
+
+  const openDocUrl = (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+    if (bridge) {
+      e.preventDefault();
+      void bridge.openExternal(url);
+    }
+  };
 
   const togglePermission = (perm: PluginPermission) => {
     setSubPermissions((prev) =>
@@ -887,27 +976,70 @@ export const PluginsApp: React.FC = () => {
     });
   };
 
+  const buildStarterFiles = (manifest: NonNullable<typeof localStarterValidation.manifest>): Record<string, string> => {
+    const files: Record<string, string> = {
+      'manifest.json': JSON.stringify(manifest, null, 2),
+    };
+    if (manifest.entry?.css) {
+      files[manifest.entry.css] = `/* ${manifest.name} (${manifest.id}) — custom CSS injected on lichess.org */\n`;
+    }
+    if (manifest.entry?.script) {
+      files[manifest.entry.script] =
+        useEasyScript && easyScriptCode.trim()
+          ? easyScriptCode.trim() + '\n'
+          : `// ${manifest.name} (${manifest.id})\nconsole.log('[Lichess Client Plugin] Loaded ${manifest.id}');\n`;
+    }
+    if (manifest.entry?.page) {
+      files[manifest.entry.page] = `<!doctype html>\n<html lang="en"><head><meta charset="UTF-8"><title>${manifest.name}</title></head><body style="background:#161512;color:#ececec;font-family:system-ui,sans-serif;padding:24px;"><h1>${manifest.name}</h1><p>${manifest.description}</p></body></html>\n`;
+    }
+    return files;
+  };
+
   const handleScaffoldLocal = async () => {
-    if (!bridge) return;
-    const localValidation = validatePluginManifest({
-      ...submissionInput,
-      repository: submissionInput.repository || undefined,
-    });
-    if (!localValidation.valid) {
+    if (!localStarterValidation.valid || !localStarterValidation.manifest) {
       setBanner({
         kind: 'error',
-        text: localValidation.errors[0] || 'Please complete required fields before creating a starter plugin.',
+        text: localStarterValidation.errors[0] || 'Please complete required fields before creating a starter plugin.',
       });
       return;
     }
+
+    if (!bridge) {
+      // Non-desktop (Android / Browser Extension / Web): install directly into local storage
+      const manifest = localStarterValidation.manifest;
+      const files = buildStarterFiles(manifest);
+      const installedPlugin: InstalledPlugin = {
+        manifest,
+        enabled: true,
+        builtin: false,
+        installedAt: new Date().toISOString(),
+        source: 'local',
+      };
+      const existing = loadLocalStoredPlugins().filter(
+        (item) => item.plugin.manifest.id !== installedPlugin.manifest.id
+      );
+      const nextLocal = [...existing, { plugin: installedPlugin, files }];
+      saveLocalStoredPlugins(nextLocal);
+      setPlugins((prev) => [...prev.filter((p) => p.builtin), ...nextLocal.map((x) => x.plugin)]);
+      setActiveTab('installed');
+      setBanner({
+        kind: 'success',
+        text: `Created & installed "${manifest.name}" locally!`,
+      });
+      return;
+    }
+
     setBusyId('__scaffold__');
     try {
-      const res = await bridge.scaffoldPlugin(submissionInput);
+      const res = await bridge.scaffoldPlugin({
+        ...submissionInput,
+        author: submissionInput.author || 'local-dev',
+      });
       setPlugins(res.plugins);
       if (res.ok && res.plugin) {
         setBanner({
           kind: 'success',
-          text: `Created & installed local starter plugin "${res.plugin.manifest.name}"! Open its folder from Installed to edit it.`,
+          text: `Created & installed "${res.plugin.manifest.name}"! Click Open Folder to edit its files, then reload Lichess (Ctrl+R) to see your changes.`,
         });
         setActiveTab('installed');
       } else if (res.error) {
@@ -915,6 +1047,88 @@ export const PluginsApp: React.FC = () => {
       }
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleDownloadStarterLcc = async () => {
+    if (!localStarterValidation.valid || !localStarterValidation.manifest) {
+      setBanner({
+        kind: 'error',
+        text: localStarterValidation.errors[0] || 'Please complete required fields first.',
+      });
+      return;
+    }
+    const manifest = localStarterValidation.manifest;
+    const files = buildStarterFiles(manifest);
+    const hashes = await hashFiles(files);
+    const pkg = createLccPackage(manifest, files, lccAccount, hashes);
+    const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${manifest.id}-${manifest.version}.lcc`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setBanner({
+      kind: 'success',
+      text: `Downloaded "${manifest.id}-${manifest.version}.lcc". You can share or import it via + Import Plugin.`,
+    });
+  };
+
+  const handleUploadAvatar = async (dataUrl: string) => {
+    if (!bridge?.setLccAvatar) return;
+    const res = await bridge.setLccAvatar(dataUrl);
+    if (!res.ok) {
+      setBanner({ kind: 'error', text: res.error || 'Failed to upload profile picture.' });
+      return;
+    }
+    if (res.account) setLccAccount(res.account);
+    if (res.syncedToServer) {
+      setBanner({
+        kind: 'success',
+        text: 'Profile picture updated! Other Lichess Client users will now see it on lichess.org.',
+      });
+    } else {
+      setBanner({
+        kind: 'info',
+        text: res.warning || 'Profile picture saved locally.',
+      });
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    if (!bridge?.removeLccAvatar) return;
+    const res = await bridge.removeLccAvatar();
+    if (!res.ok) {
+      setBanner({ kind: 'error', text: res.error || 'Failed to remove profile picture.' });
+      return;
+    }
+    if (res.account) setLccAccount(res.account);
+    setBanner({ kind: 'info', text: 'Profile picture removed.' });
+  };
+
+  const handleUpdateAvatarSettings = async (partial: Partial<AvatarSettings>) => {
+    const merged: AvatarSettings = {
+      enabled: typeof partial.enabled === 'boolean' ? partial.enabled : avatarSettings.enabled,
+      showBadges:
+        typeof partial.showBadges === 'boolean'
+          ? partial.showBadges
+          : avatarSettings.showBadges !== false,
+      serviceUrl: typeof partial.serviceUrl === 'string' ? partial.serviceUrl : avatarSettings.serviceUrl,
+    };
+    setAvatarSettings(merged);
+    try {
+      window.localStorage.setItem('lichessclient.avatarSettings.v1', JSON.stringify(merged));
+    } catch {
+      // ignore
+    }
+    if (bridge?.setAvatarSettings) {
+      const updated = await bridge.setAvatarSettings(merged);
+      setAvatarSettings(updated);
+    } else if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      chrome.storage.local.set({ lccAvatarSettings: merged });
     }
   };
 
@@ -953,7 +1167,26 @@ export const PluginsApp: React.FC = () => {
         <div className="pl-header-right">
           {isDesktop && (
             lccAccount ? (
-              <span className="pl-badge pl-badge-builtin" title={`Verified via Lichess (${lccAccount.url})`}>
+              <span
+                className="pl-badge pl-badge-builtin"
+                title={`Verified via Lichess (${lccAccount.url}) — click Settings to change profile picture`}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              >
+                {(lccAccount.avatarUrl || lccAccount.avatarDataUrl) && (
+                  <img
+                    src={lccAccount.avatarUrl || lccAccount.avatarDataUrl}
+                    alt=""
+                    onClick={() => setActiveSection('settings')}
+                    style={{
+                      width: 18,
+                      height: 18,
+                      borderRadius: '50%',
+                      objectFit: 'cover',
+                      cursor: 'pointer',
+                      border: '1px solid rgba(255,255,255,0.25)',
+                    }}
+                  />
+                )}
                 @{lccAccount.username}
                 <button
                   type="button"
@@ -1085,6 +1318,26 @@ export const PluginsApp: React.FC = () => {
           >
             <span>Client Settings</span>
           </button>
+          <button
+            type="button"
+            className={`pl-subnav-item ${activeSection === 'report' ? 'active' : ''}`}
+            onClick={() => setActiveSection('report')}
+          >
+            <span>Report Issue</span>
+          </button>
+          {staffProfile && staffProfile.role !== 'user' && (
+            <>
+              <div className="pl-subnav-sep" />
+              <button
+                type="button"
+                className={`pl-subnav-item ${activeSection === 'staff' ? 'active' : ''}`}
+                onClick={() => setActiveSection('staff')}
+              >
+                <span>{staffProfile.role === 'helper' ? 'Helper Reports' : 'Staff Panel'}</span>
+                <span className="pl-subnav-count">{staffProfile.role.toUpperCase()}</span>
+              </button>
+            </>
+          )}
         </nav>
 
         <main className="pl-box">
@@ -1101,6 +1354,24 @@ export const PluginsApp: React.FC = () => {
                 </button>
               </div>
             </div>
+          )}
+
+          {activeSection === 'report' && (
+            <ReportCenterPanel
+              lccAccount={lccAccount}
+              staffBridge={staffBridge}
+              onSignIn={handleSignInLcc}
+              onBanner={setBanner}
+            />
+          )}
+
+          {activeSection === 'staff' && staffProfile && staffProfile.role !== 'user' && staffBridge && (
+            <StaffModerationPanel
+              profile={staffProfile}
+              staffBridge={staffBridge}
+              onProfileRefresh={refreshStaffProfile}
+              onBanner={setBanner}
+            />
           )}
 
           {activeSection === 'plugins' && activeTab === 'installed' && (
@@ -1418,6 +1689,42 @@ export const PluginsApp: React.FC = () => {
               </div>
 
               <div className="pl-box-body">
+                <div className="pl-review-note" style={{ marginBottom: 16 }}>
+                  <strong>New to making plugins?</strong>
+                  <span>
+                    1) Fill in a name &amp; description below (or pick a 1-click Easy Script recipe) and click{' '}
+                    <strong>Create Local Starter Plugin</strong> to test immediately — no GitHub repo needed yet.{' '}
+                    2) Edit your files and reload Lichess (<code>Ctrl+R</code>) to test changes.{' '}
+                    3) When ready to share publicly, push your folder to a public GitHub repo and click{' '}
+                    <strong>Submit for Review</strong>.
+                  </span>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 6, alignItems: 'center' }}>
+                    <a href={PLUGIN_DOCS_URL} target="_blank" rel="noreferrer" onClick={(e) => openDocUrl(e, PLUGIN_DOCS_URL)}>
+                      Plugin Guide
+                    </a>
+                    <a href={EASY_SCRIPTING_DOCS_URL} target="_blank" rel="noreferrer" onClick={(e) => openDocUrl(e, EASY_SCRIPTING_DOCS_URL)}>
+                      Easy Scripting API
+                    </a>
+                    <a href={PLUGIN_SDK_DOCS_URL} target="_blank" rel="noreferrer" onClick={(e) => openDocUrl(e, PLUGIN_SDK_DOCS_URL)}>
+                      TypeScript SDK
+                    </a>
+                    <a href={PLUGIN_RULES_URL} target="_blank" rel="noreferrer" onClick={(e) => openDocUrl(e, PLUGIN_RULES_URL)}>
+                      Plugin Rules
+                    </a>
+                    <button
+                      type="button"
+                      className="pl-btn pl-btn-subtle"
+                      style={{ marginLeft: 'auto', fontSize: 12, padding: '3px 8px' }}
+                      onClick={() => {
+                        setActiveSection('themes');
+                        setThemeTab('studio');
+                      }}
+                    >
+                      Just want custom colors, board, or pieces? Try Theme Studio →
+                    </button>
+                  </div>
+                </div>
+
                 <div className="pl-form-grid">
                   <div className="pl-field">
                     <label className="pl-label">Plugin Name *</label>
@@ -1458,7 +1765,7 @@ export const PluginsApp: React.FC = () => {
 
                   <div className="pl-field">
                     <label className="pl-label">
-                      Author (Verified Lichess Account) *
+                      Author {isDesktop && !lccAccount ? '(local handle, or sign in for Directory)' : '*'}
                     </label>
                     {isDesktop ? (
                       lccAccount ? (
@@ -1470,14 +1777,24 @@ export const PluginsApp: React.FC = () => {
                           style={{ opacity: 0.85, cursor: 'not-allowed' }}
                         />
                       ) : (
-                        <button
-                          type="button"
-                          className="pl-btn pl-btn-primary"
-                          disabled={signingInLcc}
-                          onClick={handleSignInLcc}
-                        >
-                          {signingInLcc ? 'Connecting to Lichess...' : 'Sign in with Lichess'}
-                        </button>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <input
+                            className="pl-input"
+                            value={subAuthor}
+                            onChange={(e) => setSubAuthor(e.target.value)}
+                            placeholder="e.g. @yourhandle (for local testing)"
+                          />
+                          <button
+                            type="button"
+                            className="pl-btn pl-btn-primary"
+                            style={{ whiteSpace: 'nowrap' }}
+                            disabled={signingInLcc}
+                            onClick={handleSignInLcc}
+                            title="Required when exporting .lcc or submitting to the Community Directory"
+                          >
+                            {signingInLcc ? 'Connecting...' : 'Sign in'}
+                          </button>
+                        </div>
                       )
                     ) : (
                       <input
@@ -1630,6 +1947,15 @@ export const PluginsApp: React.FC = () => {
                                   setSubDescription(recipe.description);
                                 }
                                 setSubCategory(recipe.category);
+                                const inferred = inferPermissionsFromScript(recipe.code) as PluginPermission[];
+                                const nextPerms = new Set<PluginPermission>(inferred);
+                                if (!inferred.includes('review-hook')) {
+                                  nextPerms.add('lichess-dom');
+                                }
+                                if (/\bLC\.(save|load)\b/.test(recipe.code)) {
+                                  nextPerms.add('storage');
+                                }
+                                setSubPermissions(Array.from(nextPerms));
                               }}
                             >
                               {recipe.title}
@@ -1659,18 +1985,22 @@ export const PluginsApp: React.FC = () => {
                           <code>LC.toast(&apos;Hello!&apos;)</code> ·{' '}
                           <code>LC.showBanner(&apos;Checklist&apos;)</code> ·{' '}
                           <code>LC.addButton(&apos;Label&apos;, fn)</code> ·{' '}
+                          <code>LC.addPanel(&apos;Title&apos;, lines)</code> ·{' '}
                           <code>LC.addGameButton(&apos;Label&apos;, fn)</code> ·{' '}
                           <code>LC.addPostGameButton(&apos;Label&apos;, fn)</code> ·{' '}
+                          <code>LC.defineSettings(schema, opts)</code> ·{' '}
                           <code>LC.onGameStart(fn)</code> ·{' '}
                           <code>LC.onGameFinished(fn)</code> ·{' '}
+                          <code>await LC.fetchGame(id)</code> ·{' '}
                           <code>LC.onMove(fn)</code> ·{' '}
                           <code>LC.onLowTime(15, fn)</code> ·{' '}
+                          <code>LC.every(ms, fn)</code> / <code>LC.after(ms, fn)</code> ·{' '}
                           <code>LC.onElement(sel, fn)</code> ·{' '}
                           <code>LC.getGameInfo()</code> ·{' '}
                           <code>LC.onShortcut(&apos;Alt+C&apos;, fn)</code> ·{' '}
                           <code>LC.playTone(&apos;chime&apos;)</code> ·{' '}
                           <code>LC.save(k, v)</code> / <code>LC.load(k, def)</code> ·{' '}
-                          <code>await LC.prompt(title, msg)</code>
+                          <code>await LC.prompt(title, msg)</code> / <code>LC.confirm(...)</code> / <code>LC.modal(...)</code>
                         </div>
                       </div>
                     )}
@@ -1702,17 +2032,30 @@ export const PluginsApp: React.FC = () => {
                   </div>
                 </div>
 
-                {submissionValidation.errors.length > 0 && (
+                {localStarterValidation.errors.length > 0 ? (
                   <div
                     className="pl-banner pl-banner-error"
                     style={{ marginTop: 14, flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
                   >
-                    <strong>Before submitting:</strong>
-                    {submissionValidation.errors.map((err) => (
+                    <strong>Complete these fields to create your plugin:</strong>
+                    {localStarterValidation.errors.map((err) => (
                       <div key={err}>• {err}</div>
                     ))}
                   </div>
-                )}
+                ) : submissionOnlyErrors.length > 0 ? (
+                  <div
+                    className="pl-banner pl-banner-info"
+                    style={{ marginTop: 14, flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
+                  >
+                    <strong>Ready to create &amp; test locally!</strong>
+                    <div style={{ fontSize: 12.5, opacity: 0.9 }}>
+                      When you&apos;re ready to publish to the Community Directory, also add:
+                    </div>
+                    {submissionOnlyErrors.map((err) => (
+                      <div key={err}>• {err}</div>
+                    ))}
+                  </div>
+                ) : null}
 
                 <div style={{ marginTop: 16 }}>
                   <div
@@ -1735,25 +2078,39 @@ export const PluginsApp: React.FC = () => {
                 <div style={{ display: 'flex', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
                   <button
                     type="button"
-                    className="pl-btn pl-btn-primary"
+                    className={`pl-btn ${submissionValidation.valid ? '' : 'pl-btn-primary'}`}
+                    disabled={busyId === '__scaffold__' || !localStarterValidation.valid}
+                    onClick={() => void handleScaffoldLocal()}
+                    title="Creates and installs this plugin locally so you can develop and test immediately"
+                  >
+                    <IconSliders size={13} />
+                    {busyId === '__scaffold__'
+                      ? 'Creating...'
+                      : isDesktop
+                      ? 'Create Local Starter Plugin'
+                      : 'Create & Install Locally'}
+                  </button>
+
+                  {!isDesktop && (
+                    <button
+                      type="button"
+                      className="pl-btn"
+                      disabled={!localStarterValidation.valid}
+                      onClick={() => void handleDownloadStarterLcc()}
+                      title="Download this starter plugin as a shareable .lcc file"
+                    >
+                      Download .lcc File
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className={`pl-btn ${submissionValidation.valid ? 'pl-btn-primary' : ''}`}
                     disabled={!submissionValidation.valid}
                     onClick={handleSubmitToGitHub}
                   >
                     Submit for Review
                   </button>
-
-                  {isDesktop && (
-                    <button
-                      type="button"
-                      className="pl-btn"
-                      disabled={busyId === '__scaffold__'}
-                      onClick={handleScaffoldLocal}
-                      title="Creates a local starter folder in your Plugins directory and installs it so you can develop & test immediately"
-                    >
-                      <IconSliders size={13} />
-                      {busyId === '__scaffold__' ? 'Creating...' : 'Create Local Starter Plugin'}
-                    </button>
-                  )}
                 </div>
               </div>
             </div>
@@ -1872,6 +2229,17 @@ export const PluginsApp: React.FC = () => {
                   </button>
                 </div>
               </div>
+
+              <ProfilePictureSection
+                isDesktop={isDesktop}
+                lccAccount={lccAccount}
+                signingInLcc={signingInLcc}
+                avatarSettings={avatarSettings}
+                onSignInLcc={() => void handleSignInLcc()}
+                onUploadAvatar={handleUploadAvatar}
+                onRemoveAvatar={handleRemoveAvatar}
+                onUpdateAvatarSettings={handleUpdateAvatarSettings}
+              />
 
               <div className="pl-setting-row">
                 <div className="pl-setting-info">

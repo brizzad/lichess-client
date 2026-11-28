@@ -59,13 +59,14 @@ export function parseGamePlies(game: LichessGame): { fens: string[]; plies: Pars
 
   for (let i = 0; i < tokens.length; i++) {
     const fenBefore = chess.fen();
+    const moveNumber = chess.moveNumber();
     const m = chess.move(tokens[i]);
     if (!m) break;
     const fenAfter = chess.fen();
     fens.push(fenAfter);
     plies.push({
       ply: i + 1,
-      moveNumber: Math.floor(i / 2) + 1,
+      moveNumber,
       color: m.color,
       san: m.san,
       uci: `${m.from}${m.to}${m.promotion ?? ''}`,
@@ -143,7 +144,9 @@ export async function analyzeGame(
   }
 
   if (settings.useCloudEval !== false) {
-    const cloudCandidates = fens.slice(0, Math.min(16, fens.length)).filter((f) => !evalByFen.has(f));
+    const cloudCandidates = Array.from(
+      new Set(fens.slice(0, Math.min(16, fens.length)).filter((f) => !evalByFen.has(f)))
+    );
     let cloudDone = 0;
     let consecutiveMisses = 0;
     for (const fen of cloudCandidates) {

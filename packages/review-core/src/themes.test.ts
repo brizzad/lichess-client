@@ -7,6 +7,7 @@ import {
   buildPieceOverrideCss,
   compileThemeCss,
   compileThemeStack,
+  isSafeThemeImageUrl,
   mergeThemeStack,
   sanitizeThemeCss,
   validateLichessTheme,
@@ -150,5 +151,40 @@ describe('Custom Theme Engine', () => {
     expect(unpacked.theme!.pieces?.images.wP).toBeUndefined();
     expect(unpacked.theme!.pieces?.images.wK).toBeTruthy();
     expect(unpacked.theme!.board?.lightSquare).toBe('#f2eaff');
+  });
+
+  it('blocks base64 SVG XSS, CSS comment breakout, and respects higher-pack board colors over lower boardImageUrl', () => {
+    const xssSvgB64 = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString(
+      'base64'
+    );
+    expect(isSafeThemeImageUrl(`data:image/svg+xml;base64,${xssSvgB64}`)).toBe(false);
+
+    const safeSvgB64 = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>').toString(
+      'base64'
+    );
+    expect(isSafeThemeImageUrl(`data:image/svg+xml;base64,${safeSvgB64}`)).toBe(true);
+
+    const breakoutTheme: LichessTheme = {
+      ...AMETHYST_MIST_THEME,
+      name: 'Evil */ body { display: none; } /*',
+    };
+    const compiled = compileThemeCss(breakoutTheme);
+    expect(compiled.lichessCss).not.toContain('*/ body { display: none; }');
+
+    const lowerImagePack: LichessTheme = {
+      ...LICHESS_DEFAULT_THEME,
+      id: 'lower-img',
+      name: 'Lower Image',
+      board: { boardImageUrl: 'https://example.com/board.png' },
+    };
+    const higherColorPack: LichessTheme = {
+      ...LICHESS_DEFAULT_THEME,
+      id: 'higher-color',
+      name: 'Higher Color',
+      board: { lightSquare: '#f0d9b5', darkSquare: '#b58863' },
+    };
+    const merged = mergeThemeStack([higherColorPack, lowerImagePack]);
+    expect(merged?.board?.boardImageUrl).toBeUndefined();
+    expect(merged?.board?.lightSquare).toBe('#f0d9b5');
   });
 });

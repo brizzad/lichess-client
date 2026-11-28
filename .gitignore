@@ -21,3 +21,4 @@ apps/android-apk/keystore.properties
 *.jks
 *.keystore
 .review-audit-cache/
+.wrangler/

@@ -70,6 +70,51 @@ export interface PluginDefinitionManifest {
   description?: string;
 }
 
+export interface PluginModalField {
+  key: string;
+  label: string;
+  type?: 'text' | 'textarea' | 'number' | 'boolean' | 'checkbox' | 'color' | 'select';
+  default?: string | number | boolean;
+  value?: string | number | boolean;
+  description?: string;
+  placeholder?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: Array<string | { value: string; label: string }>;
+}
+
+export interface PluginPanelHandle {
+  element: HTMLElement;
+  body: HTMLElement;
+  setContent: (next: string | string[] | Node) => void;
+  setTitle: (nextTitle: string) => void;
+  toggle: () => void;
+  remove: () => void;
+}
+
+export interface PluginSettingsHandle {
+  get: <T = unknown>(key: string) => T;
+  set: (key: string, value: unknown) => Record<string, unknown>;
+  all: () => Record<string, unknown>;
+  open: () => Promise<Record<string, unknown> | null>;
+  onChange: (handler: (values: Record<string, unknown>) => void) => () => void;
+}
+
+export interface LichessGameInfo {
+  id: string | null;
+  url: string;
+  isLive: boolean;
+  isFinished: boolean;
+  moveCount: number;
+  myClockSec: number | null;
+  myColor: 'white' | 'black' | null;
+  me: string | null;
+  opponent: string | null;
+  result: 'win' | 'loss' | 'draw' | null;
+  resultText: string | null;
+}
+
 export interface PluginContext {
   manifest: PluginDefinitionManifest;
   platform: PlatformInfo;
@@ -94,9 +139,20 @@ export interface PluginContext {
       onClick: () => void,
       opts?: { position?: 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right'; color?: string }
     ) => () => void;
+    addPanel: (
+      title: string,
+      content: string | string[] | Node,
+      opts?: {
+        position?: 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
+        width?: number;
+        collapsible?: boolean;
+        collapsed?: boolean;
+        color?: string;
+      }
+    ) => PluginPanelHandle;
     addGameButton: (
       label: string,
-      onClick: (info: { id: string | null; isLive: boolean; isFinished: boolean; moveCount: number }) => void,
+      onClick: (info: LichessGameInfo) => void,
       opts?: { position?: 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right'; color?: string }
     ) => () => void;
     addPostGameButton: (
@@ -105,25 +161,58 @@ export interface PluginContext {
       opts?: { position?: 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right'; color?: string }
     ) => () => void;
     prompt: (title: string, message: string, defaultValue?: string) => Promise<string | null>;
+    confirm: (
+      title: string,
+      message: string,
+      opts?: { confirmLabel?: string; cancelLabel?: string; danger?: boolean }
+    ) => Promise<boolean>;
+    modal: (opts: {
+      title: string;
+      message?: string;
+      body?: string | Node;
+      fields?: PluginModalField[];
+      confirmLabel?: string;
+      cancelLabel?: string;
+    }) => Promise<Record<string, unknown> | boolean | null>;
     onShortcut: (combo: string, handler: (e: KeyboardEvent) => void) => () => void;
   };
   lichess: {
     onPage: (kind: string, handler: (info: { page: string; url: string; gameId: string | null }) => void) => () => void;
     onGameStart: (handler: (game: { id: string; url: string }) => void) => () => void;
-    onGameFinished: (handler: (game: { id: string; url: string; isJustFinished: boolean }) => void) => () => void;
+    onGameFinished: (
+      handler: (game: {
+        id: string;
+        url: string;
+        isJustFinished: boolean;
+        myColor: 'white' | 'black' | null;
+        me: string | null;
+        opponent: string | null;
+        result: 'win' | 'loss' | 'draw' | null;
+        resultText: string | null;
+      }) => void
+    ) => () => void;
     onMove: (
       handler: (info: { moveCount: number; lastSan: string; isLive: boolean; gameId: string | null }) => void
     ) => () => void;
     onLowTime: (thresholdSeconds: number, handler: (info: { id: string; secondsLeft: number }) => void) => () => void;
     onElement: (selector: string, handler: (el: Element) => void) => () => void;
-    getGameInfo: () => {
-      id: string | null;
-      url: string;
-      isLive: boolean;
-      isFinished: boolean;
-      moveCount: number;
-      myClockSec: number | null;
-    };
+    getGameInfo: () => LichessGameInfo;
+    fetchGame: (gameId?: string) => Promise<Record<string, unknown> | null>;
+  };
+  /** Auto-cleaned timers (cleared automatically when the plugin is toggled off) */
+  timers: {
+    every: (ms: number, handler: () => void) => () => void;
+    after: (ms: number, handler: () => void) => () => void;
+  };
+  /** Declarative plugin settings with auto-generated modal & local persistence */
+  settings: {
+    define: (
+      schema: PluginModalField[],
+      opts?: { title?: string; showButton?: boolean; buttonLabel?: string; position?: string; shortcut?: string }
+    ) => PluginSettingsHandle;
+    get: <T = unknown>(key: string) => T;
+    all: () => Record<string, unknown>;
+    open: (title?: string) => Promise<Record<string, unknown> | null>;
   };
   /** Hooks for modifying the built-in Game Review plugin */
   review: {

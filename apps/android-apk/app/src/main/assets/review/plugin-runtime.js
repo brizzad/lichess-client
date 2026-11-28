@@ -101,11 +101,19 @@
     return 'other';
   }
 
+  let sharedAudioCtx = null;
+
   function playTone(kind) {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
-      const ctx = new AudioCtx();
+      if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+        sharedAudioCtx = new AudioCtx();
+      }
+      const ctx = sharedAudioCtx;
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        ctx.resume().catch(() => {});
+      }
       const now = ctx.currentTime;
       const notes =
         kind === 'bell' ? [523.25, 659.25] :
@@ -208,6 +216,240 @@
     });
   }
 
+  function getButtonTray(position) {
+    const pos =
+      position === 'bottom-right' || position === 'top-left' || position === 'top-right'
+        ? position
+        : 'bottom-left';
+    const id = 'lc-easy-btn-tray-' + pos;
+    let tray = document.getElementById(id);
+    if (!tray) {
+      tray = document.createElement('div');
+      tray.id = id;
+      const anchor =
+        pos === 'bottom-right' ? 'right:18px;bottom:70px;align-items:flex-end;' :
+        pos === 'top-left' ? 'left:18px;top:64px;align-items:flex-start;' :
+        pos === 'top-right' ? 'right:18px;top:64px;align-items:flex-end;' :
+        'left:18px;bottom:18px;align-items:flex-start;';
+      tray.style.cssText =
+        'position:fixed;' + anchor +
+        'z-index:2147483646;display:flex;flex-direction:column;gap:8px;pointer-events:none;font-family:system-ui,-apple-system,sans-serif;';
+      document.body?.appendChild(tray);
+    }
+    return tray;
+  }
+
+  function showConfirmModal(title, message, opts) {
+    const o = opts || {};
+    return new Promise((resolve) => {
+      if (!document.body) { resolve(false); return; }
+      const overlay = document.createElement('div');
+      overlay.style.cssText =
+        'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,sans-serif;';
+      const box = document.createElement('div');
+      box.style.cssText =
+        'width:min(420px,92vw);background:#262421;border:1px solid #3a3733;border-radius:10px;padding:18px;color:#ececec;box-shadow:0 16px 40px rgba(0,0,0,0.6);';
+      const h = document.createElement('h3');
+      h.style.cssText = 'margin:0 0 8px 0;font-size:16px;';
+      h.textContent = String(title || 'Confirm');
+      const p = document.createElement('p');
+      p.style.cssText = 'margin:0 0 16px 0;font-size:13px;color:#bababa;line-height:1.45;';
+      p.textContent = String(message || '');
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = String(o.cancelLabel || 'Cancel');
+      cancelBtn.style.cssText =
+        'padding:7px 14px;border-radius:6px;border:1px solid #3a3733;background:#302e2b;color:#ececec;cursor:pointer;font-weight:600;';
+      const okBtn = document.createElement('button');
+      okBtn.type = 'button';
+      okBtn.textContent = String(o.confirmLabel || 'Confirm');
+      okBtn.style.cssText = o.danger
+        ? 'padding:7px 14px;border-radius:6px;border:1px solid #cc3333;background:#b82e2e;color:#fff;cursor:pointer;font-weight:700;'
+        : 'padding:7px 14px;border-radius:6px;border:1px solid #81b64c;background:#629924;color:#fff;cursor:pointer;font-weight:700;';
+
+      const onKey = (e) => {
+        if (e.key === 'Escape') done(false);
+        if (e.key === 'Enter') done(true);
+      };
+      const done = (val) => {
+        window.removeEventListener('keydown', onKey);
+        overlay.remove();
+        resolve(val);
+      };
+      window.addEventListener('keydown', onKey);
+      cancelBtn.onclick = () => done(false);
+      okBtn.onclick = () => done(true);
+      actions.appendChild(cancelBtn);
+      actions.appendChild(okBtn);
+      box.appendChild(h);
+      box.appendChild(p);
+      box.appendChild(actions);
+      overlay.appendChild(box);
+      document.body?.appendChild(overlay);
+      okBtn.focus();
+    });
+  }
+
+  function showCustomModal(opts) {
+    const o = opts || {};
+    const fields = Array.isArray(o.fields) ? o.fields : [];
+    return new Promise((resolve) => {
+      if (!document.body) { resolve(fields.length > 0 ? null : false); return; }
+      const overlay = document.createElement('div');
+      overlay.style.cssText =
+        'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,sans-serif;';
+      const box = document.createElement('div');
+      box.style.cssText =
+        'width:min(480px,94vw);max-height:86vh;overflow-y:auto;background:#262421;border:1px solid #3a3733;border-radius:10px;padding:18px;color:#ececec;box-shadow:0 16px 40px rgba(0,0,0,0.6);';
+      const h = document.createElement('h3');
+      h.style.cssText = 'margin:0 0 8px 0;font-size:16px;';
+      h.textContent = String(o.title || 'Dialog');
+      box.appendChild(h);
+
+      if (o.message) {
+        const p = document.createElement('p');
+        p.style.cssText = 'margin:0 0 12px 0;font-size:13px;color:#bababa;line-height:1.45;';
+        p.textContent = String(o.message);
+        box.appendChild(p);
+      }
+
+      if (o.body) {
+        const bodyWrap = document.createElement('div');
+        bodyWrap.style.cssText = 'margin-bottom:14px;';
+        if (typeof Node !== 'undefined' && o.body instanceof Node) {
+          bodyWrap.appendChild(o.body);
+        } else {
+          bodyWrap.textContent = String(o.body);
+        }
+        box.appendChild(bodyWrap);
+      }
+
+      const getters = {};
+      if (fields.length > 0) {
+        const form = document.createElement('div');
+        form.style.cssText = 'display:flex;flex-direction:column;gap:11px;margin-bottom:16px;';
+        fields.forEach((f) => {
+          if (!f || !f.key) return;
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
+          const lbl = document.createElement('label');
+          lbl.style.cssText = 'font-size:12.5px;font-weight:600;color:#dedede;';
+          lbl.textContent = String(f.label || f.key);
+          const fType = f.type || 'text';
+          const defVal = f.value !== undefined ? f.value : f.default;
+
+          if (fType === 'boolean' || fType === 'checkbox') {
+            const wrap = document.createElement('label');
+            wrap.style.cssText = 'display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:#ececec;';
+            const inp = document.createElement('input');
+            inp.type = 'checkbox';
+            inp.checked = Boolean(defVal);
+            wrap.appendChild(inp);
+            const txt = document.createElement('span');
+            txt.textContent = String(f.label || f.key);
+            wrap.appendChild(txt);
+            row.appendChild(wrap);
+            getters[f.key] = () => inp.checked;
+          } else if (fType === 'select' && Array.isArray(f.options)) {
+            row.appendChild(lbl);
+            const sel = document.createElement('select');
+            sel.style.cssText =
+              'width:100%;padding:8px 10px;border-radius:6px;border:1px solid #3a3733;background:#161512;color:#ececec;font-size:13px;';
+            f.options.forEach((opt) => {
+              const option = document.createElement('option');
+              if (opt && typeof opt === 'object') {
+                option.value = String(opt.value);
+                option.textContent = String(opt.label || opt.value);
+              } else {
+                option.value = String(opt);
+                option.textContent = String(opt);
+              }
+              if (String(defVal) === option.value) option.selected = true;
+              sel.appendChild(option);
+            });
+            row.appendChild(sel);
+            getters[f.key] = () => sel.value;
+          } else if (fType === 'textarea') {
+            row.appendChild(lbl);
+            const ta = document.createElement('textarea');
+            ta.value = defVal != null ? String(defVal) : '';
+            ta.placeholder = f.placeholder ? String(f.placeholder) : '';
+            ta.style.cssText =
+              'width:100%;min-height:76px;box-sizing:border-box;padding:8px 10px;border-radius:6px;border:1px solid #3a3733;background:#161512;color:#ececec;font-size:13px;resize:vertical;';
+            row.appendChild(ta);
+            getters[f.key] = () => ta.value;
+          } else {
+            row.appendChild(lbl);
+            const inp = document.createElement('input');
+            inp.type = fType === 'number' ? 'number' : fType === 'color' ? 'color' : 'text';
+            inp.value = defVal != null ? String(defVal) : (fType === 'color' ? '#81b64c' : '');
+            if (f.placeholder) inp.placeholder = String(f.placeholder);
+            if (fType === 'number') {
+              if (typeof f.min === 'number') inp.min = String(f.min);
+              if (typeof f.max === 'number') inp.max = String(f.max);
+              if (typeof f.step === 'number') inp.step = String(f.step);
+            }
+            inp.style.cssText =
+              fType === 'color'
+                ? 'width:54px;height:32px;padding:2px;border-radius:6px;border:1px solid #3a3733;background:#161512;cursor:pointer;'
+                : 'width:100%;box-sizing:border-box;padding:8px 10px;border-radius:6px;border:1px solid #3a3733;background:#161512;color:#ececec;font-size:13px;';
+            row.appendChild(inp);
+            getters[f.key] = () => (fType === 'number' ? Number(inp.value) : inp.value);
+          }
+
+          if (f.description) {
+            const desc = document.createElement('div');
+            desc.style.cssText = 'font-size:11.5px;color:#999;';
+            desc.textContent = String(f.description);
+            row.appendChild(desc);
+          }
+          form.appendChild(row);
+        });
+        box.appendChild(form);
+      }
+
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = String(o.cancelLabel || 'Cancel');
+      cancelBtn.style.cssText =
+        'padding:7px 14px;border-radius:6px;border:1px solid #3a3733;background:#302e2b;color:#ececec;cursor:pointer;font-weight:600;';
+      const okBtn = document.createElement('button');
+      okBtn.type = 'button';
+      okBtn.textContent = String(o.confirmLabel || (fields.length > 0 ? 'Save' : 'OK'));
+      okBtn.style.cssText =
+        'padding:7px 14px;border-radius:6px;border:1px solid #81b64c;background:#629924;color:#fff;cursor:pointer;font-weight:700;';
+
+      const onKey = (e) => {
+        if (e.key === 'Escape') done(fields.length > 0 ? null : false);
+      };
+      const done = (val) => {
+        window.removeEventListener('keydown', onKey);
+        overlay.remove();
+        resolve(val);
+      };
+      window.addEventListener('keydown', onKey);
+      cancelBtn.onclick = () => done(fields.length > 0 ? null : false);
+      okBtn.onclick = () => {
+        if (fields.length > 0) {
+          const result = {};
+          Object.keys(getters).forEach((k) => { result[k] = getters[k](); });
+          done(result);
+        } else {
+          done(true);
+        }
+      };
+      actions.appendChild(cancelBtn);
+      actions.appendChild(okBtn);
+      box.appendChild(actions);
+      overlay.appendChild(box);
+      document.body?.appendChild(overlay);
+    });
+  }
+
   window.__lichessClientCleanupEasyApi = function(pluginId) {
     const fns = cleanupsByPlugin.get(pluginId);
     if (fns) {
@@ -305,28 +547,124 @@
 
     function addButton(label, onClick, opts) {
       const o = opts || {};
-      const pos =
-        o.position === 'bottom-right' ? 'right:18px;bottom:70px;' :
-        o.position === 'top-left' ? 'left:18px;top:64px;' :
-        o.position === 'top-right' ? 'right:18px;top:64px;' :
-        'left:18px;bottom:18px;';
+      const tray = getButtonTray(o.position);
       const bg = o.color || '#302e2b';
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.dataset.lcEasyPlugin = pluginId;
       btn.textContent = String(label);
       btn.style.cssText =
-        'position:fixed;' + pos +
-        'z-index:2147483646;padding:9px 15px;border-radius:999px;border:1px solid #57524c;' +
+        'pointer-events:auto;padding:9px 15px;border-radius:999px;border:1px solid #57524c;' +
         'background:' + bg + ';color:#ececec;font-weight:700;font-size:13px;cursor:pointer;' +
         'box-shadow:0 6px 18px rgba(0,0,0,0.4);font-family:system-ui,-apple-system,sans-serif;';
       btn.addEventListener('click', () => {
         try { onClick(); } catch (e) { console.error('[EasyPlugin]', pluginId, e); }
       });
-      document.body?.appendChild(btn);
-      const remove = () => btn.remove();
+      tray.appendChild(btn);
+      const remove = () => {
+        btn.remove();
+        if (tray.childElementCount === 0) tray.remove();
+      };
       registerCleanup(pluginId, remove);
       return remove;
+    }
+
+    function addPanel(title, content, opts) {
+      const o = opts || {};
+      const tray = getButtonTray(o.position || 'bottom-right');
+      const accent = o.color || '#81b64c';
+      const width = typeof o.width === 'number' ? Math.max(180, Math.min(480, o.width)) : 280;
+      const collapsible = o.collapsible !== false;
+      let collapsed = Boolean(o.collapsed);
+
+      const card = document.createElement('div');
+      card.dataset.lcEasyPlugin = pluginId;
+      card.style.cssText =
+        'pointer-events:auto;width:' + width + 'px;max-width:92vw;background:#262421;color:#ececec;' +
+        'border:1px solid #3a3733;border-top:3px solid ' + accent + ';border-radius:8px;' +
+        'box-shadow:0 10px 26px rgba(0,0,0,0.45);overflow:hidden;font-family:system-ui,-apple-system,sans-serif;';
+
+      const header = document.createElement('div');
+      header.style.cssText =
+        'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;' +
+        'background:#2e2b27;border-bottom:1px solid #3a3733;' + (collapsible ? 'cursor:pointer;' : '');
+      const titleEl = document.createElement('strong');
+      titleEl.style.cssText = 'font-size:12.5px;color:#ececec;';
+      titleEl.textContent = String(title || pluginId);
+      header.appendChild(titleEl);
+
+      const toggleBtn = document.createElement('span');
+      toggleBtn.style.cssText = 'font-size:12px;color:#bababa;user-select:none;';
+      toggleBtn.textContent = collapsed ? '+' : '−';
+      if (collapsible) header.appendChild(toggleBtn);
+
+      const body = document.createElement('div');
+      body.style.cssText =
+        'padding:10px 12px;font-size:12.5px;line-height:1.45;color:#d6d3ce;' +
+        (collapsed ? 'display:none;' : '');
+
+      const setContent = (next) => {
+        body.textContent = '';
+        if (typeof Node !== 'undefined' && next instanceof Node) {
+          body.appendChild(next);
+        } else if (Array.isArray(next)) {
+          next.forEach((line) => {
+            const p = document.createElement('div');
+            p.style.cssText = 'margin-bottom:4px;';
+            p.textContent = String(line);
+            body.appendChild(p);
+          });
+        } else if (next != null) {
+          body.textContent = String(next);
+        }
+      };
+      setContent(content);
+
+      const toggle = () => {
+        collapsed = !collapsed;
+        body.style.display = collapsed ? 'none' : '';
+        toggleBtn.textContent = collapsed ? '+' : '−';
+      };
+      if (collapsible) header.addEventListener('click', toggle);
+
+      card.appendChild(header);
+      card.appendChild(body);
+      tray.appendChild(card);
+
+      const remove = () => {
+        card.remove();
+        if (tray.childElementCount === 0) tray.remove();
+      };
+      registerCleanup(pluginId, remove);
+
+      return {
+        element: card,
+        body,
+        setContent,
+        setTitle: (nextTitle) => { titleEl.textContent = String(nextTitle || ''); },
+        toggle,
+        remove,
+      };
+    }
+
+    function every(ms, handler) {
+      const delay = Math.max(50, Number(ms) || 1000);
+      const tid = window.setInterval(() => {
+        try { handler(); } catch (err) { console.error('[EasyPlugin]', pluginId, err); }
+      }, delay);
+      const stop = () => window.clearInterval(tid);
+      registerCleanup(pluginId, stop);
+      return stop;
+    }
+
+    function after(ms, handler) {
+      const delay = Math.max(0, Number(ms) || 0);
+      const tid = window.setTimeout(() => {
+        try { handler(); } catch (err) { console.error('[EasyPlugin]', pluginId, err); }
+      }, delay);
+      const cancel = () => window.clearTimeout(tid);
+      registerCleanup(pluginId, cancel);
+      return cancel;
     }
 
     function onShortcut(combo, handler) {
@@ -339,7 +677,7 @@
         if (Boolean(e.ctrlKey || e.metaKey) !== wantCtrl) return;
         if (Boolean(e.altKey) !== wantAlt) return;
         if (Boolean(e.shiftKey) !== wantShift) return;
-        if (e.key.toLowerCase() !== key) return;
+        if (!e.key || e.key.toLowerCase() !== key) return;
         e.preventDefault();
         try { handler(e); } catch (err) { console.error('[EasyPlugin]', pluginId, err); }
       };
@@ -368,6 +706,26 @@
       return remove;
     }
 
+    function createCoalescedObserver(fn, delayMs) {
+      let tid = null;
+      const schedule = () => {
+        if (tid !== null) return;
+        tid = window.setTimeout(() => {
+          tid = null;
+          fn();
+        }, delayMs || 60);
+      };
+      const obs = new MutationObserver(schedule);
+      obs.observe(document.documentElement, { childList: true, subtree: true });
+      return () => {
+        obs.disconnect();
+        if (tid !== null) {
+          window.clearTimeout(tid);
+          tid = null;
+        }
+      };
+    }
+
     function onGameFinished(handler) {
       if (!requirePermission('game-finished-hook', 'onGameFinished')) return noopRemove;
       let lastNotifiedId = null;
@@ -377,17 +735,26 @@
         if (lastNotifiedId === id) return;
         lastNotifiedId = id;
         const isJustFinished = Boolean(document.querySelector('.result-wrap, .follow-up'));
+        const info = getGameInfo();
         try {
-          handler({ id, url: window.location.href, isJustFinished });
+          handler({
+            id,
+            url: window.location.href,
+            isJustFinished,
+            myColor: info.myColor,
+            me: info.me,
+            opponent: info.opponent,
+            result: info.result,
+            resultText: info.resultText,
+          });
         } catch (err) {
           console.error('[EasyPlugin]', pluginId, err);
         }
       };
-      const obs = new MutationObserver(() => check());
-      obs.observe(document.documentElement, { childList: true, subtree: true });
+      const stopObs = createCoalescedObserver(check, 80);
       window.addEventListener('popstate', check);
       check();
-      const remove = () => { obs.disconnect(); window.removeEventListener('popstate', check); };
+      const remove = () => { stopObs(); window.removeEventListener('popstate', check); };
       registerCleanup(pluginId, remove);
       return remove;
     }
@@ -411,12 +778,11 @@
           ...(opts || {}),
         });
       };
-      const obs = new MutationObserver(() => sync());
-      obs.observe(document.documentElement, { childList: true, subtree: true });
+      const stopObs = createCoalescedObserver(sync, 80);
       window.addEventListener('popstate', sync);
       sync();
       const remove = () => {
-        obs.disconnect();
+        stopObs();
         window.removeEventListener('popstate', sync);
         if (removeBtn) removeBtn();
       };
@@ -449,12 +815,48 @@
       return null;
     }
 
+    function parsePlayerName(el) {
+      if (!el || !el.textContent) return null;
+      const txt = el.textContent.trim().replace(/s+d{3,4}[?]?$/, '').trim();
+      return txt || null;
+    }
+
+    function detectGameResult(myColor) {
+      const statusEl = document.querySelector('.result-wrap .status, .rcontrols .status, .result-wrap');
+      const resultText = statusEl && statusEl.textContent ? statusEl.textContent.trim().replace(/s+/g, ' ') : null;
+      if (!resultText) return { result: null, resultText: null };
+      const lower = resultText.toLowerCase();
+      if (lower.includes('draw') || lower.includes('stalemate') || lower.includes('½-½') || lower.includes('1/2-1/2')) {
+        return { result: 'draw', resultText };
+      }
+      const whiteWon =
+        lower.includes('white is victorious') ||
+        lower.includes('black resigned') ||
+        lower.includes('black left') ||
+        lower.includes('1-0');
+      const blackWon =
+        lower.includes('black is victorious') ||
+        lower.includes('white resigned') ||
+        lower.includes('white left') ||
+        lower.includes('0-1');
+      if (whiteWon && myColor) return { result: myColor === 'white' ? 'win' : 'loss', resultText };
+      if (blackWon && myColor) return { result: myColor === 'black' ? 'win' : 'loss', resultText };
+      return { result: null, resultText };
+    }
+
     function getGameInfo() {
       const id = extractGameId(window.location.href);
       const isLive = isLiveOngoingGame();
       const isFinished = isFinishedOrPastGame();
       const moves = document.querySelectorAll('l4x kwdb, .tview2 move, rm6 l4x kwdb');
       const bottomClock = document.querySelector('.rclock-bottom .time');
+      const cgWrap = document.querySelector('.cg-wrap');
+      const myColor = cgWrap
+        ? (cgWrap.classList.contains('orientation-black') ? 'black' : cgWrap.classList.contains('orientation-white') ? 'white' : null)
+        : null;
+      const me = parsePlayerName(document.querySelector('.ruser-bottom .user-link'));
+      const opponent = parsePlayerName(document.querySelector('.ruser-top .user-link'));
+      const { result, resultText } = isFinished ? detectGameResult(myColor) : { result: null, resultText: null };
       return {
         id,
         url: window.location.href,
@@ -462,7 +864,37 @@
         isFinished,
         moveCount: moves.length,
         myClockSec: parseClockSeconds(bottomClock),
+        myColor,
+        me,
+        opponent,
+        result,
+        resultText,
       };
+    }
+
+    async function fetchGame(gameId) {
+      if (!requirePermission('game-finished-hook', 'fetchGame')) return null;
+      if (isLiveOngoingGame()) {
+        console.warn('[Lichess Client Plugin] "' + pluginId + '" cannot call fetchGame() during a live game (fair-play protection).');
+        return null;
+      }
+      const id = (gameId ? String(gameId).trim() : extractGameId(window.location.href)) || '';
+      if (!/^[a-zA-Z0-9]{8}$/.test(id)) return null;
+      try {
+        const resp = await fetch(
+          'https://lichess.org/game/export/' + encodeURIComponent(id) + '?pgnInJson=true&clocks=true&opening=true',
+          { headers: { Accept: 'application/json' } }
+        );
+        if (!resp.ok) return null;
+        const data = await resp.json();
+        if (!data || typeof data.status !== 'string' || data.status === 'created' || data.status === 'started') {
+          console.warn('[Lichess Client Plugin] "' + pluginId + '" cannot fetch an ongoing game (fair-play protection).');
+          return null;
+        }
+        return data;
+      } catch {
+        return null;
+      }
     }
 
     function setBoardStyle(opts) {
@@ -489,19 +921,24 @@
           console.error('[EasyPlugin]', pluginId, err);
         }
       };
-      const obs = new MutationObserver(() => check());
-      obs.observe(document.documentElement, { childList: true, subtree: true });
+      const stopObs = createCoalescedObserver(check, 80);
       window.addEventListener('popstate', check);
       check();
-      const remove = () => { obs.disconnect(); window.removeEventListener('popstate', check); };
+      const remove = () => { stopObs(); window.removeEventListener('popstate', check); };
       registerCleanup(pluginId, remove);
       return remove;
     }
 
     function onMove(handler) {
       if (!requirePermission('live-game-qol', 'onMove')) return noopRemove;
+      let lastGameId = null;
       let lastCount = -1;
       const check = () => {
+        const gid = extractGameId(window.location.href);
+        if (gid !== lastGameId) {
+          lastGameId = gid;
+          lastCount = -1;
+        }
         const nodes = document.querySelectorAll('l4x kwdb, .tview2 move');
         if (nodes.length === 0 || nodes.length === lastCount) return;
         const prev = lastCount;
@@ -513,16 +950,15 @@
             moveCount: nodes.length,
             lastSan: lastEl ? (lastEl.textContent || '').trim() : '',
             isLive: isLiveOngoingGame(),
-            gameId: extractGameId(window.location.href),
+            gameId: gid,
           });
         } catch (err) {
           console.error('[EasyPlugin]', pluginId, err);
         }
       };
-      const obs = new MutationObserver(() => check());
-      obs.observe(document.documentElement, { childList: true, subtree: true });
+      const stopObs = createCoalescedObserver(check, 60);
       check();
-      const remove = () => obs.disconnect();
+      const remove = () => stopObs();
       registerCleanup(pluginId, remove);
       return remove;
     }
@@ -566,12 +1002,11 @@
           ...(opts || {}),
         });
       };
-      const obs = new MutationObserver(() => sync());
-      obs.observe(document.documentElement, { childList: true, subtree: true });
+      const stopObs = createCoalescedObserver(sync, 80);
       window.addEventListener('popstate', sync);
       sync();
       const remove = () => {
-        obs.disconnect();
+        stopObs();
         window.removeEventListener('popstate', sync);
         if (removeBtn) removeBtn();
       };
@@ -589,10 +1024,9 @@
           try { handler(el); } catch (err) { console.error('[EasyPlugin]', pluginId, err); }
         });
       };
-      const obs = new MutationObserver(() => scan());
-      obs.observe(document.documentElement, { childList: true, subtree: true });
+      const stopObs = createCoalescedObserver(scan, 80);
       scan();
-      const remove = () => obs.disconnect();
+      const remove = () => stopObs();
       registerCleanup(pluginId, remove);
       return remove;
     }
@@ -619,7 +1053,11 @@
         for (let i = 0; i < window.localStorage.length; i++) {
           const k = window.localStorage.key(i);
           if (k && k.startsWith(storagePrefix)) {
-            out[k.slice(storagePrefix.length)] = JSON.parse(window.localStorage.getItem(k) || 'null');
+            try {
+              out[k.slice(storagePrefix.length)] = JSON.parse(window.localStorage.getItem(k) || 'null');
+            } catch {
+              // ignore corrupt storage entry and continue reading remaining keys
+            }
           }
         }
       } catch {}
@@ -711,12 +1149,18 @@
       return remove;
     }
 
+    let arrowCleanupRegistered = false;
+
     function drawArrow(orig, dest, brush) {
       if (!requirePermission('review-hook', 'drawArrow')) return noopRemove;
       const reg = ensureReviewRegistry();
       const list = reg.customArrows.get(pluginId) || [];
       list.push({ orig: String(orig), dest: dest ? String(dest) : undefined, brush: brush || 'blue' });
       reg.customArrows.set(pluginId, list);
+      if (!arrowCleanupRegistered) {
+        arrowCleanupRegistered = true;
+        registerCleanup(pluginId, clearArrows);
+      }
       triggerReviewRefresh();
     }
 
@@ -724,6 +1168,81 @@
       const reg = ensureReviewRegistry();
       reg.customArrows.delete(pluginId);
       triggerReviewRefresh();
+    }
+
+    // Declarative plugin settings (auto-generates a native Settings modal + persists locally)
+    let settingsSchema = [];
+    const settingsListeners = [];
+    const SETTINGS_KEY = '__settings__';
+
+    function readSettingsValues() {
+      const stored = load(SETTINGS_KEY, {});
+      const base = stored && typeof stored === 'object' ? stored : {};
+      const out = {};
+      settingsSchema.forEach((f) => {
+        if (!f || !f.key) return;
+        out[f.key] = Object.prototype.hasOwnProperty.call(base, f.key) ? base[f.key] : f.default;
+      });
+      return out;
+    }
+
+    function writeSettingsValues(next) {
+      save(SETTINGS_KEY, next);
+      settingsListeners.forEach((fn) => {
+        try { fn(next); } catch (err) { console.error('[EasyPlugin]', pluginId, err); }
+      });
+    }
+
+    function openSettings(title) {
+      if (!settingsSchema.length) return Promise.resolve(null);
+      const current = readSettingsValues();
+      const modalFields = settingsSchema.map((f) => ({
+        ...f,
+        value: current[f.key],
+      }));
+      return showCustomModal({
+        title: title || (pluginId + ' Settings'),
+        fields: modalFields,
+        confirmLabel: 'Save Settings',
+      }).then((res) => {
+        if (!res) return null;
+        writeSettingsValues(res);
+        showToast('Settings saved!', { duration: 2200 });
+        return res;
+      });
+    }
+
+    function defineSettings(schema, opts) {
+      settingsSchema = Array.isArray(schema) ? schema.filter((f) => f && typeof f.key === 'string') : [];
+      const o = opts || {};
+      if (o.showButton) {
+        addButton(o.buttonLabel || 'Plugin Settings', () => { void openSettings(o.title); }, {
+          position: o.position || 'bottom-left',
+        });
+      }
+      if (o.shortcut) {
+        onShortcut(o.shortcut, () => { void openSettings(o.title); });
+      }
+      return {
+        get: (key) => readSettingsValues()[key],
+        set: (key, value) => {
+          const next = { ...readSettingsValues(), [key]: value };
+          writeSettingsValues(next);
+          return next;
+        },
+        all: readSettingsValues,
+        open: () => openSettings(o.title),
+        onChange: (fn) => {
+          if (typeof fn !== 'function') return noopRemove;
+          settingsListeners.push(fn);
+          const remove = () => {
+            const idx = settingsListeners.indexOf(fn);
+            if (idx >= 0) settingsListeners.splice(idx, 1);
+          };
+          registerCleanup(pluginId, remove);
+          return remove;
+        },
+      };
     }
 
     const api = {
@@ -739,6 +1258,7 @@
       toast: showToast,
       showBanner,
       addButton,
+      addPanel,
       addGameButton,
       addPostGameButton,
       onShortcut,
@@ -749,6 +1269,9 @@
       onLowTime,
       onElement,
       getGameInfo,
+      fetchGame,
+      every,
+      after,
       playTone,
       speak,
       copyText,
@@ -757,6 +1280,12 @@
       remove: removeKey,
       getStorageAll,
       prompt: showPromptModal,
+      confirm: showConfirmModal,
+      modal: showCustomModal,
+      defineSettings,
+      getSettings: readSettingsValues,
+      getSetting: (key) => readSettingsValues()[key],
+      openSettings,
       modifyReview,
       onReviewMove,
       onReviewLoaded,
@@ -786,9 +1315,12 @@
               toast: pApi.toast,
               showBanner: pApi.showBanner,
               addButton: pApi.addButton,
+              addPanel: pApi.addPanel,
               addGameButton: pApi.addGameButton,
               addPostGameButton: pApi.addPostGameButton,
               prompt: pApi.prompt,
+              confirm: pApi.confirm,
+              modal: pApi.modal,
               onShortcut: pApi.onShortcut,
             },
             lichess: {
@@ -799,6 +1331,17 @@
               onLowTime: pApi.onLowTime,
               onElement: pApi.onElement,
               getGameInfo: pApi.getGameInfo,
+              fetchGame: pApi.fetchGame,
+            },
+            timers: {
+              every: pApi.every,
+              after: pApi.after,
+            },
+            settings: {
+              define: pApi.defineSettings,
+              get: pApi.getSetting,
+              all: pApi.getSettings,
+              open: pApi.openSettings,
             },
             review: {
               modify: pApi.modifyReview,

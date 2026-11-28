@@ -231,24 +231,34 @@ export async function fetchAllUserGames(
   let buffer = '';
   const games: LichessGame[] = [];
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let nlIdx = buffer.indexOf('\n');
-    while (nlIdx !== -1) {
-      const line = buffer.slice(0, nlIdx).trim();
-      buffer = buffer.slice(nlIdx + 1);
-      if (line) {
-        try {
-          games.push(normalizeLichessGame(JSON.parse(line) as RawLichessGame));
-          options.onProgress?.(games.length);
-        } catch {
-          // ignore malformed line
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nlIdx = buffer.indexOf('\n');
+      while (nlIdx !== -1) {
+        const line = buffer.slice(0, nlIdx).trim();
+        buffer = buffer.slice(nlIdx + 1);
+        if (line) {
+          try {
+            games.push(normalizeLichessGame(JSON.parse(line) as RawLichessGame));
+            options.onProgress?.(games.length);
+          } catch {
+            // ignore malformed line
+          }
         }
+        nlIdx = buffer.indexOf('\n');
       }
-      nlIdx = buffer.indexOf('\n');
     }
+    buffer += decoder.decode();
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // ignore cancel errors
+    }
+    reader.releaseLock();
   }
 
   if (buffer.trim()) {
@@ -317,22 +327,39 @@ export async function streamLichessEvents(
   const decoder = new TextDecoder();
   let buffer = '';
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let nlIdx = buffer.indexOf('\n');
-    while (nlIdx !== -1) {
-      const line = buffer.slice(0, nlIdx).trim();
-      buffer = buffer.slice(nlIdx + 1);
-      if (line) {
-        try {
-          onEvent(JSON.parse(line) as LichessStreamEvent);
-        } catch {
-          // ignore
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nlIdx = buffer.indexOf('\n');
+      while (nlIdx !== -1) {
+        const line = buffer.slice(0, nlIdx).trim();
+        buffer = buffer.slice(nlIdx + 1);
+        if (line) {
+          try {
+            onEvent(JSON.parse(line) as LichessStreamEvent);
+          } catch {
+            // ignore
+          }
         }
+        nlIdx = buffer.indexOf('\n');
       }
-      nlIdx = buffer.indexOf('\n');
     }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      try {
+        onEvent(JSON.parse(buffer.trim()) as LichessStreamEvent);
+      } catch {
+        // ignore
+      }
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // ignore cancel errors
+    }
+    reader.releaseLock();
   }
 }

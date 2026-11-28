@@ -21,7 +21,7 @@
 Offline practice against Stockfish at 800 to 2300, with coaching as you play. It runs entirely on your device and is separate from lichess.org.
 
 ### Themes and plugins
-- **Theme packs** that stack like resource packs: board colors and images, custom piece sets (for you, your opponent or both), fonts and colors. They're shareable `.zip` files, and the Theme Studio builds them without code.
+- **Theme packs** that stack like resource packs: board colors and images, custom piece sets (for you, your opponent or both), fonts and colors. They're shareable `.zip` files, and the Theme Studio builds them without code. See the [Theme Packs guide](plugins/THEMES.md).
 - **Plugins:** hide distractions, add post-game buttons, sounds and reminders, custom pages, or change how the coach behaves. They can be written in plain-English one-liners (`LC.hide('chat')`) or in the full TypeScript SDK. See the [Easy Scripting guide](plugins/EASY_SCRIPTING_API.md) and the [SDK docs](plugins/PLUGIN_SDK.md).
 - **Community directory:** every plugin is reviewed before publishing, and each file is pinned to the reviewed version. See [Plugin rules](plugins/RULES.md).
 
@@ -49,14 +49,14 @@ Desktop and Android open lichess.org in an app window and keep you logged in. Af
 ## Privacy
 
 - All analysis runs **on your device**. Games, reviews and your profile are stored locally.
-- The app only contacts **lichess.org** (your games, and optional sign-in) and **GitHub** (updates, plugin directory, takedown list).
+- The app contacts **lichess.org** (your games, and optional sign-in), **GitHub** (updates, plugin directory, takedown list), and — when Profile Pictures & Badges are enabled — the **Lichess Client Avatar Service** (`lichess-client-avatars.brizzad.workers.dev`) to batch-fetch avatars/badges for usernames visible on the page or upload your own avatar (verified via Lichess OAuth). You can disable avatars/badges at any time in **Client Settings → Profile Picture**.
 - No analytics, tracking or accounts of our own.
 
 ## Plugin and theme authors
 
 1. Build a plugin with **Plugins → Create / Submit** (it can scaffold a starter for you) or by hand. See [plugins/README.md](plugins/README.md).
 2. Put it in a public GitHub repository.
-3. Submit it with **Submit for Review** in the app, or the [submission form](https://github.com/brizzad/lichess-client/issues/new?template=plugin-submission.yml). You'll get an automated decision on the issue, usually within an hour.
+3. Submit it with **Submit for Review** in the app, or the [submission form](https://github.com/brizzad/lichess-client/issues/new?template=plugin-submission.yml). Submissions are reviewed before being added to the community directory.
 
 ## Building from source
 

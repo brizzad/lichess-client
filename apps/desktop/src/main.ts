@@ -4,8 +4,10 @@ import path from 'node:path';
 import {
   GAME_REVIEW_PLUGIN_ID,
   buildEasyPluginApiRuntimeScript,
+  buildLichessAvatarInjectorScript,
   buildPluginInjectionScript,
   isSafeHttpsUrl,
+  type AvatarSettings,
   type PluginSubmissionInput,
 } from '@lichessreview/review-core';
 import { LccAuthManager } from './lccAuth';
@@ -91,28 +93,75 @@ function loadSavedActiveTheme(): SavedActiveTheme | null {
   return null;
 }
 
+let navigationSeq = 0;
+
+function isLichessUrl(raw: string): boolean {
+  try {
+    return new URL(raw).origin === LICHESS_URL;
+  } catch {
+    return false;
+  }
+}
+
 async function syncActiveThemeToMainWindow(): Promise<void> {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  const seq = navigationSeq;
   const currentUrl = mainWindow.webContents.getURL();
-  const isLichess = currentUrl.startsWith(LICHESS_URL);
+  const isLichess = isLichessUrl(currentUrl);
   const isApp = currentUrl.startsWith(`${REVIEW_SCHEME}://${REVIEW_HOST}/`);
   if (!isLichess && !isApp) return;
 
   if (activeThemeCssKey) {
+    const prevKey = activeThemeCssKey;
+    activeThemeCssKey = null;
     try {
-      await mainWindow.webContents.removeInsertedCSS(activeThemeCssKey);
+      await mainWindow.webContents.removeInsertedCSS(prevKey);
     } catch {
       // ignore stale key after navigation
     }
-    activeThemeCssKey = null;
   }
+  if (seq !== navigationSeq || !mainWindow || mainWindow.isDestroyed()) return;
 
   const theme = loadSavedActiveTheme();
   if (!theme) return;
   const css = isLichess ? theme.lichessCss : theme.clientGuiCss;
   if (!css || !css.trim()) return;
   try {
-    activeThemeCssKey = await mainWindow.webContents.insertCSS(css);
+    const key = await mainWindow.webContents.insertCSS(css);
+    if (seq !== navigationSeq || !mainWindow || mainWindow.isDestroyed()) {
+      void mainWindow?.webContents.removeInsertedCSS(key).catch(() => {});
+      return;
+    }
+    activeThemeCssKey = key;
+  } catch {
+    // ignore injection error on navigation
+  }
+}
+
+async function syncAvatarsToMainWindow(): Promise<void> {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const currentUrl = mainWindow.webContents.getURL();
+  if (!isLichessUrl(currentUrl)) return;
+
+  const auth = getLccAuth();
+  const settings = auth.getAvatarSettings();
+  const account = auth.getAccount();
+  const selfUrl = account?.avatarUrl || account?.avatarDataUrl;
+  const script = buildLichessAvatarInjectorScript({
+    enabled: settings.enabled,
+    showBadges: settings.showBadges !== false,
+    serviceUrl: settings.serviceUrl,
+    selfAvatar:
+      account && (selfUrl || (account.badges && account.badges.length > 0))
+        ? {
+            username: account.lichessId || account.username,
+            url: selfUrl || '',
+            badges: account.badges,
+          }
+        : null,
+  });
+  try {
+    await mainWindow.webContents.executeJavaScript(script, false);
   } catch {
     // ignore injection error on navigation
   }
@@ -198,12 +247,18 @@ function createReviewProtocolHandler(): (request: GlobalRequest) => Response {
       const mime = MIME_TYPES[ext] ?? 'application/octet-stream';
       const data = fs.readFileSync(fullPath);
 
+      const headers: Record<string, string> = {
+        'Content-Type': mime,
+        'Cache-Control': ext === '.wasm' || ext === '.mp3' ? 'public, max-age=86400' : 'no-cache',
+      };
+      if (normalized === '/plugins.html' || normalized === 'plugins.html') {
+        headers['X-Frame-Options'] = 'DENY';
+        headers['Content-Security-Policy'] = "frame-ancestors 'none'";
+      }
+
       return new Response(data, {
         status: 200,
-        headers: {
-          'Content-Type': mime,
-          'Cache-Control': ext === '.wasm' || ext === '.mp3' ? 'public, max-age=86400' : 'no-cache',
-        },
+        headers,
       });
     } catch {
       return new Response('Internal Error', { status: 500 });
@@ -223,7 +278,7 @@ function registerReviewProtocol(): void {
 function rememberLichessUrl(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const currentUrl = mainWindow.webContents.getURL();
-  if (currentUrl.startsWith(LICHESS_URL)) {
+  if (isLichessUrl(currentUrl)) {
     lastLichessUrl = currentUrl;
   }
 }
@@ -302,15 +357,16 @@ function backToLichess(): void {
     createMainWindow();
     return;
   }
-  const target = lastLichessUrl.startsWith(LICHESS_URL) ? lastLichessUrl : LICHESS_URL;
+  const target = isLichessUrl(lastLichessUrl) ? lastLichessUrl : LICHESS_URL;
   mainWindow.loadURL(target);
   mainWindow.focus();
 }
 
 async function syncLichessPluginInjections(): Promise<void> {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  const seq = navigationSeq;
   const currentUrl = mainWindow.webContents.getURL();
-  const isLichess = currentUrl.startsWith(LICHESS_URL);
+  const isLichess = isLichessUrl(currentUrl);
   const isReviewPage = currentUrl.startsWith(`${REVIEW_SCHEME}://${REVIEW_HOST}/review.html`);
   if (!isLichess && !isReviewPage) return;
 
@@ -322,18 +378,20 @@ async function syncLichessPluginInjections(): Promise<void> {
   // Remove CSS for disabled/uninstalled plugins
   for (const [id, key] of Array.from(insertedCssKeys.entries())) {
     if (!activeIds.has(id)) {
+      insertedCssKeys.delete(id);
       try {
         await mainWindow.webContents.removeInsertedCSS(key);
       } catch {
         // page may have navigated
       }
-      insertedCssKeys.delete(id);
+      if (seq !== navigationSeq || !mainWindow || mainWindow.isDestroyed()) return;
     }
   }
 
   // Clean up Easy Scripting API resources for disabled/uninstalled script plugins
   for (const id of Array.from(loadedScriptIds.values())) {
     if (!activeIds.has(id)) {
+      loadedScriptIds.delete(id);
       try {
         await mainWindow.webContents.executeJavaScript(
           `window.__lichessClientCleanupEasyApi && window.__lichessClientCleanupEasyApi(${JSON.stringify(id)});`
@@ -341,7 +399,7 @@ async function syncLichessPluginInjections(): Promise<void> {
       } catch {
         // page may have navigated
       }
-      loadedScriptIds.delete(id);
+      if (seq !== navigationSeq || !mainWindow || mainWindow.isDestroyed()) return;
     }
   }
 
@@ -352,13 +410,19 @@ async function syncLichessPluginInjections(): Promise<void> {
     } catch {
       // ignore injection error on navigation
     }
+    if (seq !== navigationSeq || !mainWindow || mainWindow.isDestroyed()) return;
   }
 
   // Insert CSS & run scripts for active plugins
   for (const item of active) {
+    if (seq !== navigationSeq || !mainWindow || mainWindow.isDestroyed()) return;
     if (item.css && !insertedCssKeys.has(item.id)) {
       try {
         const key = await mainWindow.webContents.insertCSS(item.css);
+        if (seq !== navigationSeq || !mainWindow || mainWindow.isDestroyed()) {
+          void mainWindow?.webContents.removeInsertedCSS(key).catch(() => {});
+          return;
+        }
         insertedCssKeys.set(item.id, key);
       } catch {
         // ignore injection error on navigation
@@ -374,7 +438,9 @@ async function syncLichessPluginInjections(): Promise<void> {
       });
       try {
         await mainWindow.webContents.executeJavaScript(wrapped);
-        loadedScriptIds.add(item.id);
+        if (seq === navigationSeq) {
+          loadedScriptIds.add(item.id);
+        }
       } catch {
         // ignore execution error
       }
@@ -651,11 +717,21 @@ function createMainWindow(): void {
   mainWindow.loadURL(LICHESS_URL);
 
   const trackLichessUrl = (_event: Electron.Event, url: string) => {
-    if (url.startsWith(LICHESS_URL)) {
+    if (isLichessUrl(url)) {
       lastLichessUrl = url;
     }
   };
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (isLichessUrl(url) || url.startsWith(`${REVIEW_SCHEME}://`)) {
+      return;
+    }
+    event.preventDefault();
+    if (url.startsWith('https://')) {
+      void shell.openExternal(url);
+    }
+  });
   mainWindow.webContents.on('did-navigate', (event, url) => {
+    navigationSeq++;
     trackLichessUrl(event, url);
     insertedCssKeys.clear();
     loadedScriptIds.clear();
@@ -665,20 +741,22 @@ function createMainWindow(): void {
   mainWindow.webContents.on('did-finish-load', () => {
     void syncLichessPluginInjections();
     void syncActiveThemeToMainWindow();
+    void syncAvatarsToMainWindow();
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(LICHESS_URL) || url.startsWith(`${REVIEW_SCHEME}://`)) {
+    if (isLichessUrl(url) || url.startsWith(`${REVIEW_SCHEME}://`)) {
       mainWindow?.loadURL(url);
       return { action: 'deny' };
     }
     if (url.startsWith('https://')) {
-      shell.openExternal(url);
+      void shell.openExternal(url);
     }
     return { action: 'deny' };
   });
 
   mainWindow.on('closed', () => {
+    navigationSeq++;
     insertedCssKeys.clear();
     loadedScriptIds.clear();
     mainWindow = null;
@@ -686,10 +764,15 @@ function createMainWindow(): void {
 }
 
 function getSenderUrl(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): string {
-  return event.senderFrame?.url || event.sender.getURL() || '';
+  return event.senderFrame?.url ?? '';
+}
+
+function isMainFrame(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  return Boolean(event.senderFrame && event.senderFrame === event.sender.mainFrame);
 }
 
 function isAppOrigin(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  if (!isMainFrame(event)) return false;
   try {
     const u = new URL(getSenderUrl(event));
     return u.protocol === `${REVIEW_SCHEME}:` && u.hostname === REVIEW_HOST;
@@ -698,7 +781,22 @@ function isAppOrigin(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent)
   }
 }
 
+function isPluginsPageOrigin(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  if (!isMainFrame(event)) return false;
+  try {
+    const u = new URL(getSenderUrl(event));
+    return (
+      u.protocol === `${REVIEW_SCHEME}:` &&
+      u.hostname === REVIEW_HOST &&
+      u.pathname === '/plugins.html'
+    );
+  } catch {
+    return false;
+  }
+}
+
 function isPluginOrigin(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  if (!isMainFrame(event)) return false;
   try {
     const u = new URL(getSenderUrl(event));
     return u.protocol === `${REVIEW_SCHEME}:` && u.hostname === PLUGIN_HOST;
@@ -708,6 +806,7 @@ function isPluginOrigin(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEve
 }
 
 function isLichessOrigin(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  if (!isMainFrame(event)) return false;
   try {
     const u = new URL(getSenderUrl(event));
     return u.origin === LICHESS_URL;
@@ -716,9 +815,9 @@ function isLichessOrigin(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEv
   }
 }
 
-function assertAppOrigin(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): void {
-  if (!isAppOrigin(event)) {
-    throw new Error('Forbidden: privileged IPC is restricted to built-in app pages.');
+function assertPluginsPageOrigin(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): void {
+  if (!isPluginsPageOrigin(event)) {
+    throw new Error('Forbidden: privileged IPC is restricted to the Client Manager page.');
   }
 }
 
@@ -750,7 +849,7 @@ ipcMain.on('open-plugins', (event, tab: unknown) => {
 });
 
 ipcMain.handle('themes:sync-active', async (event, payload: unknown) => {
-  assertAppOrigin(event);
+  assertPluginsPageOrigin(event);
   if (!payload || typeof payload !== 'object') return false;
   const obj = payload as Record<string, unknown>;
   const themeId = typeof obj.themeId === 'string' ? obj.themeId : 'lichess-default';
@@ -775,7 +874,7 @@ ipcMain.on('open-plugin-page', (event, pluginId: unknown) => {
 });
 
 ipcMain.handle('plugins:list', (event) => {
-  assertAppOrigin(event);
+  assertPluginsPageOrigin(event);
   return getPluginManager().listPlugins();
 });
 
@@ -786,7 +885,7 @@ ipcMain.handle('plugins:is-enabled', (event, id: unknown) => {
 });
 
 ipcMain.handle('plugins:toggle', (event, id: unknown, enabled: unknown) => {
-  assertAppOrigin(event);
+  assertPluginsPageOrigin(event);
   if (typeof id !== 'string' || typeof enabled !== 'boolean') {
     throw new Error('Invalid toggle arguments.');
   }
@@ -796,7 +895,7 @@ ipcMain.handle('plugins:toggle', (event, id: unknown, enabled: unknown) => {
 });
 
 ipcMain.handle('plugins:install-folder', async (event) => {
-  assertAppOrigin(event);
+  assertPluginsPageOrigin(event);
   const res = await promptInstallPluginFolder();
   return {
     ...res,
@@ -805,7 +904,7 @@ ipcMain.handle('plugins:install-folder', async (event) => {
 });
 
 ipcMain.handle('plugins:import-lcc', async (event) => {
-  assertAppOrigin(event);
+  assertPluginsPageOrigin(event);
   const res = await promptImportLccFile();
   return {
     ...res,
@@ -814,7 +913,7 @@ ipcMain.handle('plugins:import-lcc', async (event) => {
 });
 
 ipcMain.handle('plugins:export-lcc', async (event, id: unknown) => {
-  assertAppOrigin(event);
+  assertPluginsPageOrigin(event);
   if (typeof id !== 'string') {
     return { ok: false, error: 'Invalid plugin ID.' };
   }
@@ -841,14 +940,15 @@ ipcMain.handle('plugins:export-lcc', async (event, id: unknown) => {
 });
 
 ipcMain.handle('lcc:get-account', (event) => {
-  assertAppOrigin(event);
+  assertPluginsPageOrigin(event);
   return getLccAuth().getAccount();
 });
 
 ipcMain.handle('lcc:sign-in', async (event) => {
-  assertAppOrigin(event);
+  assertPluginsPageOrigin(event);
   try {
     const account = await getLccAuth().signInWithLichess(mainWindow);
+    void syncAvatarsToMainWindow();
     return { ok: true, account };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Lichess sign-in failed.' };
@@ -856,13 +956,48 @@ ipcMain.handle('lcc:sign-in', async (event) => {
 });
 
 ipcMain.handle('lcc:sign-out', (event) => {
-  assertAppOrigin(event);
+  assertPluginsPageOrigin(event);
   getLccAuth().signOut();
+  void syncAvatarsToMainWindow();
   return { ok: true };
 });
 
+ipcMain.handle('lcc:set-avatar', async (event, dataUrl: unknown) => {
+  assertPluginsPageOrigin(event);
+  if (typeof dataUrl !== 'string') {
+    return { ok: false, error: 'Invalid avatar image data.' };
+  }
+  const res = await getLccAuth().setAvatar(dataUrl);
+  if (res.ok) {
+    void syncAvatarsToMainWindow();
+  }
+  return res;
+});
+
+ipcMain.handle('lcc:remove-avatar', async (event) => {
+  assertPluginsPageOrigin(event);
+  const res = await getLccAuth().removeAvatar();
+  if (res.ok) {
+    void syncAvatarsToMainWindow();
+  }
+  return res;
+});
+
+ipcMain.handle('lcc:get-avatar-settings', (event) => {
+  assertPluginsPageOrigin(event);
+  return getLccAuth().getAvatarSettings();
+});
+
+ipcMain.handle('lcc:set-avatar-settings', (event, partial: unknown) => {
+  assertPluginsPageOrigin(event);
+  const input = partial && typeof partial === 'object' ? (partial as Partial<AvatarSettings>) : {};
+  const next = getLccAuth().setAvatarSettings(input);
+  void syncAvatarsToMainWindow();
+  return next;
+});
+
 ipcMain.handle('plugins:install-registry', async (event, entry: unknown) => {
-  assertAppOrigin(event);
+  assertPluginsPageOrigin(event);
   // Only the plugin ID is taken from the page; everything else comes from the registry
   // the main process loads itself (see PluginManager.installFromRegistry).
   const pluginId =
@@ -890,7 +1025,7 @@ ipcMain.handle('plugins:install-registry', async (event, entry: unknown) => {
 });
 
 ipcMain.handle('plugins:scaffold', (event, input: unknown) => {
-  assertAppOrigin(event);
+  assertPluginsPageOrigin(event);
   try {
     const installed = getPluginManager().scaffoldPlugin(input as PluginSubmissionInput);
     notifyPluginsChanged();
@@ -909,7 +1044,7 @@ ipcMain.handle('plugins:scaffold', (event, input: unknown) => {
 });
 
 ipcMain.handle('plugins:uninstall', (event, id: unknown) => {
-  assertAppOrigin(event);
+  assertPluginsPageOrigin(event);
   if (typeof id !== 'string') {
     return { ok: false, error: 'Invalid plugin ID.', plugins: getPluginManager().listPlugins() };
   }
@@ -930,7 +1065,7 @@ ipcMain.handle('plugins:uninstall', (event, id: unknown) => {
 });
 
 ipcMain.handle('plugins:open-folder', async (event, id: unknown) => {
-  assertAppOrigin(event);
+  assertPluginsPageOrigin(event);
   if (typeof id !== 'string') return false;
   const dir = getPluginManager().getPluginDir(id);
   if (!dir) return false;
@@ -939,18 +1074,174 @@ ipcMain.handle('plugins:open-folder', async (event, id: unknown) => {
 });
 
 ipcMain.handle('plugins:get-registry', async (event, includeRemote: unknown) => {
-  assertAppOrigin(event);
+  assertPluginsPageOrigin(event);
   if (includeRemote !== false) void checkPluginRevocations();
   return getPluginManager().loadCatalogRegistry(includeRemote !== false);
 });
 
 ipcMain.handle('plugins:open-external', async (event, rawUrl: unknown) => {
-  assertAppOrigin(event);
+  assertPluginsPageOrigin(event);
   if (typeof rawUrl !== 'string' || !isSafeHttpsUrl(rawUrl)) {
     return false;
   }
   await shell.openExternal(rawUrl);
   return true;
+});
+
+// =========================================================================
+// Staff Roles, Moderation, and In-App Reporting IPC (plugins.html only)
+// =========================================================================
+
+ipcMain.handle('staff:me', async (event) => {
+  assertPluginsPageOrigin(event);
+  return getLccAuth().callStaffJson('GET', '/v1/staff/me');
+});
+
+ipcMain.handle('staff:toggle-tag', async (event, tag: unknown, visible: unknown) => {
+  assertPluginsPageOrigin(event);
+  if ((tag !== 'MOD' && tag !== 'HELPER') || typeof visible !== 'boolean') {
+    return { ok: false, status: 400, error: 'Invalid tag toggle arguments.' };
+  }
+  const res = await getLccAuth().callStaffJson('PUT', '/v1/staff/tag', { tag, visible });
+  if (res.ok) void syncAvatarsToMainWindow();
+  return res;
+});
+
+ipcMain.handle('reports:submit', async (event, payload: unknown) => {
+  assertPluginsPageOrigin(event);
+  if (!payload || typeof payload !== 'object') {
+    return { ok: false, status: 400, error: 'Invalid report payload.' };
+  }
+  return getLccAuth().callStaffJson('POST', '/v1/reports', payload);
+});
+
+ipcMain.handle('reports:list', async (event, queue: unknown, status: unknown) => {
+  assertPluginsPageOrigin(event);
+  const q = typeof queue === 'string' ? queue : 'all';
+  const s = typeof status === 'string' ? status : 'all';
+  return getLccAuth().callStaffJson(
+    'GET',
+    `/v1/reports?queue=${encodeURIComponent(q)}&status=${encodeURIComponent(s)}`
+  );
+});
+
+ipcMain.handle('reports:update', async (event, id: unknown, status: unknown, resolutionNote: unknown) => {
+  assertPluginsPageOrigin(event);
+  if (typeof id !== 'string' || typeof status !== 'string') {
+    return { ok: false, status: 400, error: 'Invalid report update.' };
+  }
+  return getLccAuth().callStaffJson('PATCH', `/v1/reports/${encodeURIComponent(id)}`, {
+    status,
+    ...(typeof resolutionNote === 'string' ? { resolutionNote } : {}),
+  });
+});
+
+ipcMain.handle('staff:lookup-user', async (event, username: unknown) => {
+  assertPluginsPageOrigin(event);
+  if (typeof username !== 'string' || !username.trim()) {
+    return { ok: false, status: 400, error: 'Username required.' };
+  }
+  return getLccAuth().callStaffJson('GET', `/v1/staff/users/${encodeURIComponent(username.trim())}`);
+});
+
+ipcMain.handle('staff:set-avatar', async (event, username: unknown, dataUrl: unknown) => {
+  assertPluginsPageOrigin(event);
+  if (typeof username !== 'string' || typeof dataUrl !== 'string') {
+    return { ok: false, error: 'Username and image data required.' };
+  }
+  const res = await getLccAuth().staffSetUserAvatar(username.trim(), dataUrl);
+  if (res.ok) void syncAvatarsToMainWindow();
+  return res;
+});
+
+ipcMain.handle('staff:remove-avatar', async (event, username: unknown) => {
+  assertPluginsPageOrigin(event);
+  if (typeof username !== 'string' || !username.trim()) {
+    return { ok: false, status: 400, error: 'Username required.' };
+  }
+  const res = await getLccAuth().callStaffJson('DELETE', `/v1/staff/avatars/${encodeURIComponent(username.trim())}`);
+  if (res.ok) void syncAvatarsToMainWindow();
+  return res;
+});
+
+ipcMain.handle('staff:ban-user', async (event, username: unknown, reason: unknown) => {
+  assertPluginsPageOrigin(event);
+  if (typeof username !== 'string' || !username.trim()) {
+    return { ok: false, status: 400, error: 'Username required.' };
+  }
+  const res = await getLccAuth().callStaffJson('PUT', `/v1/staff/bans/${encodeURIComponent(username.trim())}`, {
+    reason: typeof reason === 'string' ? reason : '',
+  });
+  if (res.ok) void syncAvatarsToMainWindow();
+  return res;
+});
+
+ipcMain.handle('staff:unban-user', async (event, username: unknown) => {
+  assertPluginsPageOrigin(event);
+  if (typeof username !== 'string' || !username.trim()) {
+    return { ok: false, status: 400, error: 'Username required.' };
+  }
+  return getLccAuth().callStaffJson('DELETE', `/v1/staff/bans/${encodeURIComponent(username.trim())}`);
+});
+
+ipcMain.handle('staff:set-badges', async (event, username: unknown, badges: unknown) => {
+  assertPluginsPageOrigin(event);
+  if (typeof username !== 'string' || !Array.isArray(badges)) {
+    return { ok: false, status: 400, error: 'Username and badges array required.' };
+  }
+  const res = await getLccAuth().callStaffJson('PUT', `/v1/staff/badges/${encodeURIComponent(username.trim())}`, {
+    badges,
+  });
+  if (res.ok) void syncAvatarsToMainWindow();
+  return res;
+});
+
+ipcMain.handle('staff:list-revoked-plugins', async (event) => {
+  assertPluginsPageOrigin(event);
+  return getLccAuth().callStaffJson('GET', '/v1/plugins/revoked');
+});
+
+ipcMain.handle('staff:revoke-plugin', async (event, id: unknown, reason: unknown) => {
+  assertPluginsPageOrigin(event);
+  if (typeof id !== 'string' || !id.trim()) {
+    return { ok: false, status: 400, error: 'Plugin ID required.' };
+  }
+  const res = await getLccAuth().callStaffJson('POST', '/v1/staff/plugins/revoke', {
+    id: id.trim(),
+    reason: typeof reason === 'string' ? reason : '',
+  });
+  if (res.ok) void checkPluginRevocations();
+  return res;
+});
+
+ipcMain.handle('staff:unrevoke-plugin', async (event, id: unknown) => {
+  assertPluginsPageOrigin(event);
+  if (typeof id !== 'string' || !id.trim()) {
+    return { ok: false, status: 400, error: 'Plugin ID required.' };
+  }
+  return getLccAuth().callStaffJson('DELETE', `/v1/staff/plugins/revoke/${encodeURIComponent(id.trim())}`);
+});
+
+ipcMain.handle('staff:list-roles', async (event) => {
+  assertPluginsPageOrigin(event);
+  return getLccAuth().callStaffJson('GET', '/v1/staff/roles');
+});
+
+ipcMain.handle('staff:set-role', async (event, username: unknown, role: unknown) => {
+  assertPluginsPageOrigin(event);
+  if (typeof username !== 'string' || typeof role !== 'string') {
+    return { ok: false, status: 400, error: 'Username and role required.' };
+  }
+  const res = await getLccAuth().callStaffJson('PUT', `/v1/staff/roles/${encodeURIComponent(username.trim())}`, {
+    role,
+  });
+  if (res.ok) void syncAvatarsToMainWindow();
+  return res;
+});
+
+ipcMain.handle('staff:audit', async (event) => {
+  assertPluginsPageOrigin(event);
+  return getLccAuth().callStaffJson('GET', '/v1/staff/audit');
 });
 
 const REVOCATION_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000;

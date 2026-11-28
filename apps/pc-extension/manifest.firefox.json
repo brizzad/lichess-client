@@ -10,7 +10,7 @@
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "lichessreview@local.dev",
+      "id": "lichess-client@brizzad.github.io",
       "strict_min_version": "121.0",
       "update_url": "https://raw.githubusercontent.com/brizzad/lichess-client/main/release/updates.json"
     },
@@ -27,7 +27,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "LichessReview",
+    "default_title": "Lichess Client",
     "default_icon": {
       "16": "icon-16.png",
       "48": "icon-48.png",

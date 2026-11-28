@@ -1,0 +1,16 @@
+name = "lichess-client-avatars"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+# Primary storage (works on Cloudflare Free Tier without requiring a credit card):
+# Create with: npx wrangler kv namespace create AVATARS
+# Then paste the returned id below.
+[[kv_namespaces]]
+binding = "AVATARS_KV"
+id = "054b69da756f49ff8874f3fcd0eded07"
+
+# Optional R2 bucket for large scale image storage (if bound, image blobs are stored in R2
+# while AVATARS_KV keeps fast batch metadata):
+# [[r2_buckets]]
+# binding = "AVATARS_R2"
+# bucket_name = "lichess-client-avatars"
