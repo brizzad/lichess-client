@@ -39,8 +39,8 @@ export function initAutoUpdater(windowGetter: () => BrowserWindow | null): void 
       const win = getWindow();
       const opts: Electron.MessageBoxOptions = {
         type: 'info',
-        title: 'Lichess Client Update',
-        message: `Lichess Client v${info.version} is available.`,
+        title: 'Outpost Update',
+        message: `Outpost v${info.version} is available.`,
         detail:
           'Downloading automatically in the background. You will be prompted to restart once it finishes.',
         buttons: ['OK'],
@@ -59,9 +59,9 @@ export function initAutoUpdater(windowGetter: () => BrowserWindow | null): void 
       const win = getWindow();
       const opts: Electron.MessageBoxOptions = {
         type: 'info',
-        title: 'Lichess Client',
+        title: 'Outpost',
         message: `You're up to date!`,
-        detail: `Lichess Client v${app.getVersion()} is the latest version.`,
+        detail: `Outpost v${app.getVersion()} is the latest version.`,
         buttons: ['OK'],
       };
       if (win && !win.isDestroyed()) {
@@ -78,7 +78,7 @@ export function initAutoUpdater(windowGetter: () => BrowserWindow | null): void 
     const opts: Electron.MessageBoxOptions = {
       type: 'info',
       title: 'Update Ready to Install',
-      message: `Lichess Client v${info.version} has been downloaded.`,
+      message: `Outpost v${info.version} has been downloaded.`,
       detail:
         'Restart now to apply the update, or choose Later to install it automatically the next time you close the app.',
       buttons: ['Restart & Update', 'Later'],
@@ -132,7 +132,7 @@ export function checkForUpdatesManual(): void {
     const win = getWindow();
     const opts: Electron.MessageBoxOptions = {
       type: 'info',
-      title: 'Lichess Client',
+      title: 'Outpost',
       message: 'Auto-updates are only active in packaged builds.',
       detail: `Running unpacked development version v${app.getVersion()}.`,
       buttons: ['OK'],
@@ -155,7 +155,7 @@ export function checkForUpdatesManual(): void {
         const win = getWindow();
         const opts: Electron.MessageBoxOptions = {
           type: 'info',
-          title: 'Lichess Client',
+          title: 'Outpost',
           message: 'Auto-updates are not enabled for this installation format.',
           detail: `Installed version: v${app.getVersion()}. Download new releases from GitHub Releases.`,
           buttons: ['OK'],

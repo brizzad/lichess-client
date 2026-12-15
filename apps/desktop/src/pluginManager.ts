@@ -192,7 +192,7 @@ export class PluginManager {
     }
     if (enabled && target.revoked) {
       throw new Error(
-        `"${target.manifest.name}" was removed by Lichess Client moderation (case ${target.revoked.caseId}) and can't be turned back on.`
+        `"${target.manifest.name}" was removed by Outpost moderation (case ${target.revoked.caseId}) and can't be turned back on.`
       );
     }
     this.state.enabledMap[id] = Boolean(enabled);
@@ -302,7 +302,7 @@ export class PluginManager {
     } catch {
       // offline: cached/bundled lists still apply
     }
-    // Also merge live staff takedowns from the Lichess Client moderation worker
+    // Also merge live staff takedowns from the Outpost moderation worker
     try {
       const liveResp = await fetch(`${DEFAULT_AVATAR_SERVICE_URL}/v1/plugins/revoked`, {
         signal: AbortSignal.timeout(6000),
@@ -421,7 +421,7 @@ export class PluginManager {
       const takedown = findRevocation(manifest, stagedHashes, this.revocations);
       if (takedown) {
         throw new Error(
-          `This plugin was removed by Lichess Client moderation (case ${takedown.caseId}): ${takedown.reason}`
+          `This plugin was removed by Outpost moderation (case ${takedown.caseId}): ${takedown.reason}`
         );
       }
 
@@ -632,9 +632,9 @@ export class PluginManager {
           scriptContent = input.easyScriptCode!.trim() + '\n';
         } else if (manifest.permissions.includes('review-hook')) {
           scriptContent = `// ${safeCommentName} (${manifest.id})
-// Runs inside Lichess Client's built-in Game Review (requires "review-hook" permission).
+// Runs inside Outpost's built-in Game Review (requires "review-hook" permission).
 // Docs: https://github.com/brizzad/lichess-client/blob/main/plugins/PLUGIN_SDK.md
-window.LichessClientSDK?.definePlugin(
+window.OutpostSDK?.definePlugin(
   { id: ${JSON.stringify(manifest.id)}, name: ${JSON.stringify(manifest.name)}, version: ${JSON.stringify(manifest.version)} },
   (ctx) => {
     ctx.review.modify({
@@ -658,10 +658,10 @@ LC.onGameFinished((game) => {
 `;
         } else {
           scriptContent = `// ${safeCommentName} (${manifest.id})
-// Standard plugin script (Easy Scripting API is available via LC.*, and SDK via window.LichessClientSDK).
+// Standard plugin script (Easy Scripting API is available via LC.*, and SDK via window.OutpostSDK).
 // Fair Play Reminder: Scripts pause during live games unless reviewed with "live-game-qol".
 // Docs: https://github.com/brizzad/lichess-client/blob/main/plugins/README.md
-console.log('[Lichess Client Plugin] Loaded ${manifest.id}');
+console.log('[Outpost Plugin] Loaded ${manifest.id}');
 `;
         }
         fs.writeFileSync(jsTarget, scriptContent, 'utf-8');
@@ -677,7 +677,7 @@ console.log('[Lichess Client Plugin] Loaded ${manifest.id}');
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${safeHtmlName} — Lichess Client Plugin</title>
+    <title>${safeHtmlName} — Outpost Plugin</title>
     <style>
       body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #161512; color: #ececec; padding: 24px; }
       .card { max-width: 720px; margin: 0 auto; background: #262421; border: 1px solid #3a3733; border-radius: 10px; padding: 20px; }

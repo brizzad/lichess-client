@@ -213,18 +213,18 @@ export function buildEasyPluginApiRuntimeScript(): string {
 
   window.__lichessClientRunWhenSafe = function(pluginId, allowLive, run) {
     if (allowLive && !isCompetitivePuzzlePage()) {
-      try { run(); } catch (err) { console.error('[Lichess Client Plugin]', pluginId, err); }
+      try { run(); } catch (err) { console.error('[Outpost Plugin]', pluginId, err); }
       return;
     }
     let started = false;
     const tryStart = () => {
       if (started || !pageIsSafeForPlugins()) return started;
       started = true;
-      try { run(); } catch (err) { console.error('[Lichess Client Plugin]', pluginId, err); }
+      try { run(); } catch (err) { console.error('[Outpost Plugin]', pluginId, err); }
       return true;
     };
     if (tryStart()) return;
-    console.info('[Lichess Client] Plugin "' + pluginId + '" will start after the live game ends (fair-play protection).');
+    console.info('[Outpost] Plugin "' + pluginId + '" will start after the live game ends (fair-play protection).');
     const obs = new MutationObserver(() => { if (tryStart()) obs.disconnect(); });
     obs.observe(document.documentElement, { childList: true, subtree: true });
     registerCleanup(pluginId, () => obs.disconnect());
@@ -609,7 +609,7 @@ export function buildEasyPluginApiRuntimeScript(): string {
     // Hooks are only available when the plugin's manifest declared the matching permission.
     function requirePermission(permission, fnName) {
       if (grantedPermissions.has(permission)) return true;
-      console.warn('[Lichess Client Plugin] "' + pluginId + '" called ' + fnName + '() without the "' + permission + '" permission in manifest.json; ignoring.');
+      console.warn('[Outpost Plugin] "' + pluginId + '" called ' + fnName + '() without the "' + permission + '" permission in manifest.json; ignoring.');
       return false;
     }
     const noopRemove = () => {};
@@ -1014,7 +1014,7 @@ export function buildEasyPluginApiRuntimeScript(): string {
     async function fetchGame(gameId) {
       if (!requirePermission('game-finished-hook', 'fetchGame')) return null;
       if (isLiveOngoingGame()) {
-        console.warn('[Lichess Client Plugin] "' + pluginId + '" cannot call fetchGame() during a live game (fair-play protection).');
+        console.warn('[Outpost Plugin] "' + pluginId + '" cannot call fetchGame() during a live game (fair-play protection).');
         return null;
       }
       const id = (gameId ? String(gameId).trim() : extractGameId(window.location.href)) || '';
@@ -1027,7 +1027,7 @@ export function buildEasyPluginApiRuntimeScript(): string {
         if (!resp.ok) return null;
         const data = await resp.json();
         if (!data || typeof data.status !== 'string' || data.status === 'created' || data.status === 'started') {
-          console.warn('[Lichess Client Plugin] "' + pluginId + '" cannot fetch an ongoing game (fair-play protection).');
+          console.warn('[Outpost Plugin] "' + pluginId + '" cannot fetch an ongoing game (fair-play protection).');
           return null;
         }
         return data;
@@ -1433,7 +1433,7 @@ export function buildEasyPluginApiRuntimeScript(): string {
     };
 
     // Standard Programming SDK facade, bound to THIS plugin (its id and permissions), never to
-    // whatever id the plugin code claims. The injection wrapper exposes it as window.LichessClientSDK
+    // whatever id the plugin code claims. The injection wrapper exposes it as window.OutpostSDK (and the legacy window.LichessClientSDK)
     // only while this plugin's top-level code runs.
     api.sdk = {
       definePlugin: (manifest, setup) => {
@@ -1506,7 +1506,7 @@ export function buildEasyPluginApiRuntimeScript(): string {
           const teardown = typeof setup === 'function' ? setup(ctx) : undefined;
           if (typeof teardown === 'function') registerCleanup(id, teardown);
         } catch (err) {
-          console.error('[LichessClientSDK]', err);
+          console.error('[OutpostSDK]', err);
         }
       },
     };
@@ -1549,13 +1549,16 @@ export function buildPluginInjectionScript(input: PluginInjectionInput): string 
   window.__lichessClientRunWhenSafe(${safeId}, ${allowLive}, () => {
     const LC = window.__lichessClientCreateEasyApi(${safeId}, ${perms});
     const previousSdk = window.LichessClientSDK;
+    const previousOutpostSdk = window.OutpostSDK;
     window.LichessClientSDK = LC.sdk;
+    window.OutpostSDK = LC.sdk;
     try {
       new Function('LC', 'LichessPlugin', 'window', 'document', ${source})(LC, LC, window, document);
     } catch (e) {
-      console.warn('[Lichess Client] plugin failed', ${safeId}, e);
+      console.warn('[Outpost] plugin failed', ${safeId}, e);
     } finally {
       window.LichessClientSDK = previousSdk;
+      window.OutpostSDK = previousOutpostSdk;
     }
   });
 })();`;

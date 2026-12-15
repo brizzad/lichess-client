@@ -1,12 +1,12 @@
-# Lichess Client — Optional Easy Scripting API Guide
+# Outpost — Optional Easy Scripting API Guide
 
-> **Note:** The Easy Scripting API is **100% optional**. If you already know HTML, CSS, or JavaScript, the standard plugin format in [`plugins/README.md`](./README.md) is still the recommended go-to for complex plugins. This guide is designed so **anyone — even with zero programming experience — can create a real Lichess Client plugin in under 5 minutes.**
+> **Note:** The Easy Scripting API is **100% optional**. If you already know HTML, CSS, or JavaScript, the standard plugin format in [`plugins/README.md`](./README.md) is still the recommended go-to for complex plugins. This guide is designed so **anyone — even with zero programming experience — can create a real Outpost plugin in under 5 minutes.**
 
 ---
 
 ## Why Use the Easy Scripting API?
 
-Normally, modifying a website requires knowing CSS selectors, DOM observers, event cleanup, and browser storage. With Lichess Client's **Easy Scripting API** (`LC`), you just write 1-line plain-English commands like:
+Normally, modifying a website requires knowing CSS selectors, DOM observers, event cleanup, and browser storage. With Outpost's **Easy Scripting API** (`LC`), you just write 1-line plain-English commands like:
 
 ```js
 LC.hide('chat');
@@ -23,7 +23,7 @@ Everything you create with `LC` is **automatically cleaned up** the instant you 
 
 ## 5-Minute Quick Start (No Code Editor Required!)
 
-1. Open **Lichess Client**, press **`Ctrl+Shift+P`** (or click **Plugins → Submit a Plugin...**), and select **Create / Submit** in the left sidebar.
+1. Open **Outpost**, press **`Ctrl+Shift+P`** (or click **Plugins → Submit a Plugin...**), and select **Create / Submit** in the left sidebar.
 2. Check the box: **`Optional: Use Easy Scripting API (No Programming Experience Needed)`**.
 3. Click any **Starter Recipe** (this automatically fills in a name, description, script, and the right permissions — or type your own).
 4. Click **Create Local Starter Plugin** (or **Create & Install Locally** on Android/Web). No GitHub repo is required for local testing.
@@ -180,7 +180,7 @@ LC.zenMode({
 
 ## Fair Play Rules (Important!)
 
-Lichess Client follows [Lichess Fair Play](https://lichess.org/page/fair-play). The full rules are in [RULES.md](./RULES.md).
+Outpost follows [Lichess Fair Play](https://lichess.org/page/fair-play). The full rules are in [RULES.md](./RULES.md).
 - **Allowed:** themes, hiding distractions, chimes, post-game reminders, study notes, shortcuts, and post-game analysis tools.
 - **Not allowed:** anything that suggests moves, evaluates positions, looks up openings, or plays for you **during a game**.
 - **Built-in protection:** your script waits until the game is over before it starts. Only reviewed directory plugins with the `live-game-qol` permission run during live games.
@@ -193,4 +193,4 @@ Lichess Client follows [Lichess Fair Play](https://lichess.org/page/fair-play). 
 Once you've tested your plugin locally:
 1. Click **Open Folder** on your plugin card in **Plugins → Manage Plugins...** to view your `manifest.json` and `content.js`.
 2. Upload those files to a public GitHub repository.
-3. Open **Plugins → Create / Submit** inside Lichess Client, paste your repository URL, and click **Submit for Review**. The automated reviewer posts its decision on your submission within about an hour.
+3. Open **Plugins → Create / Submit** inside Outpost, paste your repository URL, and click **Submit for Review**. The automated reviewer posts its decision on your submission within about an hour.

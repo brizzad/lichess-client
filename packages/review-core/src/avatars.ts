@@ -1,9 +1,9 @@
 /**
- * Lichess Client Profile Pictures (Avatars)
+ * Outpost Profile Pictures (Avatars)
  *
  * Shared utilities + DOM injector script used across Desktop (Electron),
  * Browser Extension (Chrome/Firefox), and Android (WebView) to render
- * Lichess Client user profile pictures in place of Lichess's default user icon.
+ * Outpost user profile pictures in place of Lichess's default user icon.
  */
 
 import { LCC_BADGE_CATALOG, sanitizeLccBadges } from './badges.js';
@@ -13,7 +13,7 @@ export const MAX_AVATAR_BYTES = 128 * 1024; // 128 KB
 
 export interface AvatarSettings {
   enabled: boolean;
-  /** Whether to show custom Lichess Client community titles (DEV, YT, TW, etc.) on lichess.org */
+  /** Whether to show custom Outpost community titles (DEV, YT, TW, etc.) on lichess.org */
   showBadges?: boolean;
   serviceUrl: string;
 }
@@ -134,7 +134,7 @@ export function decodeAvatarDataUrl(
 /**
  * Builds a self-contained, re-entrant JS snippet to inject into https://lichess.org/* pages.
  * Replaces Lichess's default user icon (`i.line` inside `.user-link`, plus `#user_tag`) with
- * each Lichess Client user's circular profile picture.
+ * each Outpost user's circular profile picture.
  */
 export function buildLichessAvatarInjectorScript(config: AvatarInjectorConfig): string {
   const safeServiceUrl =

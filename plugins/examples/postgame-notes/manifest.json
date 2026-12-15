@@ -2,7 +2,7 @@
   "id": "postgame-notes",
   "name": "Post-Game Study Notes",
   "version": "1.0.0",
-  "author": "Lichess Client",
+  "author": "Outpost",
   "description": "A dedicated in-app chess notebook for recording opening reminders, recurring mistakes, and study takeaways locally.",
   "category": "training",
   "permissions": ["custom-page", "storage", "menu"],

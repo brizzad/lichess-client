@@ -103,7 +103,7 @@ class MainActivity : AppCompatActivity() {
                 cbtn.type = 'button';
                 cbtn.className = 'text';
                 cbtn.setAttribute('data-icon', '\ue05b');
-                cbtn.textContent = 'Lichess Client';
+                cbtn.textContent = 'Outpost';
                 cbtn.addEventListener('click', function(ev) {
                   ev.preventDefault();
                   ev.stopPropagation();
@@ -420,13 +420,16 @@ class MainActivity : AppCompatActivity() {
               window.__lichessClientRunWhenSafe($safeId, ${if (allowLive) "true" else "false"}, () => {
                 const LC = window.__lichessClientCreateEasyApi($safeId, $permissions);
                 const previousSdk = window.LichessClientSDK;
+                const previousOutpostSdk = window.OutpostSDK;
                 window.LichessClientSDK = LC.sdk;
+                window.OutpostSDK = LC.sdk;
                 try {
                   new Function('LC', 'LichessPlugin', 'window', 'document', ${jsString(script)})(LC, LC, window, document);
                 } catch (e) {
-                  console.warn('[Lichess Client] plugin failed', $safeId, e);
+                  console.warn('[Outpost] plugin failed', $safeId, e);
                 } finally {
                   window.LichessClientSDK = previousSdk;
+                  window.OutpostSDK = previousOutpostSdk;
                 }
               });
             })();
@@ -941,7 +944,7 @@ class MainActivity : AppCompatActivity() {
                     connectTimeout = 8000
                     readTimeout = 8000
                     setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "LichessClient-Android/$currentVersion")
+                    setRequestProperty("User-Agent", "Outpost-Android/$currentVersion")
                 }
                 if (conn.responseCode != 200) {
                     conn.disconnect()
@@ -973,7 +976,7 @@ class MainActivity : AppCompatActivity() {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     AlertDialog.Builder(this)
                         .setTitle("Update Available (v$cleanVersion)")
-                        .setMessage("A newer version of Lichess Client is available. Download and install now?")
+                        .setMessage("A newer version of Outpost is available. Download and install now?")
                         .setPositiveButton("Update Now") { _, _ ->
                             downloadAndInstallApk(finalApkUrl, cleanVersion)
                         }
@@ -990,7 +993,7 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
             Toast.makeText(
                 this,
-                "Allow 'Install unknown apps' for Lichess Client, then tap Update again.",
+                "Allow 'Install unknown apps' for Outpost, then tap Update again.",
                 Toast.LENGTH_LONG
             ).show()
             try {
@@ -1005,7 +1008,7 @@ class MainActivity : AppCompatActivity() {
             }
             return
         }
-        Toast.makeText(this, "Downloading Lichess Client v$version...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Downloading Outpost v$version...", Toast.LENGTH_SHORT).show()
         thread(isDaemon = true) {
             try {
                 val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
@@ -1015,13 +1018,13 @@ class MainActivity : AppCompatActivity() {
                         f.delete()
                     }
                 }
-                val tmpFile = File(updatesDir, "LichessClient-$version.apk.tmp")
-                val apkFile = File(updatesDir, "LichessClient-$version.apk")
+                val tmpFile = File(updatesDir, "Outpost-$version.apk.tmp")
+                val apkFile = File(updatesDir, "Outpost-$version.apk")
                 val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = true
                     connectTimeout = 15000
                     readTimeout = 30000
-                    setRequestProperty("User-Agent", "LichessClient-Android")
+                    setRequestProperty("User-Agent", "Outpost-Android")
                 }
                 if (conn.responseCode != 200) {
                     conn.disconnect()

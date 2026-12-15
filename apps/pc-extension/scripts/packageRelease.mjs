@@ -20,8 +20,8 @@ const baseUrl =
 // Build both browser targets first
 execSync('node scripts/build.mjs all', { cwd: extRoot, stdio: 'inherit' });
 
-const firefoxXpi = path.join(releaseDir, `lichess-client-${version}-firefox.xpi`);
-const chromeZip = path.join(releaseDir, `lichess-client-${version}-chrome.zip`);
+const firefoxXpi = path.join(releaseDir, `outpost-${version}-firefox.xpi`);
+const chromeZip = path.join(releaseDir, `outpost-${version}-chrome.zip`);
 
 execSync(`cd "${path.join(extRoot, 'dist-firefox')}" && zip -qr "${firefoxXpi}" .`);
 execSync(`cd "${path.join(extRoot, 'dist-chrome')}" && zip -qr "${chromeZip}" .`);
@@ -33,7 +33,7 @@ const updatesJson = {
       updates: [
         {
           version,
-          update_link: `${baseUrl}/lichess-client-${version}-firefox.xpi`,
+          update_link: `${baseUrl}/outpost-${version}-firefox.xpi`,
           applications: {
             gecko: { strict_min_version: '121.0' },
           },
@@ -48,7 +48,7 @@ fs.writeFileSync(path.join(releaseDir, 'updates.json'), JSON.stringify(updatesJs
 const updatesXml = `<?xml version='1.0' encoding='UTF-8'?>
 <gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>
   <app appid='lichess-client-extension-id'>
-    <updatecheck codebase='${baseUrl}/lichess-client-${version}-chrome.crx' version='${version}' />
+    <updatecheck codebase='${baseUrl}/outpost-${version}-chrome.crx' version='${version}' />
   </app>
 </gupdate>
 `;

@@ -76,7 +76,7 @@ function createBlankThemeDraft(): LichessTheme {
     name: 'My Theme Pack',
     author: '',
     version: '1.0.0',
-    description: 'Custom Lichess Client theme pack.',
+    description: 'Custom Outpost theme pack.',
     mode: undefined,
     builtin: false,
     palette: {},
@@ -1218,7 +1218,7 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
           <section>
             <h2 className="th-section-heading">Advanced Custom CSS (assets/custom.css)</h2>
             <p style={{ margin: '0 0 8px 0', fontSize: 12.5, color: 'var(--c-font-dim)' }}>
-              A built-in sanitizer and feature-protection guardrail automatically prevent packs from breaking or hiding custom Lichess Client controls.
+              A built-in sanitizer and feature-protection guardrail automatically prevent packs from breaking or hiding custom Outpost controls.
             </p>
             <textarea
               className="pl-textarea"
@@ -1229,7 +1229,7 @@ export const ThemeBrowser: React.FC<ThemeBrowserProps> = ({ mode, onSwitchMode, 
               }}
               value={draft.customCss ?? ''}
               onChange={(e) => setDraft((prev) => ({ ...prev, customCss: e.target.value }))}
-              placeholder="/* Optional CSS rules layered onto lichess.org & Lichess Client */"
+              placeholder="/* Optional CSS rules layered onto lichess.org & Outpost */"
             />
             {draftCssDiagnostics.warnings.length > 0 && (
               <div className="pl-banner pl-banner-info" style={{ marginTop: 8, marginBottom: 0 }}>

@@ -1,10 +1,10 @@
-# Lichess Client Plugin SDK (`@lichessreview/plugin-sdk`)
+# Outpost Plugin SDK (`@lichessreview/plugin-sdk`)
 
 Build cross-platform plugins in standard **TypeScript or JavaScript** that run identically on **Linux, Windows, Browser Extensions, and Android mobile** — including modifying the **built-in Game Review plugin**!
 
 ## Quick Start
 
-Install or import `@lichessreview/plugin-sdk` (or use the built-in global `LichessClientSDK` without a bundler):
+Install or import `@lichessreview/plugin-sdk` (or use the built-in global `OutpostSDK` without a bundler):
 
 ```ts
 import { definePlugin } from '@lichessreview/plugin-sdk';
@@ -72,8 +72,8 @@ Declare `"review-hook"` in `manifest.json` to run your plugin inside the built-i
 
 ## No-Bundler Usage & Local Testing
 
-You don't need a bundler if you write plain JavaScript: `window.LichessClientSDK.definePlugin(manifest, (ctx) => { ... })` is injected automatically into every plugin script.
+You don't need a bundler if you write plain JavaScript: `window.OutpostSDK.definePlugin(manifest, (ctx) => { ... })` is injected automatically into every plugin script. The old name, `window.LichessClientSDK`, points to the same object and keeps working, so existing plugins need no changes.
 
-1. In Lichess Client, open **Plugins → Manage Plugins...** (`Ctrl+Shift+P`) → **Create / Submit**.
+1. In Outpost, open **Plugins → Manage Plugins...** (`Ctrl+Shift+P`) → **Create / Submit**.
 2. Check **Modify Built-in Game Review** (`review-hook`) and click **Create Local Starter Plugin** — this scaffolds a working `manifest.json` and `content.js`.
 3. Click **Open Folder** on your plugin in **Installed Plugins** to edit `content.js`, then reload Game Review (`Ctrl+R`) to test your changes.

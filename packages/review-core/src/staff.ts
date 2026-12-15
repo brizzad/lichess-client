@@ -1,10 +1,10 @@
 /**
- * Lichess Client Staff Roles, Permissions, and In-App Reporting Types
+ * Outpost Staff Roles, Permissions, and In-App Reporting Types
  *
  * Zero-spoofing model:
  *  - Owner (`brizzad`) and assigned `moderator` / `helper` roles are always verified
  *    server-side against the caller's Lichess OAuth Bearer token via lichess.org/api/account.
- *  - Reports are strictly for Lichess Client items (profile pictures, themes, plugins, badges).
+ *  - Reports are strictly for Outpost items (profile pictures, themes, plugins, badges).
  *    Chess cheating and Lichess chat/fair-play reports belong on lichess.org/report.
  */
 
@@ -26,7 +26,7 @@ export const REPORT_CATEGORIES: ReadonlyArray<{
     id: 'pfp',
     label: 'Profile Picture (PFP)',
     targetPlaceholder: 'Lichess username (e.g. some_user)',
-    description: 'Inappropriate, offensive, or NSFW Lichess Client profile picture.',
+    description: 'Inappropriate, offensive, or NSFW Outpost profile picture.',
   },
   {
     id: 'theme',
@@ -48,14 +48,14 @@ export const REPORT_CATEGORIES: ReadonlyArray<{
   },
   {
     id: 'other',
-    label: 'Other Lichess Client Issue',
+    label: 'Other Outpost Issue',
     targetPlaceholder: 'Username, plugin ID, or topic',
-    description: 'Any other Lichess Client-specific moderation issue.',
+    description: 'Any other Outpost-specific moderation issue.',
   },
 ];
 
 export const REPORT_NO_CHEATING_NOTICE =
-  'Do NOT report players for chess cheating, sandbagging, or Lichess chat abuse here — Lichess handles all fair-play and chess moderation directly at lichess.org/report. Only use this form for Lichess Client profile pictures (PFPs), themes, plugins, or badges.';
+  'Do NOT report players for chess cheating, sandbagging, or Lichess chat abuse here — Lichess handles all fair-play and chess moderation directly at lichess.org/report. Only use this form for Outpost profile pictures (PFPs), themes, plugins, or badges.';
 
 export interface StaffPermissions {
   manageRoles: boolean;

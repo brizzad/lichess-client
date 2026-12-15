@@ -1,6 +1,6 @@
-# Lichess Client Plugins
+# Outpost Plugins
 
-Lichess Client supports extensible, Fair-Play-safe plugins. **Game Review** itself is installed as a built-in default plugin (`game-review`) that you can toggle on or off anytime from **Plugins → Manage Plugins...** (`Ctrl+Shift+P`).
+Outpost supports extensible, Fair-Play-safe plugins. **Game Review** itself is installed as a built-in default plugin (`game-review`) that you can toggle on or off anytime from **Plugins → Manage Plugins...** (`Ctrl+Shift+P`).
 
 > **Just want custom colors, board, or chess pieces?** Use **Theme Studio** instead — no coding required! See the **[Theme Packs Guide](./THEMES.md)**.
 >
@@ -34,7 +34,7 @@ A plugin is a folder containing a `manifest.json` file plus any optional assets 
 - `review-hook`: Change the built-in Game Review (coach notes, arrows, panels).
 - `custom-page`: Provide an in-app UI page (`entry.page`, served at `lichessclient://plugin/<id>/<page>`).
 - `storage`: Persist local settings/notes on the user's device.
-- `menu`: Appear in the Lichess Client **Plugins** menu.
+- `menu`: Appear in the Outpost **Plugins** menu.
 
 ## LCC Accounts & `.lcc` Plugin Packages
 
@@ -46,7 +46,7 @@ Calls to hooks your manifest didn't declare are ignored, with a console warning.
 
 ## Developing & Testing Locally
 
-1. Open **Plugins → Manage Plugins...** (`Ctrl+Shift+P`) inside Lichess Client and switch to **Create / Submit** in the left sidebar (or click **Plugins → Submit a Plugin...** from the top menu bar).
+1. Open **Plugins → Manage Plugins...** (`Ctrl+Shift+P`) inside Outpost and switch to **Create / Submit** in the left sidebar (or click **Plugins → Submit a Plugin...** from the top menu bar).
 2. Fill in your plugin name, description, and permissions (no GitHub repo or Lichess sign-in is needed for local testing yet) and click **Create Local Starter Plugin** — or load an existing local folder via **Plugins → Install Plugin from Folder...**.
 3. On **Installed Plugins**, click **Open Folder** on your plugin card to edit `manifest.json`, `content.js`, `style.css`, or `index.html` in your favorite editor.
 4. **Testing & reloading edits:** After saving a file in your plugin folder, click **← Lichess** and reload the page (`Ctrl+R`) — or toggle your plugin off and back on — to load your updated code. Note that local plugins always pause during live games (Fair-Play protection); test them on the Lichess home page, finished games, or Game Review.
@@ -59,6 +59,6 @@ Read the **[Plugin Rules](./RULES.md)** first. The main rule is that a plugin mu
 2. Click **Submit for Review** in **Plugins → Create / Submit**, or open a [Plugin Submission](https://github.com/brizzad/lichess-client/issues/new?template=plugin-submission.yml) issue.
 3. Within about an hour, automated moderation (fixed safety rules plus an AI reviewer) posts the result on your issue:
    - **Approved:** published to [`plugins/registry.json`](./registry.json) with every file pinned by SHA-256, and installable from the **Plugin Browser**.
-   - **Rejected:** the reasons, file and line, plus a case ID for appeals (Lichess Client Discord ticket or the [appeal form](https://github.com/brizzad/lichess-client/issues/new?template=moderation-appeal.yml)).
+   - **Rejected:** the reasons, file and line, plus a case ID for appeals (Outpost Discord ticket or the [appeal form](https://github.com/brizzad/lichess-client/issues/new?template=moderation-appeal.yml)).
    - **Held for maintainer review:** for live-game plugins, plugins that contact non-Lichess servers, or anything the automated review couldn't decide.
 4. To update, bump `version` and submit again. Every version is reviewed.

@@ -1,12 +1,12 @@
 name: Moderation Appeal
-description: Appeal a plugin rejection or takedown (if you can't use the Lichess Client Discord)
+description: Appeal a plugin rejection or takedown (if you can't use the Outpost Discord)
 title: "[Appeal] "
 labels: ["moderation-appeal"]
 body:
   - type: markdown
     attributes:
       value: |
-        Appeals are reviewed by the maintainer personally. The fastest way is a support ticket in the Lichess Client Discord; use this form if you can't.
+        Appeals are reviewed by the maintainer personally. The fastest way is a support ticket in the Outpost Discord; use this form if you can't.
   - type: input
     id: case-id
     attributes:

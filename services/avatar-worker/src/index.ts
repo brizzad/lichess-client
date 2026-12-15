@@ -1,5 +1,5 @@
 /**
- * Lichess Client Avatar, Badges, Staff Roles & Moderation Worker (Cloudflare Worker + KV / optional R2)
+ * Outpost Avatar, Badges, Staff Roles & Moderation Worker (Cloudflare Worker + KV / optional R2)
  *
  * Zero-spoofing design:
  *  - Every authenticated action verifies the caller's Lichess OAuth Bearer token directly
@@ -807,7 +807,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       ...(caller.role === 'helper'
         ? {
             discordPermsNote:
-              'As a Lichess Client Helper, you can escalate issues directly to staff via Helper Reports and hold special Helper permissions in the Lichess Client Discord server.',
+              'As an Outpost Helper, you can escalate issues directly to staff via Helper Reports and hold special Helper permissions in the Outpost Discord server.',
           }
         : {}),
     });
@@ -1221,7 +1221,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     const reason =
       typeof body.reason === 'string' && body.reason.trim()
         ? body.reason.trim().slice(0, 280)
-        : 'Removed by Lichess Client staff.';
+        : 'Removed by Outpost staff.';
     const versions = Array.isArray(body.versions)
       ? body.versions.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
       : ['*'];

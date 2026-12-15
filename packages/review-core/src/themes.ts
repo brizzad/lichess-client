@@ -1,7 +1,7 @@
 /**
- * Custom Theme Engine for Lichess Client
+ * Custom Theme Engine for Outpost
  *
- * Allows theming both lichess.org and all custom Lichess Client GUIs,
+ * Allows theming both lichess.org and all custom Outpost GUIs,
  * replacing chess pieces with custom images scoped to both sides, self only,
  * or opponent only, and protecting custom client features from breakage.
  */
@@ -194,7 +194,7 @@ export function isSafeFontFamily(val: unknown): val is string {
 /**
  * Sanitizes user-authored theme CSS so a theme cannot exfiltrate data,
  * execute script, load insecure remote stylesheets, or hide protected
- * Lichess Client UI controls.
+ * Outpost UI controls.
  */
 export function sanitizeThemeCss(rawCss: string): { css: string; warnings: string[] } {
   const warnings: string[] = [];
@@ -231,7 +231,7 @@ export function sanitizeThemeCss(rawCss: string): { css: string; warnings: strin
     warnings.push('Unsafe CSS script directives were stripped.');
   }
 
-  // Neutralize rules that attempt to hide or disable protected Lichess Client controls
+  // Neutralize rules that attempt to hide or disable protected Outpost controls
   css = css.replace(/([^{}]+)\{([^{}]*)\}/g, (block, selector: string, body: string) => {
     const touchesProtected = PROTECTED_SELECTOR_PATTERNS.some((re) => re.test(selector));
     if (!touchesProtected) return block;
@@ -241,7 +241,7 @@ export function sanitizeThemeCss(rawCss: string): { css: string; warnings: strin
       )
     ) {
       warnings.push(
-        `Protected Lichess Client selector (${selector.trim()}) cannot be hidden or disabled by a theme.`
+        `Protected Outpost selector (${selector.trim()}) cannot be hidden or disabled by a theme.`
       );
       const safeBody = body
         .replace(/display\s*:\s*none[^;]*;?/gi, '')
@@ -400,7 +400,7 @@ export function validateLichessTheme(
 
 /**
  * Generates Chessground piece replacement CSS that works identically on
- * lichess.org (live games, analysis, puzzles) AND Lichess Client's Game Review
+ * lichess.org (live games, analysis, puzzles) AND Outpost's Game Review
  * / Play vs. Coach boards. Supports scoping to both sides, self (bottom), or
  * opponent (top).
  */
@@ -483,14 +483,14 @@ export function buildBoardOverrideCss(board: ThemeBoardStyle | undefined): strin
 }
 
 /**
- * Safety guardrail CSS always appended AFTER theme CSS so custom Lichess Client
+ * Safety guardrail CSS always appended AFTER theme CSS so custom Outpost
  * features (dasher menu button, post-game Game Review button, board badges,
  * heatmap, navigation rails, Chessground piece layout) can never be broken or
  * hidden by any theme.
  */
 export function buildFeatureProtectionCss(): string {
   return `
-/* Lichess Client Custom-Feature Protection Guardrail */
+/* Outpost Custom-Feature Protection Guardrail */
 #lichessclient-dasher-btn,
 #lichessreview-open-btn,
 #lichessreview-desktop-btn,
@@ -697,7 +697,7 @@ export function compileThemeCss(
   const safeName = safeCssCommentText(theme.name);
   const safeId = safeCssCommentText(theme.id);
   const lichessCss = `
-/* Lichess Client Theme: ${safeName} (${safeId}) */
+/* Outpost Theme: ${safeName} (${safeId}) */
 :root, body {
   color-scheme: ${colorScheme};
   --c-bg-page: ${p.bgPage} !important;
@@ -751,7 +751,7 @@ ${guardCss}
 `.trim();
 
   const clientGuiCss = `
-/* Lichess Client GUI Theme: ${safeName} (${safeId}) */
+/* Outpost GUI Theme: ${safeName} (${safeId}) */
 :root {
   color-scheme: ${colorScheme};
   /* Client Manager / Plugins tokens */
@@ -967,7 +967,7 @@ export const AMETHYST_MIST_THEME: LichessTheme = {
   format: 'lctheme',
   id: 'amethyst-mist',
   name: 'Amethyst Mist',
-  author: 'Lichess Client',
+  author: 'Outpost',
   version: '1.0.0',
   description:
     'Light purple-inspired showcase theme with soft lavender surfaces, royal violet accents, a matching lavender/amethyst board, and a custom 12-piece violet Staunton SVG set.',
@@ -1019,7 +1019,7 @@ export const OBSIDIAN_VIOLET_THEME: LichessTheme = {
   format: 'lctheme',
   id: 'obsidian-violet',
   name: 'Obsidian Violet',
-  author: 'Lichess Client',
+  author: 'Outpost',
   version: '1.0.0',
   description:
     'Deep midnight-plum dark theme with soft lavender highlights and a muted amethyst chessboard.',

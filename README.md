@@ -1,8 +1,8 @@
-# Lichess Client
+# Outpost for Lichess
 
 **A free, open-source companion for Lichess: a personal chess coach that learns your habits, plus community themes and plugins.** Runs on Linux, Windows and Android, or as a browser extension.
 
-> Lichess Client is an independent, unofficial project. It is not affiliated with or endorsed by lichess.org.
+> Outpost is an independent, unofficial project. It is not affiliated with or endorsed by lichess.org.
 
 ## What it does
 
@@ -27,7 +27,7 @@ Offline practice against Stockfish at 800 to 2300, with coaching as you play. It
 
 ## Fair play
 
-Lichess Client is built to be safe to use on Lichess:
+Outpost is built to be safe to use on Lichess:
 
 - Analysis only works on **finished** games. The review refuses games in progress.
 - Plugin scripts **pause during live games** and competitive puzzle modes (Storm, Racer, Streak, rated puzzles), and start once the game is over. The only exceptions are directory plugins that passed review, including a maintainer check, and whose files still match the reviewed version.
@@ -39,17 +39,17 @@ Download the latest version from [Releases](https://github.com/brizzad/lichess-c
 
 | Platform | File | Notes |
 |---|---|---|
-| Linux | `LichessClient-<version>-linux-x86_64.AppImage` | Make it executable and run it. Updates automatically. |
-| Windows | `LichessClient-<version>-windows-portable.exe` | Not code-signed yet, so Windows SmartScreen may warn. Choose "More info → Run anyway". |
-| Android | `LichessClient-<version>-android.apk` | Allow installs from your browser, then open the APK. Updates are offered in the app. |
-| Chrome / Firefox | `lichess-client-<version>-chrome.zip` / `-firefox.xpi` | Review and themes in your normal browser. |
+| Linux | `Outpost-<version>-linux-x86_64.AppImage` | Make it executable and run it. Updates automatically. |
+| Windows | `Outpost-<version>-windows-portable.exe` | Not code-signed yet, so Windows SmartScreen may warn. Choose "More info → Run anyway". |
+| Android | `Outpost-<version>-android.apk` | Allow installs from your browser, then open the APK. Updates are offered in the app. |
+| Chrome / Firefox | `outpost-<version>-chrome.zip` / `-firefox.xpi` | Review and themes in your normal browser. |
 
 Desktop and Android open lichess.org in an app window and keep you logged in. After a game, click **Game Review**.
 
 ## Privacy
 
 - All analysis runs **on your device**. Games, reviews and your profile are stored locally.
-- The app contacts **lichess.org** (your games, and optional sign-in), **GitHub** (updates, plugin directory, takedown list), and — when Profile Pictures & Badges are enabled — the **Lichess Client Avatar Service** (`lichess-client-avatars.brizzad.workers.dev`) to batch-fetch avatars/badges for usernames visible on the page or upload your own avatar (verified via Lichess OAuth). You can disable avatars/badges at any time in **Client Settings → Profile Picture**.
+- The app contacts **lichess.org** (your games, and optional sign-in), **GitHub** (updates, plugin directory, takedown list), and — when Profile Pictures & Badges are enabled — the **Outpost Avatar Service** (`lichess-client-avatars.brizzad.workers.dev`) to batch-fetch avatars/badges for usernames visible on the page or upload your own avatar (verified via Lichess OAuth). You can disable avatars/badges at any time in **Client Settings → Profile Picture**.
 - No analytics, tracking or accounts of our own.
 
 ## Plugin and theme authors

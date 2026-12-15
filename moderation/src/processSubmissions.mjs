@@ -381,7 +381,7 @@ async function handleReport({ gh, store, config, issue, outbox, getClient, log }
   if (!entry || !entry.issueNumber) {
     outbox.actions.push({
       issue: issue.number,
-      comment: `No published community plugin with the ID \`${id || '(empty)'}\` was found. Check the ID in Lichess Client → Plugins.`,
+      comment: `No published community plugin with the ID \`${id || '(empty)'}\` was found. Check the ID in Outpost → Plugins.`,
       addLabels: [LABELS.invalid],
       close: 'not_planned',
     });

@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Lichess Client is licensed under the GNU General Public License v3.0 or later (see `LICENSE`). It includes or is built with the following third-party components.
+Outpost is licensed under the GNU General Public License v3.0 or later (see `LICENSE`). It includes or is built with the following third-party components.
 
 | Component | Used for | License |
 |---|---|---|
@@ -10,6 +10,6 @@ Lichess Client is licensed under the GNU General Public License v3.0 or later (s
 | [Electron](https://www.electronjs.org/) | Desktop app shell | MIT |
 | [React](https://react.dev/) | User interface | MIT |
 
-Lichess Client is an independent, unofficial project. It is not affiliated with or endorsed by lichess.org. "Lichess" is used only to describe compatibility.
+Outpost is an independent, unofficial project. It is not affiliated with or endorsed by lichess.org. "Lichess" is used only to describe compatibility.
 
-The full source code of Lichess Client, including the exact Stockfish build it ships, is available at <https://github.com/brizzad/lichess-client>.
+The full source code of Outpost, including the exact Stockfish build it ships, is available at <https://github.com/brizzad/lichess-client>.

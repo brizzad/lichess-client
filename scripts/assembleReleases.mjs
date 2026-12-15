@@ -39,30 +39,30 @@ function copyOptional(srcRel, destDir, destName) {
 
 // 1. Windows installers (NSIS auto-updating setup + optional 1-click portable executable)
 const winSetup =
-  copyOptional(`release/desktop/LichessClient-${version}-windows-setup.exe`, winOut) ??
-  copyRequired(`release/desktop/LichessClient-${version}-windows-portable.exe`, winOut);
+  copyOptional(`release/desktop/Outpost-${version}-windows-setup.exe`, winOut) ??
+  copyRequired(`release/desktop/Outpost-${version}-windows-portable.exe`, winOut);
 const winPortable =
   path.basename(winSetup).includes('portable')
     ? null
-    : copyOptional(`release/desktop/LichessClient-${version}-windows-portable.exe`, winOut);
+    : copyOptional(`release/desktop/Outpost-${version}-windows-portable.exe`, winOut);
 
 // 2. Linux 1-click AppImage (supports automatic in-place updates via electron-updater) + launcher installer
 const linuxAppImage = copyRequired(
-  `release/desktop/LichessClient-${version}-linux-x86_64.AppImage`,
+  `release/desktop/Outpost-${version}-linux-x86_64.AppImage`,
   linuxOut
 );
 fs.chmodSync(linuxAppImage, 0o755);
 
-const linuxInstallerPath = path.join(linuxOut, 'Install-LichessClient.sh');
+const linuxInstallerPath = path.join(linuxOut, 'Install-Outpost.sh');
 const linuxInstaller = `#!/usr/bin/env bash
 set -euo pipefail
 
-# 1-Click Installer for Lichess Client on Linux
-# Copies the AppImage to ~/.local/bin, installs the app menu launcher icon, and starts Lichess Client.
+# 1-Click Installer for Outpost on Linux
+# Copies the AppImage to ~/.local/bin, installs the app menu launcher icon, and starts Outpost.
 # Auto-updates are built in and will update the AppImage automatically when new releases are published.
 
 SCRIPT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
-APPIMAGE_NAME="LichessClient-${version}-linux-x86_64.AppImage"
+APPIMAGE_NAME="Outpost-${version}-linux-x86_64.AppImage"
 SRC_APPIMAGE="\${SCRIPT_DIR}/\${APPIMAGE_NAME}"
 
 if [[ ! -f "\${SRC_APPIMAGE}" ]]; then
@@ -73,8 +73,11 @@ fi
 INSTALL_DIR="\${HOME}/.local/bin"
 APPS_DIR="\${HOME}/.local/share/applications"
 ICONS_DIR="\${HOME}/.local/share/icons/hicolor/512x512/apps"
-TARGET_APPIMAGE="\${INSTALL_DIR}/LichessClient.AppImage"
-DESKTOP_FILE="\${APPS_DIR}/lichess-client.desktop"
+TARGET_APPIMAGE="\${INSTALL_DIR}/Outpost.AppImage"
+DESKTOP_FILE="\${APPS_DIR}/outpost.desktop"
+
+# Remove the launcher, icon and AppImage from before the rename to Outpost.
+rm -f "\${INSTALL_DIR}/LichessClient.AppImage" "\${APPS_DIR}/lichess-client.desktop" "\${ICONS_DIR}/lichess-client.png"
 
 mkdir -p "\${INSTALL_DIR}" "\${APPS_DIR}" "\${ICONS_DIR}"
 cp -f "\${SRC_APPIMAGE}" "\${TARGET_APPIMAGE}"
@@ -90,31 +93,31 @@ fi
 TMP_EXTRACT="$(mktemp -d)"
 trap 'rm -rf "\${TMP_EXTRACT}"' EXIT
 if (cd "\${TMP_EXTRACT}" && "\${TARGET_APPIMAGE}" --appimage-extract '*.png' >/dev/null 2>&1); then
-  ICON_FOUND="$(find "\${TMP_EXTRACT}/squashfs-root" -maxdepth 4 -name 'icon-512.png' -o -name 'lichess-client.png' | head -n 1 || true)"
+  ICON_FOUND="$(find "\${TMP_EXTRACT}/squashfs-root" -maxdepth 4 -name 'icon-512.png' -o -name 'outpost.png' | head -n 1 || true)"
   if [[ -z "\${ICON_FOUND}" ]]; then
     ICON_FOUND="$(find "\${TMP_EXTRACT}/squashfs-root" -maxdepth 4 -name '*.png' | head -n 1 || true)"
   fi
   if [[ -n "\${ICON_FOUND}" ]]; then
-    cp -f "\${ICON_FOUND}" "\${ICONS_DIR}/lichess-client.png"
+    cp -f "\${ICON_FOUND}" "\${ICONS_DIR}/outpost.png"
   fi
 fi
 
 cat > "\${DESKTOP_FILE}" <<EOF
 [Desktop Entry]
-Name=Lichess Client
-Comment=Standalone Lichess desktop client with built-in Game Review, Stockfish 19, and auto-updates
+Name=Outpost
+Comment=Outpost for Lichess with built-in Game Review, Stockfish 19, and auto-updates
 Exec=\${EXEC_CMD} %U
-Icon=lichess-client
+Icon=outpost
 Terminal=false
 Type=Application
 Categories=Game;BoardGame;
-StartupWMClass=Lichess Client
+StartupWMClass=Outpost
 EOF
 
 chmod +x "\${DESKTOP_FILE}"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "\${APPS_DIR}" >/dev/null 2>&1 || true
 
-echo "Lichess Client installed! Launching now..."
+echo "Outpost installed! Launching now..."
 nohup bash -c "\${EXEC_CMD}" >/dev/null 2>&1 &
 disown || true
 `;
@@ -122,21 +125,21 @@ fs.writeFileSync(linuxInstallerPath, linuxInstaller, { mode: 0o755 });
 
 // 3. Android 1-tap APK (optional if not freshly rebuilt)
 const androidApk =
-  copyOptional(`release/android/LichessClient-${version}-android.apk`, androidOut) ??
-  copyOptional(`release/android/LichessReview-${version}-android.apk`, androidOut, `LichessClient-${version}-android.apk`);
+  copyOptional(`release/android/Outpost-${version}-android.apk`, androidOut) ??
+  copyOptional(`release/android/LichessReview-${version}-android.apk`, androidOut, `Outpost-${version}-android.apk`);
 
 // 4. Optional browser extensions
-const firefoxXpi = copyOptional(`release/lichess-client-${version}-firefox.xpi`, extOut);
-const chromeZip = copyOptional(`release/lichess-client-${version}-chrome.zip`, extOut);
+const firefoxXpi = copyOptional(`release/outpost-${version}-firefox.xpi`, extOut);
+const chromeZip = copyOptional(`release/outpost-${version}-chrome.zip`, extOut);
 
 // 5. GitHub Release upload bundle (everything electron-updater needs for automatic updates)
 const updaterFiles = [
-  copyOptional(`release/desktop/LichessClient-${version}-linux-x86_64.AppImage`, updaterOut),
-  copyOptional(`release/desktop/LichessClient-${version}-linux-x86_64.AppImage.blockmap`, updaterOut),
+  copyOptional(`release/desktop/Outpost-${version}-linux-x86_64.AppImage`, updaterOut),
+  copyOptional(`release/desktop/Outpost-${version}-linux-x86_64.AppImage.blockmap`, updaterOut),
   copyOptional(`release/desktop/latest-linux.yml`, updaterOut),
-  copyOptional(`release/desktop/LichessClient-${version}-windows-setup.exe`, updaterOut),
-  copyOptional(`release/desktop/LichessClient-${version}-windows-setup.exe.blockmap`, updaterOut),
-  copyOptional(`release/desktop/LichessClient-${version}-windows-portable.exe`, updaterOut),
+  copyOptional(`release/desktop/Outpost-${version}-windows-setup.exe`, updaterOut),
+  copyOptional(`release/desktop/Outpost-${version}-windows-setup.exe.blockmap`, updaterOut),
+  copyOptional(`release/desktop/Outpost-${version}-windows-portable.exe`, updaterOut),
   copyOptional(`release/desktop/latest.yml`, updaterOut),
   androidApk ? copyOptional(path.relative(repoRoot, androidApk), updaterOut) : null,
   firefoxXpi ? copyOptional(path.relative(repoRoot, firefoxXpi), updaterOut) : null,
@@ -144,24 +147,24 @@ const updaterFiles = [
 ].filter(Boolean);
 
 // 6. Friend-friendly README
-const readme = `# Lichess Client v${version} — Ready-to-Share Releases
+const readme = `# Outpost v${version} — Ready-to-Share Releases
 
-Free, standalone **Lichess Client** with built-in **Game Review**, **Stockfish 19**, **Lichess classic sound effects**, and **automatic updates**.
+Free, standalone **Outpost** with built-in **Game Review**, **Stockfish 19**, **Lichess classic sound effects**, and **automatic updates**.
 
 ---
 
 ## Windows (1-Click Portable)
 
-Send **\`windows/LichessClient-${version}-windows-portable.exe\`**:
-1. **Double-click** \`LichessClient-${version}-windows-portable.exe\` — no installer, no admin password, launches immediately.
+Send **\`windows/Outpost-${version}-windows-portable.exe\`**:
+1. **Double-click** \`Outpost-${version}-windows-portable.exe\` — no installer, no admin password, launches immediately.
 
 ---
 
 ## Linux (1-Click Setup + Auto-Update)
 
 Send the \`linux/\` folder (or just the \`.AppImage\` file):
-- **Fastest (1 file):** Double-click \`linux/LichessClient-${version}-linux-x86_64.AppImage\` (or run \`chmod +x LichessClient-${version}-linux-x86_64.AppImage && ./LichessClient-${version}-linux-x86_64.AppImage\`).
-- **Add to App Menu / Launcher (1 click):** Run \`./linux/Install-LichessClient.sh\` — installs to \`~/.local/bin\`, adds **Lichess Client** to your app menu, and launches it.
+- **Fastest (1 file):** Double-click \`linux/Outpost-${version}-linux-x86_64.AppImage\` (or run \`chmod +x Outpost-${version}-linux-x86_64.AppImage && ./Outpost-${version}-linux-x86_64.AppImage\`).
+- **Add to App Menu / Launcher (1 click):** Run \`./linux/Install-Outpost.sh\` — installs to \`~/.local/bin\`, adds **Outpost** to your app menu, and launches it.
 - Future updates download automatically in the background and update the AppImage on restart.
 
 ---
@@ -172,7 +175,7 @@ Send the \`linux/\` folder (or just the \`.AppImage\` file):
 2. Build all releases: \`npm run package:releases\` (or \`npm --workspace @lichessreview/desktop run package:all && node scripts/assembleReleases.mjs\`).
 3. Upload everything in \`releases/github-release-assets/\` to a GitHub Release on \`brizzad/lichess-client\`:
    \`\`\`bash
-   gh release create v0.1.1 releases/github-release-assets/* --repo brizzad/lichess-client --title "Lichess Client v0.1.1" --generate-notes
+   gh release create v0.1.1 releases/github-release-assets/* --repo brizzad/lichess-client --title "Outpost v0.1.1" --generate-notes
    \`\`\`
 4. All installed Linux & Windows users automatically receive and install the update without reinstalling!
 `;
@@ -196,7 +199,7 @@ const checksumLines = filesToHash.map((filePath) => {
 });
 fs.writeFileSync(path.join(outRoot, 'SHA256SUMS.txt'), checksumLines.join('\n') + '\n');
 
-console.log(`[releases] Assembled Lichess Client v${version} releases in ${outRoot}:`);
+console.log(`[releases] Assembled Outpost v${version} releases in ${outRoot}:`);
 for (const f of filesToHash) {
   const sizeMb = (fs.statSync(f).size / (1024 * 1024)).toFixed(2);
   console.log(`  - ${path.relative(outRoot, f)} (${sizeMb} MB)`);

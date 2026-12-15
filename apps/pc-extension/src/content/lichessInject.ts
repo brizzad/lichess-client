@@ -167,8 +167,8 @@ function injectDasherClientButton(): void {
   btn.type = 'button';
   btn.className = 'text';
   btn.setAttribute('data-icon', '\ue05b');
-  btn.textContent = 'Lichess Client';
-  btn.title = 'Open Lichess Client (Plugin Manager & Settings)';
+  btn.textContent = 'Outpost';
+  btn.title = 'Open Outpost (Plugin Manager & Settings)';
   btn.addEventListener('click', (ev) => {
     ev.preventDefault();
     ev.stopPropagation();

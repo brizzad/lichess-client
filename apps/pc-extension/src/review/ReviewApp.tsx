@@ -308,7 +308,7 @@ export const ReviewApp: React.FC = () => {
   const cgElRef = useRef<HTMLElement | null>(null);
   const evaluatorRef = useRef<StandaloneEvaluator | null>(null);
 
-  // Bootstrap Easy Scripting API + LichessClientSDK runtime inside Game Review
+  // Bootstrap Easy Scripting API + OutpostSDK runtime inside Game Review
   // so plugins can modify built-in Game Review on Linux, Windows, Extension, AND Android mobile!
   useEffect(() => {
     try {

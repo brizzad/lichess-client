@@ -1,6 +1,6 @@
-# Lichess Client Theme Packs Guide
+# Outpost Theme Packs Guide
 
-Theme Packs let you customize **lichess.org** and **Lichess Client** (colors, fonts, board squares/images, custom chess pieces, and optional CSS) **without writing code**. They work on Linux, Windows, Browser Extensions, and Android, and are always Fair-Play safe (even during live games).
+Theme Packs let you customize **lichess.org** and **Outpost** (colors, fonts, board squares/images, custom chess pieces, and optional CSS) **without writing code**. They work on Linux, Windows, Browser Extensions, and Android, and are always Fair-Play safe (even during live games).
 
 ## Theme Pack vs. Theme Plugin — Which Should I Make?
 
@@ -18,7 +18,7 @@ If you want custom colors, boards, pieces, or styling, start with a **Theme Pack
 
 ## 2-Minute Quick Start (Theme Studio)
 
-1. Open Lichess Client and go to **Theme Studio** (from the left sidebar in **Plugins → Manage Plugins...** (`Ctrl+Shift+P`), or via **Lichess Client** in your top-right Lichess user menu).
+1. Open Outpost and go to **Theme Studio** (from the left sidebar in **Plugins → Manage Plugins...** (`Ctrl+Shift+P`), or via **Outpost** in your top-right Lichess user menu).
 2. In the **Live Preview** bar at the top, pick a starting point:
    - **Blank / Partial** — leave anything blank to inherit from lower packs in your stack.
    - **Dark Base** or **Light Base** — start from a complete color palette.
@@ -73,5 +73,5 @@ my-theme.zip
 Theme Packs are sanitized automatically when loaded:
 
 - `@import`, `javascript:`, `expression()`, and unsafe `url(...)` rules are stripped. Only `https://` and safe `data:image/*` URLs are allowed (SVGs with `<script>` tags or event handlers are rejected).
-- Protected Lichess Client UI controls (the Lichess Client menu button, post-game Game Review button, navigation headers, and board piece positioning) cannot be hidden or disabled by custom CSS.
+- Protected Outpost UI controls (the Outpost menu button, post-game Game Review button, navigation headers, and board piece positioning) cannot be hidden or disabled by custom CSS.
 - **Safe Mode:** If a custom theme ever makes a page hard to read, append `?safeMode=1` to a client page URL or click **Reset to Default** in Theme Manager.

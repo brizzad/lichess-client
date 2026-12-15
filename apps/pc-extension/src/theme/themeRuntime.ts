@@ -182,7 +182,7 @@ export function saveAndSyncThemeState(state: StoredThemeState): CompiledThemeBun
   const scopeOverride = state.pieceScopeOverride === 'theme' ? undefined : state.pieceScopeOverride;
   const compiled = compileThemeStack(stack, { pieceScopeOverride: scopeOverride });
 
-  // 1. Apply immediately to current Lichess Client GUI document
+  // 1. Apply immediately to current Outpost GUI document
   applyCompiledCssToDocument(compiled.clientGuiCss);
 
   // 2. Sync to Browser Extension storage (so open lichess.org tabs + popup update live)

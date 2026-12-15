@@ -7,7 +7,7 @@ import {
   sanitizeLccBadges,
 } from './badges.js';
 
-describe('Lichess Client custom badges', () => {
+describe('Outpost custom badges', () => {
   it('supports multiple stacked badges (3+) and preserves order while deduplicating', () => {
     const badges = sanitizeLccBadges(['dev', 'YT', 'tw', 'yt', 'COACH', 'VIP']);
     expect(badges).toEqual(['DEV', 'YT', 'TW', 'COACH', 'VIP']);

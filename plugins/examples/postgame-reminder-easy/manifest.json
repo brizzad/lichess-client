@@ -2,7 +2,7 @@
   "id": "postgame-reminder-easy",
   "name": "Post-Game Chime & Reminder",
   "version": "1.0.0",
-  "author": "Lichess Client",
+  "author": "Outpost",
   "description": "Built in 6 lines with the optional Easy Scripting API: plays a gentle chime and reminds you to reflect on your key turning point after every finished game.",
   "category": "training",
   "permissions": ["lichess-dom", "game-finished-hook"],

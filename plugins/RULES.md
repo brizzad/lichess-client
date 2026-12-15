@@ -1,6 +1,6 @@
-# Lichess Client Plugin Rules
+# Outpost Plugin Rules
 
-These rules apply to every plugin and theme in the Lichess Client community directory.
+These rules apply to every plugin and theme in the Outpost community directory.
 
 ## Rule 1: No unfair advantage
 
@@ -53,7 +53,7 @@ Plugins that are already published are checked again when the rules change, and 
 
 ## Built-in protection
 
-Lichess Client enforces this inside the app too, not just in review:
+Outpost enforces this inside the app too, not just in review:
 
 - Plugin scripts **do not run during live games**. They wait until the game is over. The only exceptions are directory plugins that declared `live-game-qol`, passed review including a maintainer check, and whose files still match the reviewed hashes.
 - Plugins you install from a file or folder (not from the directory) never run during live games.
@@ -61,4 +61,4 @@ Lichess Client enforces this inside the app too, not just in review:
 
 ## Appeals
 
-If your plugin was rejected or taken down and you think it was a mistake, open a support ticket in the **Lichess Client Discord** (the link is in the moderation comment), or use the [appeal form](https://github.com/brizzad/lichess-client/issues/new?template=moderation-appeal.yml). Start with the case ID, plugin ID, version, submission link, the rule cited, and why you think it's a mistake. The maintainer reviews every appeal personally.
+If your plugin was rejected or taken down and you think it was a mistake, open a support ticket in the **Outpost Discord** (the link is in the moderation comment), or use the [appeal form](https://github.com/brizzad/lichess-client/issues/new?template=moderation-appeal.yml). Start with the case ID, plugin ID, version, submission link, the rule cited, and why you think it's a mistake. The maintainer reviews every appeal personally.

@@ -45,7 +45,7 @@ EOF
     read -r -s -p "Choose a keystore password (min 6 chars): " pw; echo
     "$keytool_bin" -genkeypair -v -keystore "$key_dir/release.jks" -alias lichess-client \
       -keyalg RSA -keysize 4096 -validity 10000 -storepass "$pw" -keypass "$pw" \
-      -dname "CN=Lichess Client, O=Lichess Client"
+      -dname "CN=Outpost, O=Outpost"
     chmod 600 "$key_dir/release.jks"
     umask 077
     cat > "$props" <<EOF

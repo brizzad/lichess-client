@@ -1,6 +1,6 @@
 /**
  * Zero-dependency Minecraft Resource Pack-style .zip reader & writer
- * for Lichess Client Theme Packs.
+ * for Outpost Theme Packs.
  *
  * Pack layout inside the .zip:
  *   pack.json                     (metadata: id, name, author, version, description, mode, borderRadiusPx, fontFamily)
@@ -359,12 +359,12 @@ export function packThemeToZip(theme: LichessTheme): Uint8Array {
 
   // README so users opening the .zip immediately know how easy it is to tweak!
   const readme = [
-    `${theme.name} — Lichess Client Theme Pack`,
+    `${theme.name} — Outpost Theme Pack`,
     '==========================================',
     '',
     'Works just like a Minecraft Resource Pack!',
     'Delete any file you do not want and re-import this .zip:',
-    '  - assets/palette.json   -> Site & Lichess Client colors',
+    '  - assets/palette.json   -> Site & Outpost colors',
     '  - assets/board.json     -> Chessboard square & highlight colors',
     '  - assets/pieces/*.svg   -> Individual chess pieces (delete any piece to fall back to lower packs/default)',
     '  - assets/pieces/meta.json -> Piece scope ("both", "self", "opponent", or "none")',
@@ -555,7 +555,7 @@ export async function unpackThemeFromZip(
     description:
       typeof packMeta.description === 'string'
         ? packMeta.description
-        : 'Custom Lichess Client theme pack (.zip).',
+        : 'Custom Outpost theme pack (.zip).',
     mode: packMeta.mode === 'light' ? 'light' : packMeta.mode === 'dark' ? 'dark' : undefined,
     tags: Array.isArray(packMeta.tags) ? packMeta.tags : undefined,
     palette: paletteJson ?? {},

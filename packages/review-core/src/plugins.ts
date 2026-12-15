@@ -15,12 +15,12 @@ export interface LccAccount {
   title?: string;
   url: string;
   verifiedAt: string;
-  /** Public avatar URL hosted on the Lichess Client avatar service (visible to other LCC users) */
+  /** Public avatar URL hosted on the Outpost avatar service (visible to other LCC users) */
   avatarUrl?: string;
   /** Local preview/fallback data URL (resized PNG/WebP) */
   avatarDataUrl?: string;
   avatarUpdatedAt?: string;
-  /** Custom Lichess Client community titles (e.g. ["DEV", "YT", "TW"]) */
+  /** Custom Outpost community titles (e.g. ["DEV", "YT", "TW"]) */
   badges?: string[];
 }
 
@@ -58,7 +58,7 @@ export interface PluginEntryPoints {
   css?: string;
   /** Relative path to a JS file injected on lichess.org (never for live engine assistance) */
   script?: string;
-  /** Relative path to an HTML page opened inside Lichess Client */
+  /** Relative path to an HTML page opened inside Outpost */
   page?: string;
 }
 
@@ -296,7 +296,7 @@ export const PLUGIN_PERMISSION_META: Record<
   },
   'custom-page': {
     label: 'In-App Page',
-    description: 'Provide a dedicated UI tab/page inside Lichess Client.',
+    description: 'Provide a dedicated UI tab/page inside Outpost.',
   },
   storage: {
     label: 'Local Storage',
@@ -312,7 +312,7 @@ export const BUILTIN_GAME_REVIEW_MANIFEST: PluginManifest = {
   id: GAME_REVIEW_PLUGIN_ID,
   name: 'Game Review',
   version: '0.1.0',
-  author: 'Lichess Client',
+  author: 'Outpost',
   description:
     'Post-game analysis with local Stockfish 19: move grading, accuracy, an Elo-aware coach, key moments, and Lichess sounds. Only works on finished games.',
   category: 'analysis',

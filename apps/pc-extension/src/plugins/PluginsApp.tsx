@@ -371,7 +371,7 @@ export const PluginsApp: React.FC = () => {
         setPlugins((prev) => [...prev.filter((p) => p.builtin), ...items.map((x) => x.plugin)]);
         setBanner({
           kind: 'error',
-          text: `Disabled by Lichess Client moderation: ${disabled.join(', ')}. See the Installed tab for details.`,
+          text: `Disabled by Outpost moderation: ${disabled.join(', ')}. See the Installed tab for details.`,
         });
       } catch {
         // offline: try again next time
@@ -478,7 +478,7 @@ export const PluginsApp: React.FC = () => {
     if (nextEnabled && plugin.revoked) {
       setBanner({
         kind: 'error',
-        text: `"${plugin.manifest.name}" was removed by Lichess Client moderation (case ${plugin.revoked.caseId}) and can't be turned back on.`,
+        text: `"${plugin.manifest.name}" was removed by Outpost moderation (case ${plugin.revoked.caseId}) and can't be turned back on.`,
       });
       return;
     }
@@ -987,7 +987,7 @@ export const PluginsApp: React.FC = () => {
       files[manifest.entry.script] =
         useEasyScript && easyScriptCode.trim()
           ? easyScriptCode.trim() + '\n'
-          : `// ${manifest.name} (${manifest.id})\nconsole.log('[Lichess Client Plugin] Loaded ${manifest.id}');\n`;
+          : `// ${manifest.name} (${manifest.id})\nconsole.log('[Outpost Plugin] Loaded ${manifest.id}');\n`;
     }
     if (manifest.entry?.page) {
       files[manifest.entry.page] = `<!doctype html>\n<html lang="en"><head><meta charset="UTF-8"><title>${manifest.name}</title></head><body style="background:#161512;color:#ececec;font-family:system-ui,sans-serif;padding:24px;"><h1>${manifest.name}</h1><p>${manifest.description}</p></body></html>\n`;
@@ -1088,7 +1088,7 @@ export const PluginsApp: React.FC = () => {
     if (res.syncedToServer) {
       setBanner({
         kind: 'success',
-        text: 'Profile picture updated! Other Lichess Client users will now see it on lichess.org.',
+        text: 'Profile picture updated! Other Outpost users will now see it on lichess.org.',
       });
     } else {
       setBanner({
@@ -1247,7 +1247,7 @@ export const PluginsApp: React.FC = () => {
       </header>
 
       <div className="pl-shell">
-        <nav className="pl-subnav" aria-label="Lichess Client Navigation">
+        <nav className="pl-subnav" aria-label="Outpost Navigation">
           <button
             type="button"
             className={`pl-subnav-item ${activeSection === 'plugins' && activeTab === 'installed' ? 'active' : ''}`}
@@ -1427,7 +1427,7 @@ export const PluginsApp: React.FC = () => {
                       <p className="pl-row-desc">{manifest.description}</p>
                       {plugin.revoked && (
                         <p className="pl-row-desc pl-revoked-note">
-                          This plugin was removed from the directory by Lichess Client moderation and has been turned
+                          This plugin was removed from the directory by Outpost moderation and has been turned
                           off: {plugin.revoked.reason}
                         </p>
                       )}
@@ -1529,7 +1529,7 @@ export const PluginsApp: React.FC = () => {
                 <div>
                   <h1 className="pl-box-title">Plugin Browser</h1>
                   <p className="pl-box-subtitle">
-                    Discover and install community-created Lichess Client plugins.
+                    Discover and install community-created Outpost plugins.
                   </p>
                 </div>
               </div>
@@ -1618,7 +1618,7 @@ export const PluginsApp: React.FC = () => {
                           {(entry.moderation || entry.bundlePath) && (
                             <span
                               className="pl-badge pl-badge-safe"
-                              title={entry.moderation ? `Moderation case ${entry.moderation.caseId}` : 'Made by Lichess Client'}
+                              title={entry.moderation ? `Moderation case ${entry.moderation.caseId}` : 'Made by Outpost'}
                             >
                               {entry.moderation ? 'Reviewed' : 'Official'}
                             </span>
@@ -1867,7 +1867,7 @@ export const PluginsApp: React.FC = () => {
                       className="pl-textarea"
                       value={subDescription}
                       onChange={(e) => setSubDescription(e.target.value)}
-                      placeholder="Describe what your plugin adds to Lichess Client..."
+                      placeholder="Describe what your plugin adds to Outpost..."
                     />
                   </div>
 
@@ -2130,7 +2130,7 @@ export const PluginsApp: React.FC = () => {
                 <div>
                   <h1 className="pl-box-title">Client Settings</h1>
                   <p className="pl-box-subtitle">
-                    Configure Lichess Client behavior and Game Review defaults.
+                    Configure Outpost behavior and Game Review defaults.
                   </p>
                 </div>
                 {settingsSaved && (
@@ -2245,7 +2245,7 @@ export const PluginsApp: React.FC = () => {
                 <div className="pl-setting-info">
                   <div className="pl-setting-title">Lichess Integration</div>
                   <div className="pl-setting-desc">
-                    Lichess Client integrates a native <strong style={{ color: 'var(--c-font-clearer)' }}>Lichess Client</strong>{' '}
+                    Outpost integrates a native <strong style={{ color: 'var(--c-font-clearer)' }}>Outpost</strong>{' '}
                     entry inside your top-right Lichess user menu and embeds{' '}
                     <strong style={{ color: 'var(--c-font-clearer)' }}>Game Review</strong> directly into the post-game action bar.
                   </div>

@@ -7,7 +7,7 @@
         "id": "zen-focus-theme",
         "name": "Zen Focus Theme",
         "version": "1.0.0",
-        "author": "Lichess Client",
+        "author": "Outpost",
         "description": "Calms the Lichess interface with subtle contrast tuning, softer borders, and reduced visual clutter while playing or studying.",
         "category": "theme",
         "permissions": [
@@ -40,7 +40,7 @@
         "id": "postgame-notes",
         "name": "Post-Game Study Notes",
         "version": "1.0.0",
-        "author": "Lichess Client",
+        "author": "Outpost",
         "description": "A dedicated in-app chess notebook for recording opening reminders, recurring mistakes, and study takeaways locally.",
         "category": "training",
         "permissions": [
@@ -75,7 +75,7 @@
         "id": "postgame-reminder-easy",
         "name": "Post-Game Chime & Reminder",
         "version": "1.0.0",
-        "author": "Lichess Client",
+        "author": "Outpost",
         "description": "Built in 6 lines with the optional Easy Scripting API: plays a gentle chime and reminds you to reflect on your key turning point after every finished game.",
         "category": "training",
         "permissions": [

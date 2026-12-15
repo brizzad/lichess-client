@@ -1,6 +1,6 @@
 /**
  * @lichessreview/plugin-sdk
- * Standard typed programming library for building cross-platform Lichess Client plugins
+ * Standard typed programming library for building cross-platform Outpost plugins
  * compatible with Linux, Windows, Browser Extensions, and Android mobile.
  */
 
@@ -239,22 +239,28 @@ export interface PluginContext {
 
 export type PluginSetupFn = (ctx: PluginContext) => void | (() => void);
 
+/** The runtime object the app injects as window.OutpostSDK. */
+export interface OutpostRuntimeSDK {
+  definePlugin: (manifest: PluginDefinitionManifest, setup: PluginSetupFn) => void;
+}
+
 declare global {
   interface Window {
-    LichessClientSDK?: {
-      definePlugin: (manifest: PluginDefinitionManifest, setup: PluginSetupFn) => void;
-    };
+    OutpostSDK?: OutpostRuntimeSDK;
+    /** The same object as OutpostSDK, under the app's old name. Kept so older plugins keep working. */
+    LichessClientSDK?: OutpostRuntimeSDK;
   }
 }
 
 /**
- * Registers a standard typed plugin with the Lichess Client runtime.
+ * Registers a standard typed plugin with the Outpost runtime.
  * Works identically on Linux, Windows, Browser Extensions, and Android mobile.
  */
 export function definePlugin(manifest: PluginDefinitionManifest, setup: PluginSetupFn): void {
-  if (typeof window !== 'undefined' && window.LichessClientSDK?.definePlugin) {
-    window.LichessClientSDK.definePlugin(manifest, setup);
+  const runtime = typeof window !== 'undefined' ? window.OutpostSDK ?? window.LichessClientSDK : undefined;
+  if (runtime?.definePlugin) {
+    runtime.definePlugin(manifest, setup);
   } else {
-    console.warn('[LichessClientSDK] Runtime not detected. Load this plugin inside Lichess Client.');
+    console.warn('[OutpostSDK] Runtime not detected. Load this plugin inside Outpost.');
   }
 }

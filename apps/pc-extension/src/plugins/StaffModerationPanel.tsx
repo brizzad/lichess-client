@@ -117,7 +117,7 @@ export const ReportCenterPanel: React.FC<{
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!staffBridge) {
-      onBanner({ kind: 'error', text: 'In-app reporting is available in the Lichess Client desktop app.' });
+      onBanner({ kind: 'error', text: 'In-app reporting is available in the Outpost desktop app.' });
       return;
     }
     if (!target.trim() || reason.trim().length < 5) {
@@ -138,7 +138,7 @@ export const ReportCenterPanel: React.FC<{
       }
       setTarget('');
       setReason('');
-      onBanner({ kind: 'success', text: 'Report submitted to Lichess Client staff. Thank you!' });
+      onBanner({ kind: 'success', text: 'Report submitted to Outpost staff. Thank you!' });
     } finally {
       setSubmitting(false);
     }
@@ -148,9 +148,9 @@ export const ReportCenterPanel: React.FC<{
     <div>
       <div className="pl-box-top">
         <div>
-          <h1 className="pl-box-title">Report a Lichess Client Issue</h1>
+          <h1 className="pl-box-title">Report an Outpost Issue</h1>
           <p className="pl-box-subtitle">
-            Report inappropriate Lichess Client profile pictures (PFPs), themes, plugins, or badges directly to staff.
+            Report inappropriate Outpost profile pictures (PFPs), themes, plugins, or badges directly to staff.
           </p>
         </div>
       </div>
@@ -467,14 +467,14 @@ export const StaffModerationPanel: React.FC<{
   const handleRevokePlugin = async (pluginId: string, reason: string) => {
     const cleanId = pluginId.trim().toLowerCase();
     if (!cleanId) return;
-    const res = await staffBridge.revokePlugin(cleanId, reason.trim() || 'Removed by Lichess Client staff.');
+    const res = await staffBridge.revokePlugin(cleanId, reason.trim() || 'Removed by Outpost staff.');
     if (!res.ok) {
       onBanner({ kind: 'error', text: res.error || 'Could not revoke plugin.' });
       return;
     }
     setRevokePluginId('');
     setRevokeReason('');
-    onBanner({ kind: 'success', text: `Plugin "${cleanId}" revoked across all Lichess Client users.` });
+    onBanner({ kind: 'success', text: `Plugin "${cleanId}" revoked across all Outpost users.` });
     void loadRevokedPlugins();
   };
 

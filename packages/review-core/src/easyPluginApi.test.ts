@@ -133,9 +133,28 @@ describe('Optional Easy Scripting API', () => {
     }
   });
 
+  it('exposes the SDK as window.OutpostSDK as well as the legacy LichessClientSDK', () => {
+    const page = makeFakePage('/', []);
+    page.win.captured = null;
+    page.win.sameObject = null;
+    page.run(
+      buildPluginInjectionScript({
+        id: 'outpost-id',
+        script:
+          "window.sameObject = window.OutpostSDK === window.LichessClientSDK; window.OutpostSDK.definePlugin({ id: 'outpost-id' }, (ctx) => { window.captured = ctx; });",
+        permissions: ['lichess-dom'],
+        allowDuringLiveGames: false,
+      })
+    );
+    expect(page.win.captured).toBeTruthy();
+    expect(page.win.sameObject).toBe(true);
+    expect(page.win.OutpostSDK).toBeUndefined();
+  });
+
   it('wraps plugin scripts so the SDK is bound to the real plugin id and restored afterwards', () => {
     const page = makeFakePage('/', []);
     page.win.LichessClientSDK = 'previous';
+    page.win.OutpostSDK = 'previous-outpost';
     page.win.captured = null;
     page.run(
       buildPluginInjectionScript({
@@ -147,6 +166,7 @@ describe('Optional Easy Scripting API', () => {
     );
     expect(page.win.captured).toBeTruthy();
     expect(page.win.LichessClientSDK).toBe('previous');
+    expect(page.win.OutpostSDK).toBe('previous-outpost');
     // second injection of the same plugin on the same page is a no-op
     page.win.captured = null;
     page.run(buildPluginInjectionScript({ id: 'real-id', script: 'window.captured = 1;', permissions: [], allowDuringLiveGames: false }));

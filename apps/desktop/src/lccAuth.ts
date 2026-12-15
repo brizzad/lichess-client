@@ -252,7 +252,7 @@ export class LccAuthManager {
           ok: true,
           account: localOnly,
           syncedToServer: false,
-          warning: `Saved locally (could not reach avatar server: ${err instanceof Error ? err.message : 'network error'}). Deploy services/avatar-worker or update the Avatar Server URL in Settings so other Lichess Client users can see it.`,
+          warning: `Saved locally (could not reach avatar server: ${err instanceof Error ? err.message : 'network error'}). Deploy services/avatar-worker or update the Avatar Server URL in Settings so other Outpost users can see it.`,
         };
       }
     }
@@ -273,8 +273,8 @@ export class LccAuthManager {
       warning: !token
         ? 'Saved locally. Sign out and sign in again so your Lichess token can upload it to the avatar server.'
         : serviceUrl && !isTrustedTokenAvatarHost(serviceUrl)
-          ? 'Saved locally. For security, your Lichess OAuth token is only sent to the official Lichess Client avatar server or localhost.'
-          : 'Saved locally. Configure an Avatar Server URL in Settings so other Lichess Client users can see it.',
+          ? 'Saved locally. For security, your Lichess OAuth token is only sent to the official Outpost avatar server or localhost.'
+          : 'Saved locally. Configure an Avatar Server URL in Settings so other Outpost users can see it.',
     };
   }
 
@@ -541,7 +541,7 @@ export class LccAuthManager {
 
   /**
    * Authenticated proxy for Staff Roles, Moderation, and In-App Reporting endpoints.
-   * Only sends the Lichess OAuth Bearer token to the official Lichess Client worker or localhost.
+   * Only sends the Lichess OAuth Bearer token to the official Outpost worker or localhost.
    */
   async callStaffJson<T = Record<string, unknown>>(
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
@@ -553,7 +553,7 @@ export class LccAuthManager {
       return {
         ok: false,
         status: 403,
-        error: 'Staff & Reporting API is only enabled on the official Lichess Client server or localhost.',
+        error: 'Staff & Reporting API is only enabled on the official Outpost server or localhost.',
       };
     }
     const token = this.getAccessToken();

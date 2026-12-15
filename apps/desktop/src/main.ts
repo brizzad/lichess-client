@@ -14,12 +14,17 @@ import { LccAuthManager } from './lccAuth';
 import { PluginManager } from './pluginManager';
 import { checkForUpdatesManual, initAutoUpdater } from './updater';
 
-const APP_NAME = 'Lichess Client';
+const APP_NAME = 'Outpost';
 const REVIEW_SCHEME = 'lichessclient';
 const REVIEW_HOST = 'app';
 const PLUGIN_HOST = 'plugin';
 const LICHESS_URL = 'https://lichess.org';
 const MAIN_PARTITION = 'persist:lichess';
+
+// The app was called "Lichess Client" before it became Outpost. Electron names the
+// data folder after productName, so pin it to the old folder: renaming it would
+// log users out and drop their plugins, themes and settings.
+app.setPath('userData', path.join(app.getPath('appData'), 'Lichess Client'));
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -492,7 +497,7 @@ async function promptImportLccFile(): Promise<{
   const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
   const pickerOpts: Electron.OpenDialogOptions = {
     title: 'Import .lcc Plugin File',
-    filters: [{ name: 'Lichess Client Plugin (*.lcc)', extensions: ['lcc'] }],
+    filters: [{ name: 'Outpost Plugin (*.lcc)', extensions: ['lcc'] }],
     properties: ['openFile'],
   };
   const result = win
@@ -564,7 +569,7 @@ function buildAppMenu(): void {
           click: () => openPluginsManager('themes'),
         },
         {
-          label: 'Lichess Client Settings...',
+          label: 'Outpost Settings...',
           click: () => openPluginsManager('settings'),
         },
         { type: 'separator' },
@@ -636,7 +641,7 @@ function buildAppMenu(): void {
           click: () => openPluginsManager('themes'),
         },
         {
-          label: 'Lichess Client Settings...',
+          label: 'Outpost Settings...',
           click: () => openPluginsManager('settings'),
         },
         {
@@ -925,7 +930,7 @@ ipcMain.handle('plugins:export-lcc', async (event, id: unknown) => {
   const saveOpts: Electron.SaveDialogOptions = {
     title: 'Export Plugin as .lcc File',
     defaultPath: `${id}.lcc`,
-    filters: [{ name: 'Lichess Client Plugin (*.lcc)', extensions: ['lcc'] }],
+    filters: [{ name: 'Outpost Plugin (*.lcc)', extensions: ['lcc'] }],
   };
   const res = win ? await dialog.showSaveDialog(win, saveOpts) : await dialog.showSaveDialog(saveOpts);
   if (res.canceled || !res.filePath) {
@@ -1258,8 +1263,8 @@ async function checkPluginRevocations(): Promise<void> {
       title: 'Plugin disabled by moderation',
       message:
         disabled.length === 1
-          ? `"${disabled[0].name}" was removed by Lichess Client moderation and has been disabled.`
-          : `${disabled.length} plugins were removed by Lichess Client moderation and have been disabled.`,
+          ? `"${disabled[0].name}" was removed by Outpost moderation and has been disabled.`
+          : `${disabled.length} plugins were removed by Outpost moderation and have been disabled.`,
       detail: disabled.map((d) => `${d.name} (case ${d.caseId}): ${d.reason}`).join('\n'),
       buttons: ['OK'],
     };

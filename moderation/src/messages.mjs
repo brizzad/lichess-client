@@ -5,7 +5,7 @@ export const MARKER = '<!-- lichess-client-moderation -->';
 function appealBlock({ config, caseId, pluginId, version, issueUrl, reasons }) {
   const discord = config.support.discordTicketUrl;
   const where = discord
-    ? `open a support ticket in the **Lichess Client Discord**: ${discord}`
+    ? `open a support ticket in the **Outpost Discord**: ${discord}`
     : `open an appeal here: ${config.support.fallbackAppealUrl}`;
   const alt = discord ? `\n\nNo Discord account? You can also appeal here: ${config.support.fallbackAppealUrl}` : '';
   return `**If you believe this is a mistake,** ${where}${alt}
@@ -59,7 +59,7 @@ export function takedownComment({ result, config, issueUrl, pluginId, version, b
   return `${MARKER}
 ### ⛔ Your plugin was taken down by ${by}
 
-**${pluginId} v${version}** has been removed from the Lichess Client plugin directory and disabled for users who installed it, for the following reason(s):
+**${pluginId} v${version}** has been removed from the Outpost plugin directory and disabled for users who installed it, for the following reason(s):
 
 ${reasonList(result.reasons)}
 
@@ -73,7 +73,7 @@ export function approvalComment({ result, pluginId, version }) {
   return `${MARKER}
 ### ✅ Approved and published
 
-**${pluginId} v${version}** passed automated moderation and is now in the Lichess Client plugin directory. Clients pick it up within a few hours.
+**${pluginId} v${version}** passed automated moderation and is now in the Outpost plugin directory. Clients pick it up within a few hours.
 ${summary ? `\n> Reviewer summary: ${summary.replace(/\n/g, ' ')}\n` : ''}
 To publish an update, open a new submission with a higher version number. Every version is reviewed before it is published.
 
@@ -97,7 +97,7 @@ export function invalidSubmissionComment({ problems, config }) {
 
 ${problems.map((p) => `- ${p}`).join('\n')}
 
-Please fix this and open a new submission. Questions? ${config.support.discordTicketUrl ? `Ask in the Lichess Client Discord: ${config.support.discordTicketUrl}` : `Open an issue: ${config.support.fallbackAppealUrl}`}`;
+Please fix this and open a new submission. Questions? ${config.support.discordTicketUrl ? `Ask in the Outpost Discord: ${config.support.discordTicketUrl}` : `Open an issue: ${config.support.fallbackAppealUrl}`}`;
 }
 
 export function deferredGiveUpComment() {

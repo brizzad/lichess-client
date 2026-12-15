@@ -451,7 +451,7 @@ export const PopupApp: React.FC = () => {
           marginBottom: 8,
         }}
       >
-        Open Lichess Client Manager
+        Open Outpost Manager
       </button>
 
       <details style={{ marginBottom: 10, fontSize: 12, color: '#949494' }}>

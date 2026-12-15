@@ -54,7 +54,7 @@ describe('Custom Theme Engine', () => {
     expect(noneCss).toBe('');
   });
 
-  it('sanitizes dangerous CSS and protects custom Lichess Client UI selectors', () => {
+  it('sanitizes dangerous CSS and protects custom Outpost UI selectors', () => {
     const malicious = `
       @import url("https://evil.example/x.css");
       body { background: url("javascript:alert(1)"); }

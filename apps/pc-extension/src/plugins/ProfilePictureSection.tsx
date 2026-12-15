@@ -153,9 +153,9 @@ export const ProfilePictureSection: React.FC<ProfilePictureSectionProps> = ({
     <div style={{ borderTop: '1px solid var(--c-border)', paddingTop: 18, marginTop: 18 }}>
       <div className="pl-setting-row" style={{ borderTop: 'none', paddingTop: 0 }}>
         <div className="pl-setting-info">
-          <div className="pl-setting-title">Profile Picture (Lichess Client Account)</div>
+          <div className="pl-setting-title">Profile Picture (Outpost Account)</div>
           <div className="pl-setting-desc">
-            Set a profile picture for your Lichess Client account. Other Lichess Client users will see it on{' '}
+            Set a profile picture for your Outpost account. Other Outpost users will see it on{' '}
             <code>lichess.org</code> right where Lichess normally displays the little user status icon.
           </div>
         </div>
@@ -220,7 +220,7 @@ export const ProfilePictureSection: React.FC<ProfilePictureSectionProps> = ({
                     border: '1px solid var(--c-border)',
                     marginBottom: 8,
                   }}
-                  title="Preview of how your name appears to other Lichess Client users"
+                  title="Preview of how your name appears to other Outpost users"
                 >
                   <span style={{ fontSize: 11, color: 'var(--c-font-dim)', marginRight: 2 }}>Preview:</span>
                   {activeAvatarSrc ? (
@@ -325,9 +325,9 @@ export const ProfilePictureSection: React.FC<ProfilePictureSectionProps> = ({
 
       <div className="pl-setting-row">
         <div className="pl-setting-info">
-          <div className="pl-setting-title">Show Lichess Client Profile Pictures</div>
+          <div className="pl-setting-title">Show Outpost Profile Pictures</div>
           <div className="pl-setting-desc">
-            Replace the default user icon on <code>lichess.org</code> with profile pictures set by Lichess Client users.
+            Replace the default user icon on <code>lichess.org</code> with profile pictures set by Outpost users.
           </div>
         </div>
         <label className="pl-switch">
@@ -346,7 +346,7 @@ export const ProfilePictureSection: React.FC<ProfilePictureSectionProps> = ({
         <div className="pl-setting-info">
           <div className="pl-setting-title">Show Custom Community Titles</div>
           <div className="pl-setting-desc">
-            Display Lichess Client community titles (like <strong>DEV</strong>, <strong>YT</strong>,{' '}
+            Display Outpost community titles (like <strong>DEV</strong>, <strong>YT</strong>,{' '}
             <strong>TW</strong>) next to usernames on <code>lichess.org</code>. Stacks cleanly with official Lichess
             chess titles (<code>GM</code>, <code>IM</code>, etc.) even with 3+ tags.
           </div>
@@ -434,7 +434,7 @@ export const ProfilePictureSection: React.FC<ProfilePictureSectionProps> = ({
           <div className="pl-setting-title">Avatar Server URL</div>
           <div className="pl-setting-desc">
             Cloudflare Worker endpoint (see <code>services/avatar-worker</code>) used to sync profile pictures between
-            Lichess Client users.
+            Outpost users.
           </div>
         </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>

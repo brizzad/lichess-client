@@ -65,5 +65,5 @@ jobs:
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: LichessClient-${{ steps.meta.outputs.version }}-android-apk
+          name: Outpost-${{ steps.meta.outputs.version }}-android-apk
           path: apps/android-apk/app/build/outputs/apk/release/app-release.apk

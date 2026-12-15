@@ -1,5 +1,5 @@
 /**
- * Lichess Client Custom Titles / Community Badges
+ * Outpost Custom Titles / Community Badges
  *
  * Designed strictly for community / creator / contributor roles (DEV, YT, TW, etc.).
  * Official chess titles (GM, IM, FM, CM, NM, WGM, WIM, WFM, WCM, WNM, LM, BOT) are
@@ -35,7 +35,7 @@ export interface LccBadgeDefinition {
 }
 
 /**
- * Official Lichess / FIDE titles that Lichess Client will NEVER grant or spoof.
+ * Official Lichess / FIDE titles that Outpost will NEVER grant or spoof.
  */
 export const FORBIDDEN_CHESS_TITLES: ReadonlySet<string> = new Set([
   'GM',
@@ -56,8 +56,8 @@ export const LCC_BADGE_CATALOG: Record<LccBadgeId, LccBadgeDefinition> = {
   DEV: {
     id: 'DEV',
     label: 'DEV',
-    title: 'Lichess Client Developer',
-    description: 'Core developer who builds and maintains Lichess Client.',
+    title: 'Outpost Developer',
+    description: 'Core developer who builds and maintains Outpost.',
     bg: 'rgba(139, 111, 214, 0.22)',
     fg: '#cbb8ff',
     border: 'rgba(139, 111, 214, 0.65)',
@@ -65,7 +65,7 @@ export const LCC_BADGE_CATALOG: Record<LccBadgeId, LccBadgeDefinition> = {
   MOD: {
     id: 'MOD',
     label: 'MOD',
-    title: 'Lichess Client Moderator',
+    title: 'Outpost Moderator',
     description: 'Community and plugin moderation team member.',
     bg: 'rgba(27, 172, 166, 0.22)',
     fg: '#7be8e3',
@@ -74,7 +74,7 @@ export const LCC_BADGE_CATALOG: Record<LccBadgeId, LccBadgeDefinition> = {
   HELPER: {
     id: 'HELPER',
     label: 'HELPER',
-    title: 'Lichess Client Helper',
+    title: 'Outpost Helper',
     description: 'Community helper who assists users, escalates reports to staff, and has Helper permissions in Discord.',
     bg: 'rgba(56, 189, 248, 0.22)',
     fg: '#7dd3fc',
@@ -84,7 +84,7 @@ export const LCC_BADGE_CATALOG: Record<LccBadgeId, LccBadgeDefinition> = {
     id: 'CONTRIB',
     label: 'CONTRIB',
     title: 'Open-Source Contributor',
-    description: 'Helped build Lichess Client via code, themes, or plugins.',
+    description: 'Helped build Outpost via code, themes, or plugins.',
     bg: 'rgba(54, 146, 231, 0.22)',
     fg: '#8ec8ff',
     border: 'rgba(54, 146, 231, 0.65)',
@@ -120,7 +120,7 @@ export const LCC_BADGE_CATALOG: Record<LccBadgeId, LccBadgeDefinition> = {
     id: 'COACH',
     label: 'COACH',
     title: 'Community Chess Coach',
-    description: 'Verified chess coach in the Lichess Client community.',
+    description: 'Verified chess coach in the Outpost community.',
     bg: 'rgba(98, 153, 36, 0.24)',
     fg: '#b6e67a',
     border: 'rgba(98, 153, 36, 0.7)',
@@ -128,8 +128,8 @@ export const LCC_BADGE_CATALOG: Record<LccBadgeId, LccBadgeDefinition> = {
   SUPPORTER: {
     id: 'SUPPORTER',
     label: 'SUPPORTER',
-    title: 'Lichess Client Supporter',
-    description: 'Supports the open-source development of Lichess Client.',
+    title: 'Outpost Supporter',
+    description: 'Supports the open-source development of Outpost.',
     bg: 'rgba(212, 160, 23, 0.22)',
     fg: '#ffe082',
     border: 'rgba(212, 160, 23, 0.68)',
@@ -138,7 +138,7 @@ export const LCC_BADGE_CATALOG: Record<LccBadgeId, LccBadgeDefinition> = {
     id: 'VIP',
     label: 'VIP',
     title: 'Community VIP',
-    description: 'Recognized Lichess Client community member.',
+    description: 'Recognized Outpost community member.',
     bg: 'rgba(216, 90, 152, 0.22)',
     fg: '#ffa8d1',
     border: 'rgba(216, 90, 152, 0.68)',
