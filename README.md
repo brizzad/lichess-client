@@ -46,7 +46,7 @@ Download the latest version from [Releases](https://github.com/brizzad/lichess-c
 | Platform | File | Notes |
 |---|---|---|
 | Linux | `Outpost-<version>-linux-x86_64.AppImage` | Make it executable and run it. Updates automatically. |
-| Windows | `Outpost-<version>-windows-portable.exe` | Not code-signed yet, so Windows SmartScreen may warn. Choose "More info → Run anyway". |
+| Windows | `Outpost-<version>-windows-portable.exe` | No install needed. Keep it in a folder you own (Desktop, Downloads, …) and it updates itself. Not code-signed yet, so Windows SmartScreen may warn the first time. Choose "More info → Run anyway". |
 | Android | `Outpost-<version>-android.apk` | Allow installs from your browser, then open the APK. Updates are offered in the app. |
 | Chrome / Firefox | `outpost-<version>-chrome.zip` / `-firefox.xpi` | Review and themes in your normal browser. |
 

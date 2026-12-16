@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog } from 'electron';
 import { autoUpdater, type UpdateInfo } from 'electron-updater';
+import { checkPortableUpdate, initPortableUpdater, portableExecutablePath } from './portableUpdater';
 
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
@@ -20,6 +21,9 @@ export function initAutoUpdater(windowGetter: () => BrowserWindow | null): void 
   if (initialized) return;
   initialized = true;
   getWindow = windowGetter;
+
+  // The Windows portable .exe can't use electron-updater; it updates itself (portableUpdater.ts).
+  if (app.isPackaged && initPortableUpdater(windowGetter, CHECK_INTERVAL_MS)) return;
 
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
@@ -145,6 +149,40 @@ export function checkForUpdatesManual(): void {
     } else {
       void dialog.showMessageBox(opts);
     }
+    return;
+  }
+
+  if (portableExecutablePath()) {
+    const show = (opts: Electron.MessageBoxOptions) => {
+      const win = getWindow();
+      void (win && !win.isDestroyed() ? dialog.showMessageBox(win, opts) : dialog.showMessageBox(opts));
+    };
+    void checkPortableUpdate({
+      upToDate: () =>
+        show({
+          type: 'info',
+          title: 'Outpost',
+          message: `You're up to date!`,
+          detail: `Outpost v${app.getVersion()} is the latest version.`,
+          buttons: ['OK'],
+        }),
+      found: (version) =>
+        show({
+          type: 'info',
+          title: 'Outpost Update',
+          message: `Outpost v${version} is available.`,
+          detail: 'Downloading in the background. You will be asked to restart once it finishes.',
+          buttons: ['OK'],
+        }),
+      error: (message) =>
+        show({
+          type: 'warning',
+          title: 'Update Check Failed',
+          message: 'Could not update Outpost right now.',
+          detail: message,
+          buttons: ['OK'],
+        }),
+    });
     return;
   }
 
