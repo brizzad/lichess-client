@@ -8,7 +8,7 @@ import {
 } from '@lichessreview/review-core';
 import { getEngineStatus, type EngineStatus } from '../engine/hybridEvaluator';
 import { listRecentReports } from '../storage/reviewDb';
-import { IconCheck, IconKnight, IconStar } from '../components/Icons';
+import { IconCheck, IconDownload, IconKnight } from '../components/Icons';
 
 function normalizeUsername(raw: string): string {
   return raw.trim().replace(/^@+/, '');
@@ -241,13 +241,12 @@ export const PopupApp: React.FC = () => {
               fontWeight: 600,
             }}
           >
-            Setup Required
+            Setup
           </span>
         </div>
 
         <p style={{ fontSize: 12.5, lineHeight: 1.45, color: 'var(--c-font)', margin: '0 0 12px 0' }}>
-          Enter your <strong style={{ color: 'var(--c-font-clear)' }}>Lichess username</strong> to continue. This ensures you are always placed on the{' '}
-          <strong style={{ color: 'var(--c-font-clear)' }}>bottom of the board</strong> and personalizes your Coach review.
+          Enter your Lichess username so reviews show your side at the bottom of the board.
         </p>
 
         <form
@@ -256,9 +255,7 @@ export const PopupApp: React.FC = () => {
             saveSettings();
           }}
         >
-          <label style={{ fontSize: 12, color: 'var(--c-font-clear)', fontWeight: 600 }}>
-            Lichess Username <span style={{ color: 'var(--c-bad)' }}>*</span>
-          </label>
+          <label style={{ fontSize: 12, color: 'var(--c-font-clear)', fontWeight: 600 }}>Lichess username</label>
           <input
             style={inputStyle}
             value={username}
@@ -271,7 +268,7 @@ export const PopupApp: React.FC = () => {
             <div style={{ fontSize: 12, color: 'var(--c-bad-text)', marginBottom: 8 }}>{errorMsg}</div>
           )}
           <button type="submit" style={primaryBtnStyle}>
-            Save Username &amp; Continue
+            Continue
           </button>
         </form>
       </div>
@@ -321,9 +318,9 @@ export const PopupApp: React.FC = () => {
             href={updateInfo.downloadUrl}
             target="_blank"
             rel="noopener noreferrer"
-            style={{ color: 'var(--c-good-text)', fontWeight: 600, textDecoration: 'none' }}
+            style={{ color: 'var(--c-good-text)', fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4 }}
           >
-            Install →
+            <IconDownload size={13} /> Install
           </a>
         </div>
       )}
@@ -336,21 +333,16 @@ export const PopupApp: React.FC = () => {
           ...primaryBtnStyle,
           background: 'var(--c-secondary)',
           marginBottom: 10,
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 6,
         }}
       >
-        {!busyLatest && <IconStar size={14} />}
-        {busyLatest ? 'Finding Latest Game...' : 'Review My Latest Game'}
+        {busyLatest ? 'Finding game…' : 'Review latest game'}
       </button>
 
       {errorMsg && (
         <div style={{ fontSize: 12, color: 'var(--c-bad-text)', marginBottom: 8 }}>{errorMsg}</div>
       )}
 
-      <label style={{ fontSize: 12, color: 'var(--c-font-clear)' }}>Or Paste Any Finished Lichess Game URL / ID</label>
+      <label style={{ fontSize: 12, color: 'var(--c-font-clear)' }}>Game URL or ID</label>
       <div style={{ display: 'flex', gap: 6, marginTop: 4, marginBottom: 12 }}>
         <input
           style={{ ...inputStyle, marginTop: 0, marginBottom: 0 }}
@@ -370,9 +362,7 @@ export const PopupApp: React.FC = () => {
         </button>
       </div>
 
-      <label style={{ fontSize: 12, color: 'var(--c-font-clear)' }}>
-        Lichess Username <span style={{ color: 'var(--c-bad)' }}>*</span>
-      </label>
+      <label style={{ fontSize: 12, color: 'var(--c-font-clear)' }}>Lichess username</label>
       <input
         style={inputStyle}
         value={username}
@@ -381,20 +371,20 @@ export const PopupApp: React.FC = () => {
         required
       />
 
-      <label style={{ fontSize: 12, color: 'var(--c-font-clear)' }}>Coach &amp; Grading Mode</label>
+      <label style={{ fontSize: 12, color: 'var(--c-font-clear)' }}>Grading</label>
       <select
         style={inputStyle}
         value={mode}
         onChange={(e) => setMode(e.target.value as ReviewMode)}
       >
-        <option value="classic">Classic (strict engine grading)</option>
-        <option value="elo-auto">Reasonable for Elo — Auto-Adapt</option>
-        <option value="elo-manual">Reasonable for Elo — Manual Elo</option>
+        <option value="classic">Classic (strict)</option>
+        <option value="elo-auto">Adapt to my rating</option>
+        <option value="elo-manual">Set rating manually</option>
       </select>
 
       {mode === 'elo-manual' && (
         <>
-          <label style={{ fontSize: 12, color: 'var(--c-font-clear)' }}>Target Elo: {manualElo}</label>
+          <label style={{ fontSize: 12, color: 'var(--c-font-clear)' }}>Rating: {manualElo}</label>
           <input
             type="range"
             min={100}
@@ -407,14 +397,14 @@ export const PopupApp: React.FC = () => {
         </>
       )}
 
-      <label style={{ fontSize: 12, color: 'var(--c-font-clear)' }}>Coach Explanation Style</label>
+      <label style={{ fontSize: 12, color: 'var(--c-font-clear)' }}>Explanations</label>
       <select
         style={inputStyle}
         value={explanationStyle}
         onChange={(e) => setExplanationStyle(e.target.value as ExplanationStyle)}
       >
-        <option value="detailed">Detailed (In-Depth Coach)</option>
-        <option value="simple">Simple (Short Beginner-Friendly)</option>
+        <option value="detailed">Detailed</option>
+        <option value="simple">Simple</option>
       </select>
 
       <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 8 }}>
@@ -429,7 +419,7 @@ export const PopupApp: React.FC = () => {
             }
           }}
         />
-        Enable Game Review plugin (built-in)
+        Game review
       </label>
 
       <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 10 }}>
@@ -438,7 +428,7 @@ export const PopupApp: React.FC = () => {
           checked={autoOpen}
           onChange={(e) => setAutoOpen(e.target.checked)}
         />
-        Auto-open Game Review when a game finishes
+        Open review after each game
       </label>
 
       <button
@@ -448,38 +438,38 @@ export const PopupApp: React.FC = () => {
           chrome.tabs.create({ url });
         }}
         style={{
-          ...primaryBtnStyle,
+          ...metalBtnStyle,
           marginBottom: 8,
         }}
       >
-        Open Outpost Manager
+        Outpost manager
       </button>
 
       <details style={{ marginBottom: 10, fontSize: 12, color: 'var(--c-font-dim)' }}>
-        <summary style={{ cursor: 'pointer' }}>Optional: Lichess API Token</summary>
+        <summary style={{ cursor: 'pointer' }}>API token (optional)</summary>
         <input
           style={{ ...inputStyle, marginTop: 6, marginBottom: 0 }}
           type="password"
           value={token}
           onChange={(e) => setToken(e.target.value)}
-          placeholder="lip_... (optional, for private games)"
+          placeholder="lip_… for private games"
         />
       </details>
 
       <button onClick={() => saveSettings()} style={metalBtnStyle}>
         {savedNotice ? (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <IconCheck size={14} /> Settings Saved
+            <IconCheck size={14} /> Saved
           </span>
         ) : (
-          'Save Settings'
+          'Save'
         )}
       </button>
 
       {recent.length > 0 && (
         <div style={{ marginTop: 14 }}>
           <div style={{ fontSize: 11.5, color: 'var(--c-font-dim)', textTransform: 'uppercase', letterSpacing: '0.4px', marginBottom: 6 }}>
-            Recent Reviews
+            Recent reviews
           </div>
           <div style={{ background: 'var(--c-bg-box)', borderRadius: 3, border: '1px solid var(--c-border)', boxShadow: 'var(--box-shadow)', overflow: 'hidden' }}>
             {recent.map((r, idx) => (

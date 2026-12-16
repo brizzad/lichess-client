@@ -3,6 +3,8 @@ import {
   DEFAULT_AVATAR_SERVICE_URL,
   LCC_BADGE_CATALOG,
   extractLichessGameId,
+  mountGameReviewButton,
+  removeGameReviewButton,
   isSafeAvatarServiceUrl,
   normalizeAvatarUsername,
   sanitizeLccBadges,
@@ -72,67 +74,24 @@ let gameReviewPluginEnabled = true;
 
 function injectButtonIfReady(): void {
   if (!gameReviewPluginEnabled) {
-    document.getElementById(BUTTON_ID)?.remove();
+    removeGameReviewButton(document, BUTTON_ID);
     return;
   }
 
   if (window.location.href !== lastUrl) {
     lastUrl = window.location.href;
-    document.getElementById(BUTTON_ID)?.remove();
+    removeGameReviewButton(document, BUTTON_ID);
   }
 
   const gameId = extractLichessGameId(window.location.href);
   if (!gameId || !isFinishedOrPastGameInDom()) {
-    document.getElementById(BUTTON_ID)?.remove();
+    removeGameReviewButton(document, BUTTON_ID);
     return;
   }
 
-  const followUp = document.querySelector<HTMLElement>('.follow-up');
-  const existing = document.getElementById(BUTTON_ID);
-  if (existing) {
-    if (followUp && existing.parentElement !== followUp) {
-      existing.remove();
-    } else {
-      return;
-    }
-  }
-
-  const btn = document.createElement('button');
-  btn.id = BUTTON_ID;
-  btn.type = 'button';
-  btn.title = 'Open Game Review (with Clock & Elo-Reasonable Coach)';
-  btn.addEventListener('click', (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
+  mountGameReviewButton(document, BUTTON_ID, () => {
     chrome.runtime.sendMessage({ type: 'OPEN_REVIEW', gameId });
   });
-
-  if (followUp) {
-    btn.className = 'fbt';
-    btn.textContent = 'Game Review';
-    followUp.appendChild(btn);
-  } else {
-    btn.className = 'button';
-    btn.textContent = 'Game Review';
-    btn.style.cssText =
-      'position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:8px 14px;' +
-      'border:1px solid var(--c-border, #403d39);border-radius:3px;' +
-      'background:var(--c-bg-box, #262421);color:var(--c-font-clear, #d8d4ce);' +
-      'font-weight:600;cursor:pointer;font-size:12.5px;letter-spacing:0.03em;' +
-      'text-transform:uppercase;box-shadow:0 2px 8px rgba(0,0,0,0.35);' +
-      'font-family:"Noto Sans",system-ui,-apple-system,sans-serif;transition:background 120ms,color 120ms;';
-    btn.addEventListener('mouseenter', () => {
-      btn.style.background = 'var(--c-primary, #3692e7)';
-      btn.style.color = '#fff';
-      btn.style.borderColor = 'var(--c-primary, #3692e7)';
-    });
-    btn.addEventListener('mouseleave', () => {
-      btn.style.background = 'var(--c-bg-box, #262421)';
-      btn.style.color = 'var(--c-font-clear, #d8d4ce)';
-      btn.style.borderColor = 'var(--c-border, #403d39)';
-    });
-    document.body.appendChild(btn);
-  }
 
   // Auto-open only for games that just finished (never surprise-open when browsing old games)
   const isJustFinished = Boolean(document.querySelector('.result-wrap, .follow-up'));

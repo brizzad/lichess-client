@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { initVoiceOverlay } from './voiceOverlay';
 import { initSpotifyWidget } from './spotifyWidget';
 import { initLichessBgReporter } from './lichessBgReporter';
+import { mountGameReviewButton, removeGameReviewButton } from '@lichessreview/review-core';
 
 initLichessBgReporter();
 
@@ -246,68 +247,22 @@ function injectButtonIfReady(): void {
   if (!document.body) return;
 
   if (!gameReviewEnabled) {
-    document.getElementById(BUTTON_ID)?.remove();
+    removeGameReviewButton(document, BUTTON_ID);
     return;
   }
 
   if (window.location.href !== lastUrl) {
     lastUrl = window.location.href;
-    document.getElementById(BUTTON_ID)?.remove();
+    removeGameReviewButton(document, BUTTON_ID);
   }
 
   const gameId = extractGameId(window.location.href);
   if (!gameId || !isFinishedOrPastGameInDom()) {
-    document.getElementById(BUTTON_ID)?.remove();
+    removeGameReviewButton(document, BUTTON_ID);
     return;
   }
 
-  const followUp = document.querySelector<HTMLElement>('.follow-up');
-  const existing = document.getElementById(BUTTON_ID);
-  if (existing) {
-    // If Lichess just rendered .follow-up while our fallback button was mounted, move it inline into .follow-up
-    if (followUp && existing.parentElement !== followUp) {
-      existing.remove();
-    } else {
-      return;
-    }
-  }
-
-  const btn = document.createElement('button');
-  btn.id = BUTTON_ID;
-  btn.type = 'button';
-  btn.title = 'Open built-in Game Review plugin for this finished game';
-  btn.addEventListener('click', (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    ipcRenderer.send('open-review', gameId);
-  });
-
-  if (followUp) {
-    btn.className = 'fbt';
-    btn.textContent = 'Game Review';
-    followUp.appendChild(btn);
-  } else {
-    btn.className = 'button';
-    btn.textContent = 'Game Review';
-    btn.style.cssText =
-      'position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:8px 14px;' +
-      'border:1px solid var(--c-border, #404040);border-radius:3px;' +
-      'background:var(--c-bg-popup, #2a2825);color:var(--c-font-clear, #cccccc);' +
-      'font-weight:600;cursor:pointer;font-size:12.5px;letter-spacing:0.03em;' +
-      'text-transform:uppercase;box-shadow:0 14px 28px rgba(0,0,0,.25),0 10px 10px rgba(0,0,0,.22);' +
-      'font-family:"Noto Sans",system-ui,-apple-system,sans-serif;transition:background 120ms,color 120ms;';
-    btn.addEventListener('mouseenter', () => {
-      btn.style.background = 'var(--c-primary, #3692e7)';
-      btn.style.color = '#fff';
-      btn.style.borderColor = 'var(--c-primary, #3692e7)';
-    });
-    btn.addEventListener('mouseleave', () => {
-      btn.style.background = 'var(--c-bg-popup, #2a2825)';
-      btn.style.color = 'var(--c-font-clear, #cccccc)';
-      btn.style.borderColor = 'var(--c-border, #404040)';
-    });
-    document.body.appendChild(btn);
-  }
+  mountGameReviewButton(document, BUTTON_ID, () => ipcRenderer.send('open-review', gameId));
 }
 
 function injectDasherClientButton(): void {

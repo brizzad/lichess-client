@@ -5,6 +5,7 @@ import {
   type LichessGame,
   type ProfileFilterMode,
 } from '@lichessreview/review-core';
+import { IconLightbulb } from '../components/Icons';
 
 interface Props {
   username: string;
@@ -107,7 +108,8 @@ export const AdvancedInsightsPanel: React.FC<Props> = ({
         <div className="insights-takeaways">
           {insights.headlineTakeaways.map((tip, i) => (
             <div key={i} className="insights-takeaway-item">
-              ★ {tip}
+              <IconLightbulb size={12} style={{ color: 'var(--c-brag-text)', marginRight: 4 }} />
+              {tip}
             </div>
           ))}
         </div>
@@ -187,7 +189,9 @@ export const AdvancedInsightsPanel: React.FC<Props> = ({
         <div className="insights-card">
           <div className="insights-card-head">White vs. Black</div>
           <div className="insights-color-row">
-            <span>♔ White ({insights.asWhite.games})</span>
+            <span>
+              <span className="swatch white" /> White ({insights.asWhite.games})
+            </span>
             <strong>
               {insights.asWhite.winPct}% W
               {insights.asWhite.avgAccuracy !== null ? ` · ${insights.asWhite.avgAccuracy}%` : ''}
@@ -218,7 +222,9 @@ export const AdvancedInsightsPanel: React.FC<Props> = ({
             )}
           </div>
           <div className="insights-color-row" style={{ marginTop: 8 }}>
-            <span>♚ Black ({insights.asBlack.games})</span>
+            <span>
+              <span className="swatch black" /> Black ({insights.asBlack.games})
+            </span>
             <strong>
               {insights.asBlack.winPct}% W
               {insights.asBlack.avgAccuracy !== null ? ` · ${insights.asBlack.avgAccuracy}%` : ''}

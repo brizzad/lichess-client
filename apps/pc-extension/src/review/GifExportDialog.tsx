@@ -9,6 +9,7 @@ import {
   type MoveClassification,
 } from '@lichessreview/review-core';
 import type { TFunction } from '../i18n/useI18n';
+import { IconDownload, IconFilm } from '../components/Icons';
 import { canShareFiles, deliverFile, isAndroidApp, renderGameGif } from './gameGifRenderer';
 
 interface Props {
@@ -92,7 +93,9 @@ export const GifExportDialog: React.FC<Props> = ({ report, orientation, classCol
   return (
     <div className="op-modal-backdrop" role="dialog" aria-modal="true" aria-label={t('gif.title')} onClick={() => progress === null && onClose()}>
       <div className="op-modal li-panel" onClick={(e) => e.stopPropagation()}>
-        <h2 className="op-modal-title">{t('gif.title')}</h2>
+        <h2 className="op-modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <IconFilm size={18} /> {t('gif.title')}
+        </h2>
         <p className="op-modal-help">{t('gif.help')}</p>
 
         <div className="op-field">
@@ -150,7 +153,7 @@ export const GifExportDialog: React.FC<Props> = ({ report, orientation, classCol
             <>
               {!android && (
                 <button type="button" className="li-btn" onClick={() => void deliverFile(result.blob, fileName, 'download')}>
-                  {t('gif.download')}
+                  <IconDownload size={13} /> {t('gif.download')}
                 </button>
               )}
               {shareable && (

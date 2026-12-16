@@ -768,7 +768,7 @@ Outpost.data.onChange((key, value) => {
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;">
         <h1>${safeHtmlName}</h1>
-        <button onclick="window.lichessReviewDesktop?.backToLichess?.()">← Back to Lichess</button>
+        <button onclick="window.lichessReviewDesktop?.backToLichess?.()">Back to Lichess</button>
       </div>
       <p>${safeHtmlDesc}</p>
       <p style="font-size:13px;color:#999;">Edit this plugin's files via <strong>Plugins → Open Folder</strong> to build your custom UI.</p>

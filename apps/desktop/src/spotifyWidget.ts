@@ -57,6 +57,7 @@ button.main:hover { background: #22d160; }
   border-radius: 999px; box-shadow: 0 6px 14px rgba(0,0,0,.2), 0 4px 6px rgba(0,0,0,.18); }
 .pill .art { width: 24px; height: 24px; border-radius: 50%; }
 svg { width: 14px; height: 14px; fill: currentColor; }
+svg.line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 `;
 
 const ICONS: Record<string, string> = {
@@ -64,8 +65,8 @@ const ICONS: Record<string, string> = {
   pause: '<svg viewBox="0 0 16 16"><path d="M4 2h3v12H4zM9 2h3v12H9z"/></svg>',
   next: '<svg viewBox="0 0 16 16"><path d="M3 2.5v11l7-5.5zM11 2h2v12h-2z"/></svg>',
   previous: '<svg viewBox="0 0 16 16"><path d="M13 2.5v11L6 8zM3 2h2v12H3z"/></svg>',
-  collapse: '<svg viewBox="0 0 16 16"><path d="M3 9h10v2H3z"/></svg>',
-  expand: '<svg viewBox="0 0 16 16"><path d="M3 5h10v2H3zM3 9h10v2H3z"/></svg>',
+  collapse: '<svg class="line" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
+  expand: '<svg class="line" viewBox="0 0 24 24"><path d="M18 15l-6-6-6 6"/></svg>',
 };
 
 let shadow: ShadowRoot | null = null;

@@ -718,7 +718,7 @@ export function buildPersonalTrainingPlan(params: {
     id: 'lichess-study',
     title: lichessStudy.title,
     reason: 'Supplement your local training with Lichess’s free interactive practice modules.',
-    ctaLabel: 'Open on Lichess ↗',
+    ctaLabel: 'Open on Lichess',
     target: { kind: 'external', url: lichessStudy.url },
   });
 

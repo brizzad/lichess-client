@@ -31,3 +31,4 @@ export * from './i18n.js';
 export * from './gameGif.js';
 export * from './spotify.js';
 export * from './pluginHost.js';
+export * from './gameReviewButton.js';

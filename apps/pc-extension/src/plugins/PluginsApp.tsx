@@ -56,8 +56,22 @@ import {
   type ReviewMode,
   type StaffProfile,
 } from '@lichessreview/review-core';
-import { IconCheck, IconCopy, IconKnight, IconRefresh, IconSliders, IconStar } from '../components/Icons';
+import {
+  IconArrowLeft,
+  IconCheck,
+  IconCopy,
+  IconDownload,
+  IconHeart,
+  IconKnight,
+  IconRefresh,
+  IconSearch,
+  IconSliders,
+  IconStar,
+  IconUpload,
+  IconX,
+} from '../components/Icons';
 import { ThemeBrowser, type ThemeViewMode } from './ThemeBrowser';
+import { Fold } from './Fold';
 import VoiceChatSettings from './VoiceChatSettings';
 import SpotifySettings from './SpotifySettings';
 import { ProfilePictureSection } from './ProfilePictureSection';
@@ -224,7 +238,7 @@ function readInitialSection(): ActiveSection {
   const t = params.get('tab');
   if (params.get('install')) return 'plugins';
   if (s === 'settings' || t === 'settings') return 'settings';
-  if (s === 'themes' || t === 'themes' || t === 'theme-studio') return 'themes';
+  if (s === 'themes' || t === 'themes' || t === 'theme-studio' || t === 'theme-browser') return 'themes';
   return 'plugins';
 }
 
@@ -523,10 +537,13 @@ export const PluginsApp: React.FC = () => {
   };
 
   useEffect(() => {
-    if (activeSection === 'plugins' && activeTab === 'directory' && !registry) {
+    const wantsRegistry =
+      (activeSection === 'plugins' && activeTab === 'directory') || (activeSection === 'themes' && themeTab === 'browser');
+    if (wantsRegistry && !registry && !loadingRegistry) {
       void loadRegistry(true);
     }
-  }, [activeSection, activeTab, registry]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSection, activeTab, themeTab, registry]);
 
   // Download and like counts for the directory.
   useEffect(() => {
@@ -558,7 +575,11 @@ export const PluginsApp: React.FC = () => {
       .catch(() => {});
   }, [communityBridge, lccAccount]);
 
-  const creators = useMemo(() => buildCreatorProfiles(registry?.plugins ?? [], stats), [registry, stats]);
+  const directoryEntries = useMemo(
+    () => (registry?.plugins ?? []).filter((e) => e.manifest.category !== 'theme'),
+    [registry]
+  );
+  const creators = useMemo(() => buildCreatorProfiles(directoryEntries, stats), [directoryEntries, stats]);
 
   // Profile pictures and badges for creators with a Lichess username.
   useEffect(() => {
@@ -606,6 +627,13 @@ export const PluginsApp: React.FC = () => {
   };
 
   const installedIds = useMemo(() => new Set(plugins.map((p) => p.manifest.id)), [plugins]);
+  // Theme-category plugins live under Themes, not in the plugin lists.
+  const regularPlugins = useMemo(() => plugins.filter((p) => p.manifest.category !== 'theme'), [plugins]);
+  const themePlugins = useMemo(() => plugins.filter((p) => p.manifest.category === 'theme'), [plugins]);
+  const themeRegistryEntries = useMemo(
+    () => (registry?.plugins ?? []).filter((e) => e.manifest.category === 'theme'),
+    [registry]
+  );
 
   const handleToggle = async (plugin: InstalledPlugin, nextEnabled: boolean) => {
     if (nextEnabled && plugin.revoked) {
@@ -839,7 +867,7 @@ export const PluginsApp: React.FC = () => {
   };
 
   const filteredBrowserPlugins = useMemo(() => {
-    const list = sortDirectoryEntries(registry?.plugins ?? [], stats, dirSort);
+    const list = sortDirectoryEntries(directoryEntries, stats, dirSort);
     const q = browserSearch.trim().toLowerCase();
     return list.filter((entry) => {
       if (creatorFilter && creatorOf(entry).key !== creatorFilter) return false;
@@ -853,7 +881,7 @@ export const PluginsApp: React.FC = () => {
         m.id.toLowerCase().includes(q)
       );
     });
-  }, [registry, browserSearch, browserCategory, stats, dirSort, creatorFilter]);
+  }, [directoryEntries, browserSearch, browserCategory, stats, dirSort, creatorFilter]);
 
   /** Browser extension / Android install: download, verify every file against its moderation hash, store. */
   const installRegistryEntryWeb = async (entry: PluginRegistryEntry) => {
@@ -1303,15 +1331,41 @@ export const PluginsApp: React.FC = () => {
     }
   };
 
+  const openExternalLink = (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+    if (bridge) {
+      e.preventDefault();
+      void bridge.openExternal(url);
+    }
+  };
+
+  const goPlugins = (tab: ActiveTab) => {
+    setActiveSection('plugins');
+    setActiveTab(tab);
+  };
+
+  const sliderSwitch = (checked: boolean, onChange: (next: boolean) => void, disabled = false, title?: string) => (
+    <label className="pl-switch" title={title}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <span className="pl-switch-track">
+        <span className="pl-switch-thumb" />
+      </span>
+    </label>
+  );
+
   return (
     <div>
+      <input
+        ref={pluginFileImportRef}
+        type="file"
+        accept=".lcc,.json,application/json,*/*"
+        style={{ display: 'none' }}
+        onChange={handleImportPluginFileWeb}
+      />
       <header className="pl-header">
         <div className="pl-header-left">
           <span className="pl-brand">
             <IconKnight size={24} />
-            <span>
-              outpost
-            </span>
+            <span>outpost</span>
           </span>
           {desktop?.backToLichess && (
             <button
@@ -1320,90 +1374,36 @@ export const PluginsApp: React.FC = () => {
               onClick={() => desktop.backToLichess?.()}
               title="Return to Lichess (Alt+B)"
             >
-              ← Lichess
+              <IconArrowLeft size={13} /> Lichess
             </button>
           )}
         </div>
 
         <div className="pl-header-right">
-          {isDesktop && (
-            lccAccount ? (
+          {isDesktop &&
+            (lccAccount ? (
               <span
-                className="pl-badge pl-badge-builtin"
-                title={`Verified via Lichess (${lccAccount.url}) — click Settings to change profile picture`}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                className="pl-account"
+                title={`Signed in via Lichess (${lccAccount.url})`}
               >
                 {(lccAccount.avatarUrl || lccAccount.avatarDataUrl) && (
                   <img
                     src={lccAccount.avatarUrl || lccAccount.avatarDataUrl}
                     alt=""
+                    className="pl-account-avatar"
                     onClick={() => setActiveSection('settings')}
-                    style={{
-                      width: 18,
-                      height: 18,
-                      borderRadius: '50%',
-                      objectFit: 'cover',
-                      cursor: 'pointer',
-                      border: '1px solid var(--c-border)',
-                    }}
                   />
                 )}
-                @{lccAccount.username}
-                <button
-                  type="button"
-                  onClick={handleSignOutLcc}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: 'inherit',
-                    cursor: 'pointer',
-                    marginLeft: 4,
-                    fontSize: 10.5,
-                    textDecoration: 'underline',
-                    padding: 0,
-                  }}
-                >
+                <span>{lccAccount.username}</span>
+                <button type="button" className="pl-link-btn pl-account-out" onClick={handleSignOutLcc}>
                   Sign out
                 </button>
               </span>
             ) : (
-              <button
-                type="button"
-                className="pl-btn"
-                disabled={signingInLcc}
-                onClick={handleSignInLcc}
-              >
-                {signingInLcc ? 'Connecting...' : 'Sign in with Lichess'}
+              <button type="button" className="pl-btn" disabled={signingInLcc} onClick={handleSignInLcc}>
+                {signingInLcc ? 'Connecting…' : 'Sign in with Lichess'}
               </button>
-            )
-          )}
-
-          <input
-            ref={pluginFileImportRef}
-            type="file"
-            accept=".lcc,.json,application/json,*/*"
-            style={{ display: 'none' }}
-            onChange={handleImportPluginFileWeb}
-          />
-          <button
-            type="button"
-            className="pl-btn pl-btn-primary"
-            onClick={handleImportLcc}
-            disabled={busyId === '__lcc__'}
-            title="Import plugin from file (.lcc or manifest.json)"
-          >
-            + Import Plugin
-          </button>
-          {isDesktop && (
-            <button
-              type="button"
-              className="pl-btn"
-              onClick={handleInstallFolder}
-              disabled={busyId === '__folder__'}
-            >
-              Install Folder
-            </button>
-          )}
+            ))}
         </div>
       </header>
 
@@ -1412,64 +1412,32 @@ export const PluginsApp: React.FC = () => {
           <button
             type="button"
             className={`pl-subnav-item ${activeSection === 'plugins' && activeTab === 'installed' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveSection('plugins');
-              setActiveTab('installed');
-            }}
+            onClick={() => goPlugins('installed')}
           >
             <span>Installed Plugins</span>
-            <span className="pl-subnav-count">{plugins.length}</span>
+            <span className="pl-subnav-count">{regularPlugins.length}</span>
           </button>
           <button
             type="button"
             className={`pl-subnav-item ${activeSection === 'plugins' && activeTab === 'directory' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveSection('plugins');
-              setActiveTab('directory');
-            }}
+            onClick={() => goPlugins('directory')}
           >
             <span>Plugin Browser</span>
           </button>
           <button
             type="button"
             className={`pl-subnav-item ${activeSection === 'plugins' && activeTab === 'submit' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveSection('plugins');
-              setActiveTab('submit');
-            }}
+            onClick={() => goPlugins('submit')}
           >
             <span>Create / Submit</span>
           </button>
           <div className="pl-subnav-sep" />
           <button
             type="button"
-            className={`pl-subnav-item ${activeSection === 'themes' && themeTab === 'manager' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveSection('themes');
-              setThemeTab('manager');
-            }}
+            className={`pl-subnav-item ${activeSection === 'themes' ? 'active' : ''}`}
+            onClick={() => setActiveSection('themes')}
           >
-            <span>Theme Manager</span>
-          </button>
-          <button
-            type="button"
-            className={`pl-subnav-item ${activeSection === 'themes' && themeTab === 'browser' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveSection('themes');
-              setThemeTab('browser');
-            }}
-          >
-            <span>Theme Browser</span>
-          </button>
-          <button
-            type="button"
-            className={`pl-subnav-item ${activeSection === 'themes' && themeTab === 'studio' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveSection('themes');
-              setThemeTab('studio');
-            }}
-          >
-            <span>Theme Studio</span>
+            <span>Themes</span>
           </button>
           <div className="pl-subnav-sep" />
           <button
@@ -1508,10 +1476,12 @@ export const PluginsApp: React.FC = () => {
                 <span>{banner.text}</span>
                 <button
                   type="button"
-                  className="pl-btn pl-btn-subtle"
+                  className="pl-btn pl-btn-subtle pl-btn-icon"
                   onClick={() => setBanner(null)}
+                  title="Dismiss"
+                  aria-label="Dismiss"
                 >
-                  Dismiss
+                  <IconX size={13} />
                 </button>
               </div>
             </div>
@@ -1538,27 +1508,40 @@ export const PluginsApp: React.FC = () => {
           {activeSection === 'plugins' && activeTab === 'installed' && (
             <div>
               <div className="pl-box-top">
-                <div>
-                  <h1 className="pl-box-title">Installed Plugins</h1>
-                  <p className="pl-box-subtitle">
-                    Built-in and locally imported plugins. Toggle Game Review or any community plugin on or off anytime.
-                  </p>
+                <h1 className="pl-box-title">Installed Plugins</h1>
+                <div className="pl-box-actions">
+                  <button
+                    type="button"
+                    className="pl-btn"
+                    onClick={handleImportLcc}
+                    disabled={busyId === '__lcc__'}
+                    title="Import a .lcc plugin file or manifest.json"
+                  >
+                    <IconUpload size={13} /> Import
+                  </button>
+                  {isDesktop && (
+                    <button
+                      type="button"
+                      className="pl-btn"
+                      onClick={handleInstallFolder}
+                      disabled={busyId === '__folder__'}
+                      title="Install an unpacked plugin folder"
+                    >
+                      Install folder
+                    </button>
+                  )}
                 </div>
               </div>
 
               <div className="pl-list">
-                {plugins.map((plugin) => {
+                {regularPlugins.map((plugin) => {
                   const { manifest } = plugin;
                   const isBusy = busyId === manifest.id;
                   const canOpen =
-                    plugin.enabled &&
-                    (manifest.id === GAME_REVIEW_PLUGIN_ID || Boolean(manifest.entry?.page));
+                    plugin.enabled && (manifest.id === GAME_REVIEW_PLUGIN_ID || Boolean(manifest.entry?.page));
 
                   return (
-                    <article
-                      key={manifest.id}
-                      className={`pl-row ${plugin.enabled ? '' : 'disabled'}`}
-                    >
+                    <article key={manifest.id} className={`pl-row ${plugin.enabled ? '' : 'disabled'}`}>
                       <div className="pl-row-head">
                         <div>
                           <h3 className="pl-row-title">
@@ -1567,236 +1550,234 @@ export const PluginsApp: React.FC = () => {
                             )}
                             {manifest.name}
                           </h3>
-                          <div className="pl-row-meta">
-                            v{manifest.version} · by {manifest.author} · <code>{manifest.id}</code>
+                          <div className="pl-row-meta" title={manifest.id}>
+                            {plugin.builtin ? 'Built-in' : `by ${manifest.author}`} · v{manifest.version}
+                            {!plugin.builtin && ` · ${manifest.category}`}
                           </div>
                         </div>
-
-                        <label className="pl-switch" title={plugin.enabled ? 'Disable plugin' : 'Enable plugin'}>
-                          <input
-                            type="checkbox"
-                            checked={plugin.enabled}
-                            disabled={isBusy || Boolean(plugin.revoked)}
-                            onChange={(e) => handleToggle(plugin, e.target.checked)}
-                          />
-                          <span className="pl-switch-track">
-                            <span className="pl-switch-thumb" />
-                          </span>
-                        </label>
+                        {sliderSwitch(
+                          plugin.enabled,
+                          (next) => void handleToggle(plugin, next),
+                          isBusy || Boolean(plugin.revoked),
+                          plugin.enabled ? 'Disable plugin' : 'Enable plugin'
+                        )}
                       </div>
 
                       <p className="pl-row-desc">{manifest.description}</p>
                       {plugin.revoked && (
                         <p className="pl-row-desc pl-revoked-note">
-                          This plugin was removed from the directory by Outpost moderation and has been turned
-                          off: {plugin.revoked.reason}
+                          Removed by Outpost moderation ({plugin.revoked.caseId}): {plugin.revoked.reason}
                         </p>
                       )}
 
-                      <div className="pl-chips">
-                        {plugin.revoked && (
-                          <span className="pl-badge pl-badge-danger" title={plugin.revoked.reason}>
-                            Removed by moderation · {plugin.revoked.caseId}
-                          </span>
-                        )}
-                        {plugin.builtin && <span className="pl-badge pl-badge-builtin">Built-in</span>}
-                        <span className="pl-badge">{manifest.category}</span>
-                        {plugin.source === 'registry' && <span className="pl-badge pl-badge-safe">Reviewed</span>}
-                        {plugin.source === 'local' && (
-                          <span className="pl-badge" title="Installed from a file or folder, so it was not reviewed. Its scripts never run during live games.">
-                            Not reviewed
-                          </span>
-                        )}
-                        {!plugin.builtin && manifest.entry?.script && !plugin.liveGameAllowed && (
-                          <span className="pl-badge" title="Fair-play protection: this plugin's script starts after the game ends.">
-                            Paused during live games
-                          </span>
-                        )}
-                        {manifest.permissions.map((perm) => (
-                          <span
-                            key={perm}
-                            className={`pl-badge ${PLUGIN_PERMISSION_META[perm]?.elevated ? 'pl-badge-warn' : ''}`}
-                            title={PLUGIN_PERMISSION_META[perm]?.description}
-                          >
-                            {perm}
-                          </span>
-                        ))}
-                        {manifest.hosts && manifest.hosts.length > 0 && (
-                          <span className="pl-badge pl-badge-warn" title="Outpost.net can only reach these servers.">
-                            Talks to: {manifest.hosts.join(', ')}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="pl-row-actions">
-                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                          {canOpen && (
-                            <button
-                              type="button"
-                              className="pl-btn pl-btn-primary"
-                              onClick={() => {
-                                if (manifest.id === GAME_REVIEW_PLUGIN_ID) {
-                                  if (desktop?.openReview) {
-                                    desktop.openReview();
-                                  } else {
-                                    window.location.href = 'review.html';
-                                  }
-                                } else {
-                                  bridge?.openPluginPage(manifest.id);
-                                }
-                              }}
+                      {!plugin.builtin && (
+                        <div className="pl-chips">
+                          {plugin.source === 'registry' && <span className="pl-badge pl-badge-safe">Reviewed</span>}
+                          {plugin.source === 'local' && (
+                            <span
+                              className="pl-badge"
+                              title="Installed from a file or folder, so it was not reviewed. Its scripts never run during live games."
                             >
-                              Open
-                            </button>
+                              Not reviewed
+                            </span>
                           )}
-                          {manifest.id === SPOTIFY_PLUGIN_ID && (
-                            <button
-                              type="button"
-                              className="pl-btn"
-                              onClick={() => {
-                                setActiveSection('settings');
-                                window.setTimeout(() => document.getElementById('spotify-settings')?.scrollIntoView({ behavior: 'smooth' }), 50);
-                              }}
+                          {manifest.entry?.script && !plugin.liveGameAllowed && (
+                            <span className="pl-badge" title="Fair-play protection: this plugin's script starts after the game ends.">
+                              Paused during live games
+                            </span>
+                          )}
+                          {manifest.permissions.map((perm) => (
+                            <span
+                              key={perm}
+                              className={`pl-badge ${PLUGIN_PERMISSION_META[perm]?.elevated ? 'pl-badge-warn' : ''}`}
+                              title={PLUGIN_PERMISSION_META[perm]?.description}
                             >
-                              Set up
-                            </button>
-                          )}
-                          {!plugin.builtin && isDesktop && (
-                            <>
-                              <button
-                                type="button"
-                                className="pl-btn"
-                                onClick={() => bridge?.openFolder(manifest.id)}
-                              >
-                                Open Folder
-                              </button>
-                              {manifest.entry?.background && plugin.enabled && (
-                                <button
-                                  type="button"
-                                  className="pl-btn"
-                                  title="Open developer tools for this plugin's background script"
-                                  onClick={() => void bridge?.inspectBackground?.(manifest.id)}
-                                >
-                                  Inspect background
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className="pl-btn"
-                                disabled={isBusy}
-                                onClick={() => handleExportLcc(plugin)}
-                                title="Package this plugin into a shareable .lcc file tied to your LCC account"
-                              >
-                                Export .lcc
-                              </button>
-                            </>
+                              {perm}
+                            </span>
+                          ))}
+                          {manifest.hosts && manifest.hosts.length > 0 && (
+                            <span className="pl-badge pl-badge-warn" title="Outpost.net can only reach these servers.">
+                              Talks to: {manifest.hosts.join(', ')}
+                            </span>
                           )}
                         </div>
+                      )}
 
-                        {!plugin.builtin && (
-                          <button
-                            type="button"
-                            className="pl-btn pl-btn-danger"
-                            disabled={isBusy}
-                            onClick={() => handleUninstall(plugin)}
-                          >
-                            Uninstall
-                          </button>
-                        )}
-                      </div>
+                      {(canOpen || manifest.id === SPOTIFY_PLUGIN_ID || !plugin.builtin) && (
+                        <div className="pl-row-actions">
+                          <div className="pl-row-btns">
+                            {canOpen && (
+                              <button
+                                type="button"
+                                className="pl-btn pl-btn-primary"
+                                onClick={() => {
+                                  if (manifest.id === GAME_REVIEW_PLUGIN_ID) {
+                                    if (desktop?.openReview) desktop.openReview();
+                                    else window.location.href = 'review.html';
+                                  } else {
+                                    bridge?.openPluginPage(manifest.id);
+                                  }
+                                }}
+                              >
+                                Open
+                              </button>
+                            )}
+                            {manifest.id === SPOTIFY_PLUGIN_ID && (
+                              <button
+                                type="button"
+                                className="pl-btn"
+                                onClick={() => {
+                                  setActiveSection('settings');
+                                  window.setTimeout(
+                                    () => document.getElementById('spotify-settings')?.scrollIntoView({ behavior: 'smooth' }),
+                                    50
+                                  );
+                                }}
+                              >
+                                Set up
+                              </button>
+                            )}
+                            {!plugin.builtin && isDesktop && (
+                              <>
+                                <button type="button" className="pl-btn pl-btn-subtle" onClick={() => bridge?.openFolder(manifest.id)}>
+                                  Open folder
+                                </button>
+                                {manifest.entry?.background && plugin.enabled && (
+                                  <button
+                                    type="button"
+                                    className="pl-btn pl-btn-subtle"
+                                    title="Open developer tools for this plugin's background script"
+                                    onClick={() => void bridge?.inspectBackground?.(manifest.id)}
+                                  >
+                                    Inspect
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="pl-btn pl-btn-subtle"
+                                  disabled={isBusy}
+                                  onClick={() => handleExportLcc(plugin)}
+                                  title="Save as a shareable .lcc file"
+                                >
+                                  <IconDownload size={12} /> Export
+                                </button>
+                              </>
+                            )}
+                          </div>
+                          {!plugin.builtin && (
+                            <button
+                              type="button"
+                              className="pl-btn pl-btn-danger"
+                              disabled={isBusy}
+                              onClick={() => handleUninstall(plugin)}
+                            >
+                              Uninstall
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </article>
                   );
                 })}
               </div>
+              {themePlugins.length > 0 && (
+                <p className="pl-dir-note pl-box-foot">
+                  {themePlugins.length} theme plugin{themePlugins.length === 1 ? '' : 's'} installed ·{' '}
+                  <button
+                    type="button"
+                    className="pl-link-btn"
+                    onClick={() => {
+                      setActiveSection('themes');
+                      setThemeTab('manager');
+                    }}
+                  >
+                    manage in Themes
+                  </button>
+                </p>
+              )}
             </div>
           )}
 
           {activeSection === 'plugins' && activeTab === 'directory' && (
             <div>
               <div className="pl-box-top">
-                <div>
-                  <h1 className="pl-box-title">Plugin Browser</h1>
-                  <p className="pl-box-subtitle">
-                    Discover and install community-created Outpost plugins.
-                  </p>
-                </div>
+                <h1 className="pl-box-title">Plugin Browser</h1>
+                <button
+                  type="button"
+                  className="pl-btn pl-btn-icon"
+                  onClick={() => void loadRegistry(true)}
+                  disabled={loadingRegistry}
+                  title={loadingRegistry ? 'Loading…' : 'Refresh'}
+                  aria-label="Refresh"
+                >
+                  <IconRefresh size={14} />
+                </button>
+              </div>
+              <div className="pl-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={dirView === 'plugins'}
+                  className={`pl-tab ${dirView === 'plugins' ? 'active' : ''}`}
+                  onClick={() => setDirView('plugins')}
+                >
+                  {tr('dir.plugins')}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={dirView === 'creators'}
+                  className={`pl-tab ${dirView === 'creators' ? 'active' : ''}`}
+                  onClick={() => {
+                    setDirView('creators');
+                    setCreatorFilter(null);
+                  }}
+                >
+                  {tr('dir.creators')}
+                </button>
               </div>
               <div className="pl-box-body">
-                <div className="pl-dir-toolbar">
-                  <input
-                    className="pl-input"
-                    value={browserSearch}
-                    onChange={(e) => setBrowserSearch(e.target.value)}
-                    placeholder="Search plugins"
-                  />
-                  <select
-                    className="pl-input"
-                    value={browserCategory}
-                    onChange={(e) => setBrowserCategory(e.target.value as PluginCategory | 'all')}
-                  >
-                    <option value="all">All categories</option>
-                    {ALLOWED_PLUGIN_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    className="pl-input"
-                    value={dirSort}
-                    onChange={(e) => setDirSort(e.target.value as DirectorySort)}
-                    aria-label={tr('dir.sort')}
-                  >
-                    <option value="featured">{tr('dir.sortFeatured')}</option>
-                    <option value="popular">{tr('dir.sortPopular')}</option>
-                    <option value="liked">{tr('dir.sortLiked')}</option>
-                    <option value="name">{tr('dir.sortName')}</option>
-                  </select>
-                  <div className="pl-segmented" role="tablist">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={dirView === 'plugins'}
-                      className={`pl-seg ${dirView === 'plugins' ? 'active' : ''}`}
-                      onClick={() => setDirView('plugins')}
+                {dirView === 'plugins' && (
+                  <div className="pl-dir-toolbar">
+                    <div className="pl-search">
+                      <IconSearch size={14} />
+                      <input
+                        className="pl-input"
+                        value={browserSearch}
+                        onChange={(e) => setBrowserSearch(e.target.value)}
+                        placeholder="Search plugins"
+                      />
+                    </div>
+                    <select
+                      className="pl-select pl-select-auto"
+                      value={browserCategory}
+                      onChange={(e) => setBrowserCategory(e.target.value as PluginCategory | 'all')}
+                      aria-label="Category"
                     >
-                      {tr('dir.plugins')}
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={dirView === 'creators'}
-                      className={`pl-seg ${dirView === 'creators' ? 'active' : ''}`}
-                      onClick={() => {
-                        setDirView('creators');
-                        setCreatorFilter(null);
-                      }}
+                      <option value="all">All categories</option>
+                      {ALLOWED_PLUGIN_CATEGORIES.filter((c) => c !== 'theme').map((c) => (
+                        <option key={c} value={c}>
+                          {c.charAt(0).toUpperCase() + c.slice(1)}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="pl-select pl-select-auto"
+                      value={dirSort}
+                      onChange={(e) => setDirSort(e.target.value as DirectorySort)}
+                      aria-label={tr('dir.sort')}
                     >
-                      {tr('dir.creators')}
-                    </button>
+                      <option value="featured">{tr('dir.sortFeatured')}</option>
+                      <option value="popular">{tr('dir.sortPopular')}</option>
+                      <option value="liked">{tr('dir.sortLiked')}</option>
+                      <option value="name">{tr('dir.sortName')}</option>
+                    </select>
                   </div>
-                  <button type="button" className="pl-btn" onClick={() => void loadRegistry(true)} disabled={loadingRegistry}>
-                    <IconRefresh size={13} /> {loadingRegistry ? 'Loading…' : 'Refresh'}
-                  </button>
-                  <button type="button" className="pl-btn" onClick={handleImportLcc} disabled={busyId === '__lcc__'}>
-                    + Import File
-                  </button>
-                </div>
+                )}
 
                 <p className="pl-dir-note">
-                  Every plugin here passed moderation: fixed safety rules plus an AI review, and a maintainer check
-                  for anything that runs during live games. Each file is pinned to the reviewed version.{' '}
-                  <a
-                    href={PLUGIN_RULES_URL}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(e) => {
-                      if (bridge) {
-                        e.preventDefault();
-                        void bridge.openExternal(PLUGIN_RULES_URL);
-                      }
-                    }}
-                  >
+                  Every plugin here is reviewed and pinned to the reviewed version.{' '}
+                  <a href={PLUGIN_RULES_URL} target="_blank" rel="noreferrer" onClick={(e) => openExternalLink(e, PLUGIN_RULES_URL)}>
                     Plugin rules
                   </a>
                 </p>
@@ -1821,7 +1802,10 @@ export const PluginsApp: React.FC = () => {
                           <button
                             type="button"
                             className="pl-btn pl-btn-primary"
-                            disabled={busyId === entry.manifest.id || (Boolean(installed) && installed?.manifest.version === entry.manifest.version)}
+                            disabled={
+                              busyId === entry.manifest.id ||
+                              (Boolean(installed) && installed?.manifest.version === entry.manifest.version)
+                            }
                             onClick={() => {
                               setInstallRequest(null);
                               void handleInstallRegistry(entry);
@@ -1836,7 +1820,7 @@ export const PluginsApp: React.FC = () => {
                 })()}
 
                 {dirView === 'creators' && (
-                  <div className="pl-list">
+                  <div className="pl-list pl-list-boxed">
                     {creators.map((c) => {
                       const identity = c.lichessUsername ? creatorIdentities[c.lichessUsername.toLowerCase()] : undefined;
                       return (
@@ -1846,50 +1830,56 @@ export const PluginsApp: React.FC = () => {
                               {identity?.avatarUrl ? (
                                 <img className="pl-creator-avatar" src={identity.avatarUrl} alt="" />
                               ) : (
-                                <span className="pl-creator-avatar pl-creator-initial">{c.displayName.slice(0, 1).toUpperCase()}</span>
+                                <span className="pl-creator-avatar pl-creator-initial">
+                                  {c.displayName.slice(0, 1).toUpperCase()}
+                                </span>
                               )}
                               <div>
                                 <h3 className="pl-row-title">
                                   {c.displayName}
                                   {c.official && <span className="pl-badge pl-badge-safe">{tr('dir.official')}</span>}
-                                  {c.popular && <span className="pl-badge pl-badge-popular">★ {tr('dir.popularCreator')}</span>}
+                                  {c.popular && (
+                                    <span className="pl-badge pl-badge-popular">
+                                      <IconStar size={10} /> {tr('dir.popularCreator')}
+                                    </span>
+                                  )}
                                   {identity?.badges.map((b) => (
                                     <span
                                       key={b}
                                       className="pl-badge"
                                       title={LCC_BADGE_CATALOG[b].description}
-                                      style={{ background: LCC_BADGE_CATALOG[b].bg, color: LCC_BADGE_CATALOG[b].fg, borderColor: LCC_BADGE_CATALOG[b].border }}
+                                      style={{
+                                        background: LCC_BADGE_CATALOG[b].bg,
+                                        color: LCC_BADGE_CATALOG[b].fg,
+                                        borderColor: LCC_BADGE_CATALOG[b].border,
+                                      }}
                                     >
                                       {LCC_BADGE_CATALOG[b].label}
                                     </span>
                                   ))}
                                 </h3>
                                 <div className="pl-row-meta">
-                                  {tr('dir.creatorPlugins', { count: c.pluginIds.length })} · {tr('dir.downloads', { count: formatCount(c.totalDownloads) })} ·{' '}
+                                  {tr('dir.creatorPlugins', { count: c.pluginIds.length })} ·{' '}
+                                  {tr('dir.downloads', { count: formatCount(c.totalDownloads) })} ·{' '}
                                   {tr('dir.likes', { count: formatCount(c.totalLikes) })}
                                 </div>
                               </div>
                             </div>
-                            <div style={{ display: 'flex', gap: 6 }}>
+                            <div className="pl-row-btns">
                               {c.url && (
                                 <a
-                                  className="pl-btn"
+                                  className="pl-btn pl-btn-subtle"
                                   href={c.url}
                                   target="_blank"
                                   rel="noreferrer"
-                                  onClick={(e) => {
-                                    if (bridge) {
-                                      e.preventDefault();
-                                      void bridge.openExternal(c.url!);
-                                    }
-                                  }}
+                                  onClick={(e) => openExternalLink(e, c.url!)}
                                 >
                                   {tr('dir.profile')}
                                 </a>
                               )}
                               <button
                                 type="button"
-                                className="pl-btn pl-btn-primary"
+                                className="pl-btn"
                                 onClick={() => {
                                   setCreatorFilter(c.key);
                                   setDirView('plugins');
@@ -1907,7 +1897,14 @@ export const PluginsApp: React.FC = () => {
 
                 {dirView === 'plugins' && creatorFilter && (
                   <p className="pl-dir-note">
-                    <button type="button" className="pl-link-btn" onClick={() => { setCreatorFilter(null); setDirView('creators'); }}>
+                    <button
+                      type="button"
+                      className="pl-link-btn"
+                      onClick={() => {
+                        setCreatorFilter(null);
+                        setDirView('creators');
+                      }}
+                    >
                       {tr('dir.allCreators')}
                     </button>{' '}
                     · {creators.find((c) => c.key === creatorFilter)?.displayName}
@@ -1915,112 +1912,123 @@ export const PluginsApp: React.FC = () => {
                 )}
 
                 {!registry && loadingRegistry && <p className="pl-dir-note">Loading the directory…</p>}
-                {registry && filteredBrowserPlugins.length === 0 && (
-                  <p className="pl-dir-note">No plugins match your search yet.</p>
+                {registry && dirView === 'plugins' && filteredBrowserPlugins.length === 0 && (
+                  <p className="pl-dir-note">No plugins match your search.</p>
                 )}
 
                 {dirView === 'plugins' && (
-                <div className="pl-list">
-                  {filteredBrowserPlugins.map((entry) => {
-                    const m = entry.manifest;
-                    const installed = plugins.find((p) => p.manifest.id === m.id);
-                    const isBusy = busyId === m.id;
-                    const hasUpdate = Boolean(installed && installed.manifest.version !== m.version);
-                    const reportUrl = `${PLUGIN_REPORT_URL}&plugin-id=${encodeURIComponent(m.id)}`;
-                    const creator = creatorOf(entry);
-                    const creatorProfile = creators.find((c) => c.key === creator.key);
-                    const s = stats[m.id] ?? { downloads: 0, likes: 0 };
-                    const liked = myLikes.has(m.id);
-                    return (
-                      <article key={m.id} className="pl-row">
-                        <div className="pl-row-head">
-                          <div>
-                            <h3 className="pl-row-title">
-                              {entry.featured && <IconStar size={14} style={{ color: 'var(--c-brag)' }} />}
-                              {m.name}
-                            </h3>
-                            <div className="pl-row-meta">
-                              v{m.version} · {tr('dir.by')}{' '}
-                              <button
-                                type="button"
-                                className="pl-link-btn"
-                                onClick={() => {
-                                  setCreatorFilter(creator.key);
-                                  setDirView('plugins');
-                                }}
-                                title={tr('dir.viewCreator', { name: creator.displayName })}
-                              >
-                                {creator.displayName}
-                              </button>
-                              {creatorProfile?.popular && <span className="pl-badge pl-badge-popular">★ {tr('dir.popularCreator')}</span>} · <code>{m.id}</code>
+                  <div className="pl-list pl-list-boxed">
+                    {filteredBrowserPlugins.map((entry) => {
+                      const m = entry.manifest;
+                      const installed = plugins.find((p) => p.manifest.id === m.id);
+                      const isBusy = busyId === m.id;
+                      const hasUpdate = Boolean(installed && installed.manifest.version !== m.version);
+                      const reportUrl = `${PLUGIN_REPORT_URL}&plugin-id=${encodeURIComponent(m.id)}`;
+                      const creator = creatorOf(entry);
+                      const creatorProfile = creators.find((c) => c.key === creator.key);
+                      const s = stats[m.id] ?? { downloads: 0, likes: 0 };
+                      const liked = myLikes.has(m.id);
+                      const reviewed = Boolean(entry.moderation || entry.bundlePath);
+                      return (
+                        <article key={m.id} className="pl-row">
+                          <div className="pl-row-head">
+                            <div>
+                              <h3 className="pl-row-title">
+                                {entry.featured && <IconStar size={14} style={{ color: 'var(--c-brag)' }} />}
+                                {m.name}
+                              </h3>
+                              <div className="pl-row-meta" title={m.id}>
+                                {tr('dir.by')}{' '}
+                                <button
+                                  type="button"
+                                  className="pl-link-btn"
+                                  onClick={() => {
+                                    setCreatorFilter(creator.key);
+                                    setDirView('plugins');
+                                  }}
+                                  title={tr('dir.viewCreator', { name: creator.displayName })}
+                                >
+                                  {creator.displayName}
+                                </button>
+                                {creatorProfile?.popular && (
+                                  <span className="pl-popular" title={tr('dir.popularCreator')}>
+                                    <IconStar size={11} />
+                                  </span>
+                                )}{' '}
+                                · {m.category}
+                                {reviewed && (
+                                  <span
+                                    title={entry.moderation ? `Moderation case ${entry.moderation.caseId}` : 'Made by Outpost'}
+                                  >
+                                    {' '}
+                                    · {entry.moderation ? 'Reviewed' : 'Official'}
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                            <div className="pl-row-stats">
-                              <span title={tr('dir.downloads', { count: s.downloads })}>⬇ {formatCount(s.downloads)}</span>
-                              <button
-                                type="button"
-                                className={`pl-like ${liked ? 'liked' : ''}`}
-                                aria-pressed={liked}
-                                onClick={() => void handleToggleLike(m.id)}
-                                title={communityBridge && lccAccount ? (liked ? tr('dir.liked') : tr('dir.like')) : tr('dir.signInToLike')}
-                              >
-                                {liked ? '♥' : '♡'} {formatCount(s.likes)}
-                              </button>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className={`pl-btn ${installed && !hasUpdate ? '' : 'pl-btn-primary'}`}
-                            disabled={isBusy || (Boolean(installed) && !hasUpdate)}
-                            onClick={() => void handleInstallRegistry(entry)}
-                          >
-                            {isBusy ? 'Installing…' : installed ? (hasUpdate ? 'Update' : 'Installed') : 'Install'}
-                          </button>
-                        </div>
-                        <p className="pl-row-desc">{m.description}</p>
-                        <div className="pl-chips">
-                          <span className="pl-badge">{m.category}</span>
-                          {(entry.moderation || entry.bundlePath) && (
-                            <span
-                              className="pl-badge pl-badge-safe"
-                              title={entry.moderation ? `Moderation case ${entry.moderation.caseId}` : 'Made by Outpost'}
+                            <button
+                              type="button"
+                              className={`pl-btn ${installed && !hasUpdate ? '' : 'pl-btn-primary'}`}
+                              disabled={isBusy || (Boolean(installed) && !hasUpdate)}
+                              onClick={() => void handleInstallRegistry(entry)}
                             >
-                              {entry.moderation ? 'Reviewed' : 'Official'}
-                            </span>
+                              {isBusy ? 'Installing…' : installed ? (hasUpdate ? 'Update' : 'Installed') : 'Install'}
+                            </button>
+                          </div>
+                          <p className="pl-row-desc">{m.description}</p>
+                          {(m.permissions.length > 0) && (
+                            <div className="pl-chips">
+                              {m.permissions.includes('live-game-qol') && (
+                                <span
+                                  className="pl-badge pl-badge-warn"
+                                  title={PLUGIN_PERMISSION_META['live-game-qol'].description}
+                                >
+                                  Runs during live games
+                                </span>
+                              )}
+                              {m.permissions
+                                .filter((perm) => perm !== 'live-game-qol')
+                                .map((perm) => (
+                                  <span key={perm} className="pl-badge" title={PLUGIN_PERMISSION_META[perm]?.description}>
+                                    {perm}
+                                  </span>
+                                ))}
+                            </div>
                           )}
-                          {m.permissions.includes('live-game-qol') && (
-                            <span className="pl-badge pl-badge-warn" title={PLUGIN_PERMISSION_META['live-game-qol'].description}>
-                              Runs during live games
+                          <div className="pl-row-stats">
+                            <span title={tr('dir.downloads', { count: s.downloads })}>
+                              <IconDownload size={12} /> {formatCount(s.downloads)}
                             </span>
-                          )}
-                          {m.permissions
-                            .filter((perm) => perm !== 'live-game-qol')
-                            .map((perm) => (
-                              <span key={perm} className="pl-badge" title={PLUGIN_PERMISSION_META[perm]?.description}>
-                                {perm}
-                              </span>
-                            ))}
-                        </div>
-                        <div className="pl-row-actions">
-                          <span />
-                          <a
-                            className="pl-link-dim"
-                            href={reportUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            onClick={(e) => {
-                              if (bridge) {
-                                e.preventDefault();
-                                void bridge.openExternal(reportUrl);
+                            <button
+                              type="button"
+                              className={`pl-like ${liked ? 'liked' : ''}`}
+                              aria-pressed={liked}
+                              onClick={() => void handleToggleLike(m.id)}
+                              title={
+                                communityBridge && lccAccount
+                                  ? liked
+                                    ? tr('dir.liked')
+                                    : tr('dir.like')
+                                  : tr('dir.signInToLike')
                               }
-                            }}
-                          >
-                            Report this plugin
-                          </a>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
+                            >
+                              <IconHeart size={12} filled={liked} /> {formatCount(s.likes)}
+                            </button>
+                            <span style={{ flex: 1 }} />
+                            <a
+                              className="pl-link-dim"
+                              href={reportUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(e) => openExternalLink(e, reportUrl)}
+                            >
+                              Report
+                            </a>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             </div>
@@ -2029,13 +2037,8 @@ export const PluginsApp: React.FC = () => {
           {activeSection === 'plugins' && activeTab === 'submit' && (
             <div>
               <div className="pl-box-top">
-                <div>
-                  <h1 className="pl-box-title">Create / Submit Plugin</h1>
-                  <p className="pl-box-subtitle">
-                    Build a theme, post-game tool, training utility, or custom page and submit it to the directory.
-                  </p>
-                </div>
-                <div>
+                <h1 className="pl-box-title">Create a plugin</h1>
+                <div className="pl-box-actions">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -2043,56 +2046,52 @@ export const PluginsApp: React.FC = () => {
                     style={{ display: 'none' }}
                     onChange={handleLoadLocalManifest}
                   />
-                  <button
-                    type="button"
-                    className="pl-btn"
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    Load manifest.json
+                  <button type="button" className="pl-btn" onClick={() => fileInputRef.current?.click()}>
+                    <IconUpload size={13} /> Load manifest.json
                   </button>
                 </div>
               </div>
 
               <div className="pl-box-body">
-                <div className="pl-review-note" style={{ marginBottom: 16 }}>
-                  <strong>New to making plugins?</strong>
-                  <span>
-                    1) Fill in a name &amp; description below (or pick a 1-click Easy Script recipe) and click{' '}
-                    <strong>Create Local Starter Plugin</strong> to test immediately — no GitHub repo needed yet.{' '}
-                    2) Edit your files and reload Lichess (<code>Ctrl+R</code>) to test changes.{' '}
-                    3) When ready to share publicly, push your folder to a public GitHub repo and click{' '}
-                    <strong>Submit for Review</strong>.
-                  </span>
-                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 6, alignItems: 'center' }}>
-                    <a href={PLUGIN_DOCS_URL} target="_blank" rel="noreferrer" onClick={(e) => openDocUrl(e, PLUGIN_DOCS_URL)}>
-                      Plugin Guide
-                    </a>
-                    <a href={EASY_SCRIPTING_DOCS_URL} target="_blank" rel="noreferrer" onClick={(e) => openDocUrl(e, EASY_SCRIPTING_DOCS_URL)}>
-                      Easy Scripting API
-                    </a>
-                    <a href={PLUGIN_SDK_DOCS_URL} target="_blank" rel="noreferrer" onClick={(e) => openDocUrl(e, PLUGIN_SDK_DOCS_URL)}>
-                      TypeScript SDK
-                    </a>
-                    <a href={PLUGIN_RULES_URL} target="_blank" rel="noreferrer" onClick={(e) => openDocUrl(e, PLUGIN_RULES_URL)}>
-                      Plugin Rules
-                    </a>
-                    <button
-                      type="button"
-                      className="pl-btn pl-btn-subtle"
-                      style={{ marginLeft: 'auto', fontSize: 12, padding: '3px 8px' }}
-                      onClick={() => {
-                        setActiveSection('themes');
-                        setThemeTab('studio');
-                      }}
-                    >
-                      Just want custom colors, board, or pieces? Try Theme Studio →
-                    </button>
-                  </div>
-                </div>
+                <p className="pl-dir-note">
+                  Create it locally to test, then submit it for review.{' '}
+                  <a href={PLUGIN_DOCS_URL} target="_blank" rel="noreferrer" onClick={(e) => openDocUrl(e, PLUGIN_DOCS_URL)}>
+                    Guide
+                  </a>{' '}
+                  ·{' '}
+                  <a
+                    href={EASY_SCRIPTING_DOCS_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={(e) => openDocUrl(e, EASY_SCRIPTING_DOCS_URL)}
+                  >
+                    Easy Scripting
+                  </a>{' '}
+                  ·{' '}
+                  <a href={PLUGIN_SDK_DOCS_URL} target="_blank" rel="noreferrer" onClick={(e) => openDocUrl(e, PLUGIN_SDK_DOCS_URL)}>
+                    SDK
+                  </a>{' '}
+                  ·{' '}
+                  <a href={PLUGIN_RULES_URL} target="_blank" rel="noreferrer" onClick={(e) => openDocUrl(e, PLUGIN_RULES_URL)}>
+                    Rules
+                  </a>
+                  <br />
+                  Only want colours, a board or pieces?{' '}
+                  <button
+                    type="button"
+                    className="pl-link-btn"
+                    onClick={() => {
+                      setActiveSection('themes');
+                      setThemeTab('studio');
+                    }}
+                  >
+                    Create a theme instead
+                  </button>
+                </p>
 
                 <div className="pl-form-grid">
                   <div className="pl-field">
-                    <label className="pl-label">Plugin Name *</label>
+                    <label className="pl-label">Name</label>
                     <input
                       className="pl-input"
                       value={subName}
@@ -2101,12 +2100,12 @@ export const PluginsApp: React.FC = () => {
                         setSubName(next);
                         if (!idTouched) setSubId(slugifyPluginId(next));
                       }}
-                      placeholder="e.g. Zen Focus Theme"
+                      placeholder="e.g. Move Timer"
                     />
                   </div>
 
                   <div className="pl-field">
-                    <label className="pl-label">Plugin ID (slug) *</label>
+                    <label className="pl-label">ID</label>
                     <input
                       className="pl-input"
                       value={subId}
@@ -2114,12 +2113,12 @@ export const PluginsApp: React.FC = () => {
                         setIdTouched(true);
                         setSubId(e.target.value.toLowerCase());
                       }}
-                      placeholder="e.g. zen-focus-theme"
+                      placeholder="e.g. move-timer"
                     />
                   </div>
 
                   <div className="pl-field">
-                    <label className="pl-label">Version (semver) *</label>
+                    <label className="pl-label">Version</label>
                     <input
                       className="pl-input"
                       value={subVersion}
@@ -2129,16 +2128,14 @@ export const PluginsApp: React.FC = () => {
                   </div>
 
                   <div className="pl-field">
-                    <label className="pl-label">
-                      Author {isDesktop && !lccAccount ? '(local handle, or sign in for Directory)' : '*'}
-                    </label>
+                    <label className="pl-label">Author</label>
                     {isDesktop ? (
                       lccAccount ? (
                         <input
                           className="pl-input"
                           value={`@${lccAccount.username}`}
                           readOnly
-                          title="Automatically tied to your signed-in Lichess account"
+                          title="Tied to your signed-in Lichess account"
                           style={{ opacity: 0.85, cursor: 'not-allowed' }}
                         />
                       ) : (
@@ -2147,17 +2144,17 @@ export const PluginsApp: React.FC = () => {
                             className="pl-input"
                             value={subAuthor}
                             onChange={(e) => setSubAuthor(e.target.value)}
-                            placeholder="e.g. @yourhandle (for local testing)"
+                            placeholder="@yourhandle"
                           />
                           <button
                             type="button"
-                            className="pl-btn pl-btn-primary"
+                            className="pl-btn"
                             style={{ whiteSpace: 'nowrap' }}
                             disabled={signingInLcc}
                             onClick={handleSignInLcc}
-                            title="Required when exporting .lcc or submitting to the Community Directory"
+                            title="Needed to export .lcc files or submit to the directory"
                           >
-                            {signingInLcc ? 'Connecting...' : 'Sign in'}
+                            {signingInLcc ? 'Connecting…' : 'Sign in'}
                           </button>
                         </div>
                       )
@@ -2166,13 +2163,13 @@ export const PluginsApp: React.FC = () => {
                         className="pl-input"
                         value={subAuthor}
                         onChange={(e) => setSubAuthor(e.target.value)}
-                        placeholder="e.g. @yourhandle"
+                        placeholder="@yourhandle"
                       />
                     )}
                   </div>
 
                   <div className="pl-field">
-                    <label className="pl-label">Category *</label>
+                    <label className="pl-label">Category</label>
                     <select
                       className="pl-select"
                       value={subCategory}
@@ -2187,52 +2184,22 @@ export const PluginsApp: React.FC = () => {
                   </div>
 
                   <div className="pl-field">
-                    <label className="pl-label">GitHub Repository URL (https://) *</label>
+                    <label className="pl-label">GitHub repository</label>
                     <input
                       className="pl-input"
                       value={subRepo}
                       onChange={(e) => setSubRepo(e.target.value)}
-                      placeholder="https://github.com/you/your-lichess-plugin"
-                    />
-                  </div>
-
-                  <div className="pl-field">
-                    <label className="pl-label">Plugin folder in repository (optional)</label>
-                    <input
-                      className="pl-input"
-                      value={subPluginPath}
-                      onChange={(e) => setSubPluginPath(e.target.value)}
-                      placeholder="empty = repository root"
-                    />
-                  </div>
-
-                  <div className="pl-field">
-                    <label className="pl-label">Branch, tag or commit (optional)</label>
-                    <input
-                      className="pl-input"
-                      value={subGitRef}
-                      onChange={(e) => setSubGitRef(e.target.value)}
-                      placeholder="default branch"
+                      placeholder="https://github.com/you/your-plugin"
                     />
                   </div>
 
                   <div className="pl-field full">
-                    <label className="pl-label">Homepage / Docs URL (optional, https://)</label>
-                    <input
-                      className="pl-input"
-                      value={subHomepage}
-                      onChange={(e) => setSubHomepage(e.target.value)}
-                      placeholder="https://github.com/you/your-lichess-plugin#readme"
-                    />
-                  </div>
-
-                  <div className="pl-field full">
-                    <label className="pl-label">Description (10–280 chars) *</label>
+                    <label className="pl-label">Description</label>
                     <textarea
                       className="pl-textarea"
                       value={subDescription}
                       onChange={(e) => setSubDescription(e.target.value)}
-                      placeholder="Describe what your plugin adds to Outpost..."
+                      placeholder="What does your plugin do? (10–280 characters)"
                     />
                   </div>
 
@@ -2257,7 +2224,7 @@ export const PluginsApp: React.FC = () => {
 
                   {subPermissions.includes('network') && (
                     <div className="pl-field full">
-                      <label className="pl-label">Servers your plugin talks to *</label>
+                      <label className="pl-label">Servers your plugin talks to</label>
                       <input
                         className="pl-input"
                         value={subHosts}
@@ -2266,13 +2233,15 @@ export const PluginsApp: React.FC = () => {
                         spellCheck={false}
                       />
                       <span className="pl-setting-desc">
-                        Host names only (no https://). Outpost.net refuses every other server. Plain http:// only works for localhost and IP addresses.
+                        Host names only. Plain http:// only works for localhost and IP addresses.
                       </span>
                     </div>
                   )}
+                </div>
 
-                  <div className="pl-field full">
-                    <label className="pl-perm-item" style={{ borderColor: 'var(--c-primary-tint-border)' }}>
+                <div className="th-folds" style={{ marginTop: 16 }}>
+                  <Fold title="Easy Script" hint="Simple LC.* commands, no build step" defaultOpen={useEasyScript}>
+                    <label className="pl-check">
                       <input
                         type="checkbox"
                         checked={useEasyScript}
@@ -2284,39 +2253,18 @@ export const PluginsApp: React.FC = () => {
                           }
                         }}
                       />
-                      <div>
-                        <strong>Optional: Use Easy Scripting API (No Programming Experience Needed)</strong>
-                        <span>
-                          Pick a plain-English recipe or write a few <code>LC.*</code> lines (like{' '}
-                          <code>LC.hide(&apos;chat&apos;)</code> or <code>LC.onGameFinished(...)</code>).
-                          Standard HTML/CSS/JS plugins remain the default if you leave this unchecked.
-                        </span>
-                      </div>
+                      Use Easy Script for this plugin
                     </label>
 
                     {useEasyScript && (
-                      <div
-                        style={{
-                          marginTop: 10,
-                          padding: 14,
-                          borderRadius: 3,
-                          border: '1px solid var(--c-border-page)',
-                          background: 'var(--c-bg-input)',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 10,
-                        }}
-                      >
-                        <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--c-font-clearer)' }}>
-                          Starter Recipes (click to load):
-                        </div>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <div className="pl-easy">
+                        <div className="pl-label">Start from a recipe</div>
+                        <div className="pl-row-btns">
                           {EASY_SCRIPT_RECIPES.map((recipe) => (
                             <button
                               key={recipe.id}
                               type="button"
-                              className="pl-btn"
-                              style={{ fontSize: 11.5, padding: '5px 9px', textTransform: 'none' }}
+                              className="pl-btn pl-btn-subtle pl-btn-outline"
                               title={recipe.description}
                               onClick={() => {
                                 setEasyScriptCode(recipe.code);
@@ -2344,132 +2292,112 @@ export const PluginsApp: React.FC = () => {
                           ))}
                         </div>
 
-                        <label className="pl-label">Your Easy Script (saved to content.js)</label>
+                        <label className="pl-label">Script</label>
                         <textarea
-                          className="pl-textarea"
-                          style={{
-                            minHeight: 150,
-                            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-                            fontSize: 12.5,
-                          }}
+                          className="pl-textarea pl-mono"
+                          style={{ minHeight: 150 }}
                           value={easyScriptCode}
                           onChange={(e) => setEasyScriptCode(e.target.value)}
                         />
 
-                        <div style={{ fontSize: 11.5, color: 'var(--c-font-dim)', lineHeight: 1.55 }}>
-                          <strong>Quick Reference:</strong>{' '}
-                          <code>LC.hide(&apos;chat&apos;)</code> (targets:{' '}
-                          {Object.keys(EASY_HIDE_TARGETS).join(', ')}) ·{' '}
-                          <code>LC.setBackground(&apos;#121316&apos;)</code> ·{' '}
-                          <code>LC.setBoardStyle(&#123; border &#125;)</code> ·{' '}
-                          <code>LC.zenMode()</code> ·{' '}
-                          <code>LC.toast(&apos;Hello!&apos;)</code> ·{' '}
-                          <code>LC.showBanner(&apos;Checklist&apos;)</code> ·{' '}
-                          <code>LC.addButton(&apos;Label&apos;, fn)</code> ·{' '}
-                          <code>LC.addPanel(&apos;Title&apos;, lines)</code> ·{' '}
-                          <code>LC.addGameButton(&apos;Label&apos;, fn)</code> ·{' '}
-                          <code>LC.addPostGameButton(&apos;Label&apos;, fn)</code> ·{' '}
-                          <code>LC.defineSettings(schema, opts)</code> ·{' '}
-                          <code>LC.onGameStart(fn)</code> ·{' '}
-                          <code>LC.onGameFinished(fn)</code> ·{' '}
-                          <code>await LC.fetchGame(id)</code> ·{' '}
-                          <code>LC.onMove(fn)</code> ·{' '}
-                          <code>LC.onLowTime(15, fn)</code> ·{' '}
-                          <code>LC.every(ms, fn)</code> / <code>LC.after(ms, fn)</code> ·{' '}
-                          <code>LC.onElement(sel, fn)</code> ·{' '}
-                          <code>LC.getGameInfo()</code> ·{' '}
-                          <code>LC.onShortcut(&apos;Alt+C&apos;, fn)</code> ·{' '}
-                          <code>LC.playTone(&apos;chime&apos;)</code> ·{' '}
-                          <code>LC.save(k, v)</code> / <code>LC.load(k, def)</code> ·{' '}
-                          <code>await LC.prompt(title, msg)</code> / <code>LC.confirm(...)</code> / <code>LC.modal(...)</code>
-                        </div>
+                        <Fold title="Command reference">
+                          <div className="pl-setting-desc" style={{ lineHeight: 1.7 }}>
+                            <code>LC.hide(&apos;chat&apos;)</code> (targets: {Object.keys(EASY_HIDE_TARGETS).join(', ')}) ·{' '}
+                            <code>LC.setBackground(&apos;#121316&apos;)</code> ·{' '}
+                            <code>LC.setBoardStyle(&#123; border &#125;)</code> · <code>LC.zenMode()</code> ·{' '}
+                            <code>LC.toast(&apos;Hello!&apos;)</code> · <code>LC.showBanner(&apos;Checklist&apos;)</code> ·{' '}
+                            <code>LC.addButton(&apos;Label&apos;, fn)</code> ·{' '}
+                            <code>LC.addPanel(&apos;Title&apos;, lines)</code> ·{' '}
+                            <code>LC.addGameButton(&apos;Label&apos;, fn)</code> ·{' '}
+                            <code>LC.addPostGameButton(&apos;Label&apos;, fn)</code> ·{' '}
+                            <code>LC.defineSettings(schema, opts)</code> · <code>LC.onGameStart(fn)</code> ·{' '}
+                            <code>LC.onGameFinished(fn)</code> · <code>await LC.fetchGame(id)</code> ·{' '}
+                            <code>LC.onMove(fn)</code> · <code>LC.onLowTime(15, fn)</code> ·{' '}
+                            <code>LC.every(ms, fn)</code> / <code>LC.after(ms, fn)</code> ·{' '}
+                            <code>LC.onElement(sel, fn)</code> · <code>LC.getGameInfo()</code> ·{' '}
+                            <code>LC.onShortcut(&apos;Alt+C&apos;, fn)</code> · <code>LC.playTone(&apos;chime&apos;)</code> ·{' '}
+                            <code>LC.save(k, v)</code> / <code>LC.load(k, def)</code> ·{' '}
+                            <code>await LC.prompt(title, msg)</code> / <code>LC.confirm(...)</code> /{' '}
+                            <code>LC.modal(...)</code>
+                          </div>
+                        </Fold>
                       </div>
                     )}
-                  </div>
+                  </Fold>
 
-                  <div className="pl-field full">
-                    <div className="pl-review-note">
-                      <strong>How review works</strong>
-                      <span>
-                        After you submit, your plugin is checked automatically within about an hour: first by fixed
-                        safety rules, then by an AI reviewer. The main rule: <em>a plugin must never give anyone an
-                        unfair advantage</em>. Plugins that run during live games are also checked by a maintainer.
-                        If you think a decision is wrong, the result comment tells you how to appeal.{' '}
-                        <a
-                          href={PLUGIN_RULES_URL}
-                          target="_blank"
-                          rel="noreferrer"
-                          onClick={(e) => {
-                            if (bridge) {
-                              e.preventDefault();
-                              void bridge.openExternal(PLUGIN_RULES_URL);
-                            }
-                          }}
-                        >
-                          Read the plugin rules
-                        </a>
-                      </span>
+                  <Fold title="Publishing options" hint="Folder, branch, homepage">
+                    <div className="pl-form-grid">
+                      <div className="pl-field">
+                        <label className="pl-label">Folder in repository</label>
+                        <input
+                          className="pl-input"
+                          value={subPluginPath}
+                          onChange={(e) => setSubPluginPath(e.target.value)}
+                          placeholder="repository root"
+                        />
+                      </div>
+                      <div className="pl-field">
+                        <label className="pl-label">Branch, tag or commit</label>
+                        <input
+                          className="pl-input"
+                          value={subGitRef}
+                          onChange={(e) => setSubGitRef(e.target.value)}
+                          placeholder="default branch"
+                        />
+                      </div>
+                      <div className="pl-field full">
+                        <label className="pl-label">Homepage</label>
+                        <input
+                          className="pl-input"
+                          value={subHomepage}
+                          onChange={(e) => setSubHomepage(e.target.value)}
+                          placeholder="https://github.com/you/your-plugin#readme"
+                        />
+                      </div>
                     </div>
-                  </div>
+                  </Fold>
+
+                  <Fold title="manifest.json preview">
+                    <div className="th-fold-tools">
+                      <button type="button" className="pl-btn pl-btn-subtle" onClick={handleCopyManifest}>
+                        {copiedManifest ? <IconCheck size={13} /> : <IconCopy size={13} />}
+                        {copiedManifest ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <pre className="pl-code">{generatedManifestJson}</pre>
+                  </Fold>
                 </div>
 
                 {localStarterValidation.errors.length > 0 ? (
-                  <div
-                    className="pl-banner pl-banner-error"
-                    style={{ marginTop: 14, flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
-                  >
-                    <strong>Complete these fields to create your plugin:</strong>
-                    {localStarterValidation.errors.map((err) => (
-                      <div key={err}>• {err}</div>
-                    ))}
+                  <div className="pl-banner pl-banner-error pl-banner-list">
+                    <strong>To create your plugin:</strong>
+                    <ul>
+                      {localStarterValidation.errors.map((err) => (
+                        <li key={err}>{err}</li>
+                      ))}
+                    </ul>
                   </div>
                 ) : submissionOnlyErrors.length > 0 ? (
-                  <div
-                    className="pl-banner pl-banner-info"
-                    style={{ marginTop: 14, flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
-                  >
-                    <strong>Ready to create &amp; test locally!</strong>
-                    <div style={{ fontSize: 12.5, opacity: 0.9 }}>
-                      When you&apos;re ready to publish to the Community Directory, also add:
-                    </div>
-                    {submissionOnlyErrors.map((err) => (
-                      <div key={err}>• {err}</div>
-                    ))}
+                  <div className="pl-banner pl-banner-info pl-banner-list">
+                    <strong>Ready to create and test. To submit, also add:</strong>
+                    <ul>
+                      {submissionOnlyErrors.map((err) => (
+                        <li key={err}>{err}</li>
+                      ))}
+                    </ul>
                   </div>
                 ) : null}
 
-                <div style={{ marginTop: 16 }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      marginBottom: 6,
-                    }}
-                  >
-                    <span className="pl-label">Generated manifest.json Preview</span>
-                    <button type="button" className="pl-btn" onClick={handleCopyManifest}>
-                      {copiedManifest ? <IconCheck size={13} /> : <IconCopy size={13} />}
-                      {copiedManifest ? 'Copied' : 'Copy JSON'}
-                    </button>
-                  </div>
-                  <pre className="pl-code">{generatedManifestJson}</pre>
-                </div>
-
-                <div style={{ display: 'flex', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
+                <div className="pl-form-actions">
                   <button
                     type="button"
                     className={`pl-btn ${submissionValidation.valid ? '' : 'pl-btn-primary'}`}
                     disabled={busyId === '__scaffold__' || !localStarterValidation.valid}
                     onClick={() => void handleScaffoldLocal()}
-                    title="Creates and installs this plugin locally so you can develop and test immediately"
+                    title="Create and install this plugin locally so you can test it"
                   >
                     <IconSliders size={13} />
-                    {busyId === '__scaffold__'
-                      ? 'Creating...'
-                      : isDesktop
-                      ? 'Create Local Starter Plugin'
-                      : 'Create & Install Locally'}
+                    {busyId === '__scaffold__' ? 'Creating…' : 'Create & test locally'}
                   </button>
 
                   {!isDesktop && (
@@ -2478,9 +2406,9 @@ export const PluginsApp: React.FC = () => {
                       className="pl-btn"
                       disabled={!localStarterValidation.valid}
                       onClick={() => void handleDownloadStarterLcc()}
-                      title="Download this starter plugin as a shareable .lcc file"
+                      title="Download as a shareable .lcc file"
                     >
-                      Download .lcc File
+                      <IconDownload size={13} /> Download .lcc
                     </button>
                   )}
 
@@ -2490,9 +2418,16 @@ export const PluginsApp: React.FC = () => {
                     disabled={!submissionValidation.valid}
                     onClick={handleSubmitToGitHub}
                   >
-                    Submit for Review
+                    Submit for review
                   </button>
                 </div>
+                <p className="pl-dir-note" style={{ marginTop: 10 }}>
+                  Submissions are checked automatically within about an hour. Plugins must never give an unfair
+                  advantage.{' '}
+                  <a href={PLUGIN_RULES_URL} target="_blank" rel="noreferrer" onClick={(e) => openExternalLink(e, PLUGIN_RULES_URL)}>
+                    Rules
+                  </a>
+                </p>
               </div>
             </div>
           )}
@@ -2502,33 +2437,37 @@ export const PluginsApp: React.FC = () => {
               mode={themeTab}
               onSwitchMode={setThemeTab}
               onBanner={setBanner}
+              community={{
+                installed: themePlugins,
+                entries: themeRegistryEntries,
+                loading: loadingRegistry,
+                busyId,
+                onToggle: (p, enabled) => void handleToggle(p, enabled),
+                onUninstall: (p) => void handleUninstall(p),
+                onInstall: (entry) => void handleInstallRegistry(entry),
+              }}
             />
           )}
 
           {activeSection === 'settings' && (
             <div>
               <div className="pl-box-top">
-                <div>
-                  <h1 className="pl-box-title">Client Settings</h1>
-                  <p className="pl-box-subtitle">
-                    Configure Outpost behavior and Game Review defaults.
-                  </p>
-                </div>
+                <h1 className="pl-box-title">Client Settings</h1>
                 {settingsSaved && (
-                  <span className="pl-badge pl-badge-builtin">
+                  <span className="pl-saved">
                     <IconCheck size={12} /> Saved
                   </span>
                 )}
               </div>
 
+              <h2 className="pl-setting-group">General</h2>
               <div className="pl-setting-row">
                 <div className="pl-setting-info">
                   <div className="pl-setting-title">{tr('settings.language')}</div>
                   <div className="pl-setting-desc">{tr('settings.languageHelp')}</div>
                 </div>
                 <select
-                  className="pl-select"
-                  style={{ maxWidth: 260 }}
+                  className="pl-select pl-select-auto"
                   value={language}
                   onChange={(e) => isLanguageCode(e.target.value) && setLanguage(e.target.value)}
                 >
@@ -2545,115 +2484,59 @@ export const PluginsApp: React.FC = () => {
                   <div className="pl-setting-title">{tr('settings.shareCounts')}</div>
                   <div className="pl-setting-desc">{tr('settings.shareCountsHelp')}</div>
                 </div>
-                <label className="pl-switch">
-                  <input
-                    type="checkbox"
-                    checked={countInstalls}
-                    onChange={(e) => {
-                      setInstallCountingEnabled(e.target.checked);
-                      setCountInstalls(e.target.checked);
-                    }}
-                  />
-                  <span className="pl-switch-track">
-                    <span className="pl-switch-thumb" />
-                  </span>
-                </label>
+                {sliderSwitch(countInstalls, (next) => {
+                  setInstallCountingEnabled(next);
+                  setCountInstalls(next);
+                })}
               </div>
 
-              <VoiceChatSettings />
-
-              <SpotifySettings />
-
+              <h2 className="pl-setting-group">Game Review</h2>
               <div className="pl-setting-row">
                 <div className="pl-setting-info">
-                  <div className="pl-setting-title">Default Coach &amp; Grading Mode</div>
-                  <div className="pl-setting-desc">
-                    Choose how the built-in Game Review plugin grades moves and explains mistakes.
-                  </div>
+                  <div className="pl-setting-title">Grading</div>
+                  <div className="pl-setting-desc">How strictly moves are graded.</div>
                 </div>
                 <select
-                  className="pl-select"
-                  style={{ maxWidth: 260 }}
+                  className="pl-select pl-select-auto"
                   value={clientSettings.reviewMode}
                   onChange={(e) => updateClientSettings({ reviewMode: e.target.value as ReviewMode })}
                 >
                   <option value="classic">Classic (strict engine grading)</option>
-                  <option value="elo-auto">Reasonable for Elo — Auto-Adapt</option>
-                  <option value="elo-manual">Reasonable for Elo — Manual Elo</option>
+                  <option value="elo-auto">Reasonable for Elo (auto)</option>
+                  <option value="elo-manual">Reasonable for Elo (manual)</option>
                 </select>
               </div>
 
               <div className="pl-setting-row">
                 <div className="pl-setting-info">
-                  <div className="pl-setting-title">Coach Explanation Style</div>
-                  <div className="pl-setting-desc">
-                    Switch between in-depth tactical explanations and concise beginner-friendly notes.
-                  </div>
+                  <div className="pl-setting-title">Explanations</div>
+                  <div className="pl-setting-desc">How much the coach says about each move.</div>
                 </div>
                 <select
-                  className="pl-select"
-                  style={{ maxWidth: 260 }}
+                  className="pl-select pl-select-auto"
                   value={clientSettings.explanationStyle}
-                  onChange={(e) =>
-                    updateClientSettings({ explanationStyle: e.target.value as ExplanationStyle })
-                  }
+                  onChange={(e) => updateClientSettings({ explanationStyle: e.target.value as ExplanationStyle })}
                 >
-                  <option value="detailed">Detailed (In-Depth Coach)</option>
-                  <option value="simple">Simple (Short Beginner-Friendly)</option>
+                  <option value="detailed">Detailed</option>
+                  <option value="simple">Simple</option>
                 </select>
               </div>
 
               {!isDesktop && typeof chrome !== 'undefined' && chrome.storage?.sync && (
                 <div className="pl-setting-row">
                   <div className="pl-setting-info">
-                    <div className="pl-setting-title">Auto-open Game Review</div>
-                    <div className="pl-setting-desc">
-                      Automatically open Game Review in a new tab right when a Lichess game finishes.
-                    </div>
+                    <div className="pl-setting-title">Open automatically</div>
+                    <div className="pl-setting-desc">Open Game Review in a new tab when a game ends.</div>
                   </div>
-                  <label className="pl-switch">
-                    <input
-                      type="checkbox"
-                      checked={clientSettings.autoOpenReview}
-                      onChange={(e) => updateClientSettings({ autoOpenReview: e.target.checked })}
-                    />
-                    <span className="pl-switch-track">
-                      <span className="pl-switch-thumb" />
-                    </span>
-                  </label>
+                  {sliderSwitch(clientSettings.autoOpenReview, (next) => updateClientSettings({ autoOpenReview: next }))}
                 </div>
               )}
 
-              <div className="pl-setting-row">
-                <div className="pl-setting-info">
-                  <div className="pl-setting-title">Plugins</div>
-                  <div className="pl-setting-desc">
-                    {plugins.length} plugin{plugins.length === 1 ? '' : 's'} installed. Import a{' '}
-                    <code>.lcc</code> or <code>manifest.json</code> plugin file from your device.
-                  </div>
-                </div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="pl-btn pl-btn-primary"
-                    onClick={handleImportLcc}
-                    disabled={busyId === '__lcc__'}
-                  >
-                    + Import Plugin
-                  </button>
-                  <button
-                    type="button"
-                    className="pl-btn"
-                    onClick={() => {
-                      setActiveSection('plugins');
-                      setActiveTab('installed');
-                    }}
-                  >
-                    Manage Plugins
-                  </button>
-                </div>
-              </div>
+              <h2 className="pl-setting-group">Voice &amp; music</h2>
+              <VoiceChatSettings />
+              <SpotifySettings />
 
+              <h2 className="pl-setting-group">Profile</h2>
               <ProfilePictureSection
                 isDesktop={isDesktop}
                 lccAccount={lccAccount}
@@ -2664,17 +2547,6 @@ export const PluginsApp: React.FC = () => {
                 onRemoveAvatar={handleRemoveAvatar}
                 onUpdateAvatarSettings={handleUpdateAvatarSettings}
               />
-
-              <div className="pl-setting-row">
-                <div className="pl-setting-info">
-                  <div className="pl-setting-title">Lichess Integration</div>
-                  <div className="pl-setting-desc">
-                    Outpost integrates a native <strong style={{ color: 'var(--c-font-clearer)' }}>Outpost</strong>{' '}
-                    entry inside your top-right Lichess user menu and embeds{' '}
-                    <strong style={{ color: 'var(--c-font-clearer)' }}>Game Review</strong> directly into the post-game action bar.
-                  </div>
-                </div>
-              </div>
             </div>
           )}
         </main>

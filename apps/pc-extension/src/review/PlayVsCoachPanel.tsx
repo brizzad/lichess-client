@@ -23,6 +23,23 @@ import {
 import { StandaloneEvaluator } from '../engine/hybridEvaluator';
 import { playMoveSound } from './soundEngine';
 import { isTtsSupported, speakCoachText, stopCoachSpeech } from './ttsEngine';
+import {
+  IconArrowLeft,
+  IconBarChart,
+  IconChevronDown,
+  IconEye,
+  IconEyeOff,
+  IconLightbulb,
+  IconPlus,
+  IconRefresh,
+  IconSettings,
+  IconShield,
+  IconTrendingUp,
+  IconVolume,
+  IconVolumeOff,
+  IconX,
+} from '../components/Icons';
+import { PopMenu, PopMenuDivider, PopMenuItem } from './PopMenu';
 
 export interface PlayCoachInitialPosition {
   fen: string;
@@ -707,15 +724,6 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
             ))}
           </select>
           <select
-            value={coachMode}
-            onChange={(e) => setCoachMode(e.target.value as ReviewMode)}
-            className="play-coach-select"
-            title="Coach Grading Mode"
-          >
-            <option value="elo-auto">Elo-Reasonable Coach</option>
-            <option value="classic">Strict Classic Coach</option>
-          </select>
-          <select
             value={playMode}
             onChange={(e) => changePlayMode(e.target.value as 'game' | 'practice')}
             className="play-coach-select"
@@ -724,25 +732,72 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
             <option value="game">Real game (no takebacks)</option>
             <option value="practice">Practice (takebacks & hints)</option>
           </select>
-          {customBannerTitle && (
-            <button
-              type="button"
-              className="li-btn"
-              onClick={() => startNewGame(userColor, startFenBase, customBannerTitle)}
-              title="Restart from the custom practice position"
-            >
-              ↺ Reset Position
-            </button>
-          )}
-          <button type="button" className="li-btn" onClick={() => startNewGame('w')}>
-            Play White
-          </button>
-          <button type="button" className="li-btn" onClick={() => startNewGame('b')}>
-            Play Black
-          </button>
+          <PopMenu
+            title="Start a new game"
+            buttonClassName="li-btn"
+            label={
+              <>
+                <IconPlus size={13} /> New game <IconChevronDown size={12} />
+              </>
+            }
+          >
+            {(close) => (
+              <>
+                <PopMenuItem
+                  icon={<span className="swatch white" />}
+                  label="Play White"
+                  onClick={() => {
+                    close();
+                    startNewGame('w');
+                  }}
+                />
+                <PopMenuItem
+                  icon={<span className="swatch black" />}
+                  label="Play Black"
+                  onClick={() => {
+                    close();
+                    startNewGame('b');
+                  }}
+                />
+                {customBannerTitle && (
+                  <PopMenuItem
+                    icon={<IconRefresh size={14} />}
+                    label="Reset position"
+                    title="Restart from the custom practice position"
+                    onClick={() => {
+                      close();
+                      startNewGame(userColor, startFenBase, customBannerTitle);
+                    }}
+                  />
+                )}
+              </>
+            )}
+          </PopMenu>
+          <PopMenu title="Coach settings" label={<IconSettings size={15} />}>
+            <PopMenuDivider label="Coach grading" />
+            <PopMenuItem
+              icon={<IconTrendingUp size={14} />}
+              label="Elo-reasonable coach"
+              checked={coachMode === 'elo-auto'}
+              onClick={() => setCoachMode('elo-auto' as ReviewMode)}
+            />
+            <PopMenuItem
+              icon={<IconShield size={14} />}
+              label="Strict classic coach"
+              checked={coachMode === 'classic'}
+              onClick={() => setCoachMode('classic' as ReviewMode)}
+            />
+            <PopMenuDivider label="Board" />
+            <PopMenuItem
+              icon={showEvalBar ? <IconEye size={14} /> : <IconEyeOff size={14} />}
+              label="Eval bar"
+              checked={showEvalBar}
+              onClick={() => setShowEvalBar((v) => !v)}
+            />
+          </PopMenu>
           {onClose && (
-            <button type="button" className="li-btn" onClick={onClose}>
-              ✕ Close
+            <button type="button" className="icon-btn" onClick={onClose} title="Close and return to the review">
+              <IconX size={15} />
             </button>
           )}
         </div>
@@ -771,13 +826,14 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
               <button
                 type="button"
                 className={`coach-tts-chip ${voiceOn ? 'active' : ''}`}
+                title={voiceOn ? 'Coach voice on (click to mute)' : 'Turn on coach voice'}
                 onClick={() => {
                   const next = !voiceOn;
                   setVoiceOn(next);
                   if (!next) stopCoachSpeech();
                 }}
               >
-                {voiceOn ? 'Voice On' : 'Voice'}
+                {voiceOn ? <IconVolume size={11} /> : <IconVolumeOff size={11} />}
               </button>
             )}
           </div>
@@ -794,11 +850,11 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
               Continue playing
             </button>
             <button type="button" className="li-btn green" onClick={() => handleTakeback(false)} disabled={thinking}>
-              ↩ Take back & retry
+              <IconArrowLeft size={13} /> Take back & retry
             </button>
             {coach.bestMoveUci && (
               <button type="button" className="li-btn" onClick={() => handleTakeback(true)} disabled={thinking}>
-                ↩ Take back & show {coach.bestMoveSan}
+                Take back & show {coach.bestMoveSan}
               </button>
             )}
           </div>
@@ -811,7 +867,7 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
           <div style={{ display: 'flex', gap: 8 }}>
             {onAnalyzeTrainingGame && sanHistory.length >= 2 && (
               <button type="button" className="li-btn green" onClick={handleFinishAndReview}>
-                ★ Open Full Game Review
+                <IconBarChart size={13} /> Open Full Game Review
               </button>
             )}
             <button type="button" className="li-btn" onClick={() => startNewGame(userColor)}>
@@ -849,7 +905,7 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
         {practice && (
           <>
             <button type="button" className="li-btn green" onClick={handleCoachHint} disabled={thinking || Boolean(gameOverText)}>
-              💡 {hintStage === 0 ? 'Coach Hint' : 'Show Best Move'}
+              <IconLightbulb size={13} /> {hintStage === 0 ? 'Coach Hint' : 'Show Best Move'}
             </button>
             <button
               type="button"
@@ -857,23 +913,29 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
               onClick={() => handleTakeback(false)}
               disabled={thinking || fenStack.length < 2}
             >
-              ↩ Takeback
+              <IconArrowLeft size={13} /> Takeback
             </button>
           </>
         )}
         <button
           type="button"
-          className="li-btn"
+          className="icon-btn"
           onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+          title="Flip board"
         >
-          ↻ Flip
+          <IconRefresh size={15} />
         </button>
-        <button type="button" className="li-btn" onClick={() => setShowEvalBar((v) => !v)}>
-          {showEvalBar ? 'Hide Eval' : 'Show Eval'}
+        <button
+          type="button"
+          className={`icon-btn ${showEvalBar ? '' : 'active'}`}
+          onClick={() => setShowEvalBar((v) => !v)}
+          title={showEvalBar ? 'Hide eval bar' : 'Show eval bar'}
+        >
+          {showEvalBar ? <IconEye size={15} /> : <IconEyeOff size={15} />}
         </button>
         {onAnalyzeTrainingGame && sanHistory.length >= 4 && (
-          <button type="button" className="li-btn blue" onClick={handleFinishAndReview}>
-            ★ Review Game
+          <button type="button" className="li-btn" onClick={handleFinishAndReview} title="Analyze this game in the full review">
+            <IconBarChart size={13} /> Review Game
           </button>
         )}
       </div>

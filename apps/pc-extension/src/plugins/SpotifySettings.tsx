@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { SPOTIFY_DASHBOARD_URL, SPOTIFY_REGISTERED_REDIRECT_URI } from '@lichessreview/review-core';
+import { IconCheck, IconCopy } from '../components/Icons';
 
 interface SpotifyInfo {
   connected: boolean;
@@ -51,7 +52,7 @@ export default function SpotifySettings() {
       <div className="pl-setting-row" id="spotify-settings">
         <div className="pl-setting-info">
           <div className="pl-setting-title">Spotify</div>
-          <div className="pl-setting-desc">The Spotify mini player is available in the Outpost desktop app.</div>
+          <div className="pl-setting-desc">Available in the Outpost desktop app.</div>
         </div>
       </div>
     );
@@ -91,9 +92,7 @@ export default function SpotifySettings() {
       <div className="pl-setting-info">
         <div className="pl-setting-title">Spotify</div>
         <div className="pl-setting-desc">
-          A mini player on Lichess for the music in your own Spotify app: see what’s playing, play/pause and skip
-          (controls need Spotify Premium). Outpost doesn’t play music itself. Turn the player on or off with the{' '}
-          <strong>Spotify</strong> built-in plugin.
+          A mini player for your Spotify app on Lichess (controls need Premium). Toggle it with the Spotify plugin.
         </div>
       </div>
 
@@ -101,14 +100,14 @@ export default function SpotifySettings() {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
           <div className="pl-setting-desc">
             Linked{info.displayName ? ` as ${info.displayName}` : ''}.{' '}
-            {info.enabled ? 'The player shows on Lichess while something is playing.' : 'Turn on the Spotify plugin to show the player.'}
+            {info.enabled ? '' : 'Turn on the Spotify plugin to show the player.'}
           </div>
           <button
             type="button"
             className="pl-btn pl-btn-subtle"
             onClick={() => void bridge.disconnect().then(reload)}
           >
-            Unlink Spotify
+            Unlink
           </button>
         </div>
       ) : (
@@ -124,8 +123,14 @@ export default function SpotifySettings() {
               </li>
               <li>
                 Add this Redirect URI: <code>{SPOTIFY_REGISTERED_REDIRECT_URI}</code>{' '}
-                <button type="button" className="pl-btn pl-btn-subtle" onClick={() => void copyRedirect()}>
-                  {copied ? 'Copied' : 'Copy'}
+                <button
+                  type="button"
+                  className="pl-btn pl-btn-subtle pl-btn-icon"
+                  onClick={() => void copyRedirect()}
+                  title={copied ? 'Copied' : 'Copy'}
+                  aria-label="Copy redirect URI"
+                >
+                  {copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
                 </button>
               </li>
               <li>Paste the app’s Client ID below and link Spotify. No client secret is needed.</li>
@@ -157,19 +162,21 @@ export default function SpotifySettings() {
         </div>
       )}
 
-      <label style={{ display: 'flex', alignItems: 'center', gap: 8 }} className="pl-setting-desc">
+      <label className="pl-check">
         <input
           type="checkbox"
           checked={info?.compactDuringGames !== false}
           onChange={(e) => void bridge.setCompactDuringGames(e.target.checked).then(reload)}
         />
-        Shrink the player to a small button while I’m playing a game
+        Shrink the player during games
       </label>
 
-      <div className="pl-setting-desc">
-        Spotify limits new apps to their owner plus five people you add in the dashboard, so each player links their
-        own app. Your Spotify sign-in is stored encrypted on this computer and only used to talk to Spotify.
-      </div>
+      {!info?.connected && !info?.usingDefaultClient && (
+        <div className="pl-setting-desc">
+          Spotify limits each app to a few users, so everyone links their own. Your sign-in stays encrypted on this
+          computer.
+        </div>
+      )}
     </div>
   );
 }

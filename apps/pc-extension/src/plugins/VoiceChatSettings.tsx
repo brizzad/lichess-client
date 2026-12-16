@@ -21,9 +21,9 @@ declare global {
 }
 
 const MODE_HELP: Record<VoiceMode, string> = {
-  off: 'Nobody can ask you to voice chat, and you can’t ask anyone.',
-  following: 'Only players you follow on Lichess can ask you. You can still ask anyone who allows it.',
-  everyone: 'Any opponent with Outpost voice chat can ask you. You always choose whether to accept.',
+  off: 'Talk to opponents who also use Outpost.',
+  following: 'Only players you follow can ask you.',
+  everyone: 'Any opponent with Outpost can ask; you choose whether to accept.',
 };
 
 /** Voice chat settings (desktop app only). */
@@ -51,7 +51,7 @@ export default function VoiceChatSettings() {
       <div className="pl-setting-row">
         <div className="pl-setting-info">
           <div className="pl-setting-title">Voice chat</div>
-          <div className="pl-setting-desc">Voice chat with your opponent is available in the Outpost desktop app.</div>
+          <div className="pl-setting-desc">Available in the Outpost desktop app.</div>
         </div>
       </div>
     );
@@ -71,17 +71,14 @@ export default function VoiceChatSettings() {
 
   return (
     <div className="pl-setting-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'center' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
         <div className="pl-setting-info">
-          <div className="pl-setting-title">Voice chat requests</div>
-          <div className="pl-setting-desc">
-            Talk to your opponent during a game when you both have Outpost. Nothing connects until one of you asks and the
-            other accepts. {MODE_HELP[mode]}
-          </div>
+          <div className="pl-setting-title">Voice chat</div>
+          <div className="pl-setting-desc">{MODE_HELP[mode]}</div>
         </div>
         <select
           className="pl-select"
-          style={{ maxWidth: 220 }}
+          style={{ width: 'auto' }}
           value={mode}
           disabled={busy}
           onChange={(e) => void change(e.target.value as VoiceMode)}
@@ -101,17 +98,14 @@ export default function VoiceChatSettings() {
 
       {mode !== 'off' && (
         <div className="pl-setting-desc">
-          Your audio goes through a relay server, so your opponent never sees your IP address, and it is never recorded.
-          Voice chat is turned off for Lichess kid-mode accounts and needs an account at least 7 days old with 10 rated
-          games.
+          Relayed (your IP stays hidden), never recorded. Needs an account 7+ days old with 10 rated games; off in kid
+          mode.
         </div>
       )}
 
       {blocked.length > 0 && (
         <div>
-          <div className="pl-setting-title" style={{ fontSize: 13 }}>
-            Blocked from voice chat
-          </div>
+          <div className="pl-label">Blocked</div>
           <ul style={{ listStyle: 'none', margin: '6px 0 0', padding: 0, display: 'grid', gap: 4 }}>
             {blocked.map((b) => (
               <li key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>

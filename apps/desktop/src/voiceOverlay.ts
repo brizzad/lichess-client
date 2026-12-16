@@ -45,6 +45,7 @@ button:focus-visible { outline: 2px solid var(--c-primary, #3692e7); outline-off
 button.primary { background: var(--c-secondary, #629924); border-color: var(--c-secondary, #629924); color: #fff; }
 button.primary:hover { background: color-mix(in srgb, var(--c-secondary, #629924) 88%, white); }
 button.danger { color: color-mix(in srgb, var(--c-bad, #cc3333) 75%, var(--c-font, #bababa)); }
+.icon { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-secondary, #629924); flex: none; }
 .dot.wait { background: var(--c-brag, #bf811d); }
 .ring { animation: ring 1.2s ease-in-out infinite; }
@@ -80,6 +81,28 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   if (cls) node.className = cls;
   if (text !== undefined) node.textContent = text;
   return node;
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** Feather-style microphone line icon (built with DOM calls, no innerHTML). */
+function micIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of ['M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z', 'M19 10v2a7 7 0 0 1-14 0v-2', 'M12 19v4', 'M8 23h8']) {
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', d);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
+function iconTitle(text: string): HTMLDivElement {
+  const title = el('div', 'title');
+  title.append(micIcon(), document.createTextNode(text));
+  return title;
 }
 
 function button(label: string, onClick: () => void, cls = ''): HTMLButtonElement {
@@ -120,8 +143,8 @@ function render(): void {
 
   if (s.phase === 'incoming') {
     card.classList.add('ring');
-    live.appendChild(el('div', 'title', `🎙 ${opp} wants to voice chat`));
-    live.appendChild(el('div', 'sub', 'Only accept people you trust. You can mute or leave at any time.'));
+    live.appendChild(iconTitle(`${opp} wants to voice chat`));
+    live.appendChild(el('div', 'sub', 'Only accept people you trust.'));
     const row = el('div', 'row');
     row.append(
       button('Accept', () => act('accept'), 'primary'),
@@ -182,9 +205,9 @@ function render(): void {
 
   // Idle, opponent present.
   if (s.canRequest) {
-    live.appendChild(el('div', 'title', `🎙 ${opp} has Outpost voice chat`));
+    live.appendChild(iconTitle(`${opp} has Outpost voice chat`));
     const row = el('div', 'row');
-    row.append(button('Ask to voice chat', () => act('request'), 'primary'));
+    row.append(button('Ask to chat', () => act('request'), 'primary'));
     card.appendChild(row);
     return;
   }

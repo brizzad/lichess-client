@@ -14,6 +14,17 @@ import {
 } from '@lichessreview/review-core';
 import { listRecentReports } from '../storage/reviewDb';
 import { playMoveSound } from './soundEngine';
+import {
+  IconBarChart,
+  IconBolt,
+  IconCheck,
+  IconChevronDown,
+  IconGrid,
+  IconLightbulb,
+  IconStar,
+  IconX,
+} from '../components/Icons';
+import { ChevronLeft, ChevronRight, PopMenu, PopMenuItem } from './PopMenu';
 import type { PlayCoachInitialPosition } from './PlayVsCoachPanel';
 
 interface Props {
@@ -257,24 +268,25 @@ export const TacticsMissedPanel: React.FC<Props> = ({
           {onTrainCoach && (
             <button
               type="button"
-              className="li-btn green"
+              className="li-btn"
               disabled={isTrainingCoach}
               onClick={onTrainCoach}
               title="Analyze more of your previous Lichess games to populate Tactics I Missed"
             >
-              {isTrainingCoach ? 'Training Coach...' : '⚡ Train Coach on Previous Games'}
+              <IconBolt size={13} /> {isTrainingCoach ? 'Training Coach...' : 'Train on more games'}
             </button>
           )}
           <button
             type="button"
-            className={`li-btn ${showOverviewGrid ? 'blue' : ''}`}
+            className={`icon-btn ${showOverviewGrid ? 'active' : ''}`}
             onClick={() => setShowOverviewGrid((v) => !v)}
+            title={showOverviewGrid ? 'Hide tactical overview grid' : 'Show tactical overview grid'}
           >
-            {showOverviewGrid ? 'Hide Tactical Overview' : 'Show Tactical Overview'}
+            <IconGrid size={15} />
           </button>
           {onClose && (
-            <button type="button" className="li-btn" onClick={onClose}>
-              ✕ Close
+            <button type="button" className="icon-btn" onClick={onClose} title="Close and return to the review">
+              <IconX size={15} />
             </button>
           )}
         </div>
@@ -344,7 +356,7 @@ export const TacticsMissedPanel: React.FC<Props> = ({
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                 <span style={{ fontSize: 11.5, color: 'var(--li-muted)' }}>
-                  Click any tactic below to drill the ones you missed (sorted by lowest spot rate first):
+                  Click a tactic to drill it. Weakest first.
                 </span>
                 <label style={{ fontSize: 11.5, color: 'var(--li-muted)', display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
                   <input
@@ -352,7 +364,7 @@ export const TacticsMissedPanel: React.FC<Props> = ({
                     checked={showZeroTactics}
                     onChange={(e) => setShowZeroTactics(e.target.checked)}
                   />
-                  Show all {ALL_CHESS_TACTICS.length} chess tactics (including 0 seen)
+                  Show all {ALL_CHESS_TACTICS.length}
                 </label>
               </div>
 
@@ -447,14 +459,6 @@ export const TacticsMissedPanel: React.FC<Props> = ({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className={`li-btn ${selectedTactic === 'all' ? 'blue' : ''}`}
-            onClick={() => setSelectedTactic('all')}
-          >
-            All ({analysis?.items.length ?? 0})
-          </button>
-
           <select
             className="li-btn"
             style={{ textTransform: 'none', padding: '5px 8px', fontSize: 12.5 }}
@@ -483,15 +487,14 @@ export const TacticsMissedPanel: React.FC<Props> = ({
           {analysis &&
             ALL_CHESS_TACTICS.filter((t) => analysis.statsByTactic[t].missed > 0)
               .sort((a, b) => analysis.statsByTactic[b].missed - analysis.statsByTactic[a].missed)
-              .slice(0, 6)
+              .slice(0, 4)
               .map((t) => {
                 const st = analysis.statsByTactic[t];
                 return (
                   <button
                     key={t}
                     type="button"
-                    className={`li-btn ${selectedTactic === t ? 'blue' : ''}`}
-                    style={{ padding: '4px 8px', fontSize: 11.5 }}
+                    className={`mode-btn ${selectedTactic === t ? 'active' : ''}`}
                     onClick={() => setSelectedTactic(t)}
                   >
                     {CHESS_TACTIC_META[t].label} ({st.missed})
@@ -530,7 +533,7 @@ export const TacticsMissedPanel: React.FC<Props> = ({
           </strong>
           <p style={{ margin: '0 0 14px 0', fontSize: 13, color: 'var(--li-muted)' }}>
             {selectedTactic === 'all'
-              ? 'Review games or use "Train Coach on Previous Games" to automatically scan your game history for missed forks, pins, skewers, mates in X, sacrifices, and more.'
+              ? 'Review games or train on more games to find missed forks, pins, mates and more.'
               : 'Great job — or switch back to "All" to run through your other missed tactics.'}
           </p>
           <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
@@ -546,7 +549,7 @@ export const TacticsMissedPanel: React.FC<Props> = ({
                 disabled={isTrainingCoach}
                 onClick={onTrainCoach}
               >
-                ⚡ Train Coach on Previous Games
+                <IconBolt size={13} /> Train on more games
               </button>
             )}
           </div>
@@ -569,7 +572,12 @@ export const TacticsMissedPanel: React.FC<Props> = ({
               <span style={{ fontSize: 12, color: 'var(--li-muted)' }}>
                 Tactic {Math.min(idx + 1, filteredItems.length)} / {filteredItems.length} · vs.{' '}
                 <strong>{currentItem.opponentName}</strong>
-                {solvedIds.has(currentItem.id) ? ' · ✓ Solved' : ''}
+                {solvedIds.has(currentItem.id) && (
+                  <span style={{ color: 'var(--c-good-text)' }}>
+                    {' · '}
+                    <IconCheck size={12} /> Solved
+                  </span>
+                )}
               </span>
               <span
                 className="play-coach-cls-pill"
@@ -674,8 +682,9 @@ export const TacticsMissedPanel: React.FC<Props> = ({
                   type="button"
                   className="li-btn"
                   onClick={() => setHintLevel(hintLevel === 'none' ? 'piece' : 'answer')}
+                  title={hintLevel === 'none' ? 'Highlight the piece to move' : 'Reveal the best move'}
                 >
-                  💡 {hintLevel === 'none' ? 'Hint (Highlight Piece)' : `Show Best (${currentItem.bestMoveSan})`}
+                  <IconLightbulb size={13} /> {hintLevel === 'none' ? 'Hint' : `Show Best (${currentItem.bestMoveSan})`}
                 </button>
               )}
               <button
@@ -685,8 +694,9 @@ export const TacticsMissedPanel: React.FC<Props> = ({
                 onClick={() =>
                   setIdx((i) => (filteredItems.length > 0 ? (i - 1 + filteredItems.length) % filteredItems.length : 0))
                 }
+                title="Previous tactic"
               >
-                ◀ Prev
+                <ChevronLeft size={13} />
               </button>
               <button
                 type="button"
@@ -696,32 +706,49 @@ export const TacticsMissedPanel: React.FC<Props> = ({
                   setIdx((i) => (filteredItems.length > 0 ? (i + 1) % filteredItems.length : 0))
                 }
               >
-                Next Tactic ▶
+                Next Tactic <ChevronRight size={13} />
               </button>
-              <button
-                type="button"
-                className="li-btn blue"
-                onClick={() =>
-                  onStartCoachSession({
-                    fen: currentItem.fen,
-                    userColor: currentItem.color,
-                    title: `Missed ${CHESS_TACTIC_META[currentItem.primaryTactic].label} (Move ${currentItem.moveNumber})`,
-                    subtitle: `In your game you played ${currentItem.playedSan}. Best was ${currentItem.bestMoveSan}!`,
-                    mode: 'practice',
-                  })
+              <PopMenu
+                title="More options"
+                buttonClassName="li-btn"
+                align="left"
+                up
+                label={
+                  <>
+                    More <IconChevronDown size={12} />
+                  </>
                 }
               >
-                ★ Practice vs. Coach
-              </button>
-              {onOpenGameReview && (
-                <button
-                  type="button"
-                  className="li-btn"
-                  onClick={() => onOpenGameReview(currentItem.gameId)}
-                >
-                  Open Original Game
-                </button>
-              )}
+                {(close) => (
+                  <>
+                    <PopMenuItem
+                      icon={<IconStar size={14} />}
+                      label="Practice vs. Coach"
+                      title="Play this position out against the Coach"
+                      onClick={() => {
+                        close();
+                        onStartCoachSession({
+                          fen: currentItem.fen,
+                          userColor: currentItem.color,
+                          title: `Missed ${CHESS_TACTIC_META[currentItem.primaryTactic].label} (Move ${currentItem.moveNumber})`,
+                          subtitle: `In your game you played ${currentItem.playedSan}. Best was ${currentItem.bestMoveSan}!`,
+                          mode: 'practice',
+                        });
+                      }}
+                    />
+                    {onOpenGameReview && (
+                      <PopMenuItem
+                        icon={<IconBarChart size={14} />}
+                        label="Open original game"
+                        onClick={() => {
+                          close();
+                          onOpenGameReview(currentItem.gameId);
+                        }}
+                      />
+                    )}
+                  </>
+                )}
+              </PopMenu>
             </div>
           </div>
         </div>

@@ -274,6 +274,88 @@ export const IconSliders: React.FC<IconProps> = (props) => (
   </BaseSvg>
 );
 
+export const IconFilm: React.FC<IconProps> = (props) => (
+  <BaseSvg {...props}>
+    <rect x="2" y="3" width="20" height="18" rx="2" />
+    <path d="M7 3v18M17 3v18M2 8h5M2 16h5M17 8h5M17 16h5" />
+  </BaseSvg>
+);
+
+export const IconHeart: React.FC<IconProps & { filled?: boolean }> = ({ filled, ...props }) => (
+  <BaseSvg {...props}>
+    <path
+      fill={filled ? 'currentColor' : 'none'}
+      d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"
+    />
+  </BaseSvg>
+);
+
+export const IconPencil: React.FC<IconProps> = (props) => (
+  <BaseSvg {...props}>
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z" />
+  </BaseSvg>
+);
+
+export const IconUpload: React.FC<IconProps> = (props) => (
+  <BaseSvg {...props}>
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <polyline points="17 8 12 3 7 8" />
+    <line x1="12" y1="3" x2="12" y2="15" />
+  </BaseSvg>
+);
+
+export const IconDownload: React.FC<IconProps> = (props) => (
+  <BaseSvg {...props}>
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <polyline points="7 10 12 15 17 10" />
+    <line x1="12" y1="15" x2="12" y2="3" />
+  </BaseSvg>
+);
+
+export const IconPlus: React.FC<IconProps> = (props) => (
+  <BaseSvg {...props}>
+    <line x1="12" y1="5" x2="12" y2="19" />
+    <line x1="5" y1="12" x2="19" y2="12" />
+  </BaseSvg>
+);
+
+export const IconArrowLeft: React.FC<IconProps> = (props) => (
+  <BaseSvg {...props}>
+    <line x1="19" y1="12" x2="5" y2="12" />
+    <polyline points="12 19 5 12 12 5" />
+  </BaseSvg>
+);
+
+export const IconChevronDown: React.FC<IconProps> = (props) => (
+  <BaseSvg {...props}>
+    <polyline points="6 9 12 15 18 9" />
+  </BaseSvg>
+);
+
+export const IconPalette: React.FC<IconProps> = (props) => (
+  <BaseSvg {...props}>
+    <path d="M12 22a10 10 0 1 1 10-10c0 2.76-2.24 4-4 4h-1.5a1.5 1.5 0 0 0-1.06 2.56A1.5 1.5 0 0 1 14.5 21 9.9 9.9 0 0 1 12 22z" />
+    <circle cx="7.5" cy="10.5" r="1" />
+    <circle cx="12" cy="7" r="1" />
+    <circle cx="16.5" cy="10.5" r="1" />
+  </BaseSvg>
+);
+
+export const IconSettings: React.FC<IconProps> = (props) => (
+  <BaseSvg {...props}>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68 1.65 1.65 0 0 0 10 3.17V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+  </BaseSvg>
+);
+
+export const IconKeyboard: React.FC<IconProps> = (props) => (
+  <BaseSvg {...props}>
+    <rect x="2" y="6" width="20" height="12" rx="2" />
+    <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" />
+  </BaseSvg>
+);
+
 export const GameArcIcon: React.FC<IconProps & { arc: GameArcType }> = ({ arc, ...props }) => {
   switch (arc) {
     case 'wild_rollercoaster':

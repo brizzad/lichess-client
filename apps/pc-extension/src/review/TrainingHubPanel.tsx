@@ -20,6 +20,17 @@ import {
 } from '@lichessreview/review-core';
 import { listRecentReports } from '../storage/reviewDb';
 import { playMoveSound } from './soundEngine';
+import {
+  IconBarChart,
+  IconCheck,
+  IconChevronDown,
+  IconLightbulb,
+  IconPlay,
+  IconRefresh,
+  IconStar,
+  IconX,
+} from '../components/Icons';
+import { ChevronRight, PopMenu, PopMenuItem } from './PopMenu';
 import type { PlayCoachInitialPosition } from './PlayVsCoachPanel';
 
 export type TrainingHubTab = 'plan' | 'mistakes' | 'drills' | 'vision';
@@ -407,40 +418,39 @@ export const TrainingHubPanel: React.FC<Props> = ({
       <div className="play-coach-topbar">
         <div className="play-coach-title">
           <strong>Training Hub</strong>
-          <span className="play-coach-badge">Offline · 100% Free · Fair-Play Safe</span>
         </div>
         <div className="play-coach-setup">
           <button
             type="button"
-            className={`li-btn ${tab === 'plan' ? 'blue' : ''}`}
+            className={`mode-btn ${tab === 'plan' ? 'active' : ''}`}
             onClick={() => setTab('plan')}
           >
             Training Plan
           </button>
           <button
             type="button"
-            className={`li-btn ${tab === 'mistakes' ? 'blue' : ''}`}
+            className={`mode-btn ${tab === 'mistakes' ? 'active' : ''}`}
             onClick={() => setTab('mistakes')}
           >
             My Mistakes ({duePuzzles.length})
           </button>
           <button
             type="button"
-            className={`li-btn ${tab === 'drills' ? 'blue' : ''}`}
+            className={`mode-btn ${tab === 'drills' ? 'active' : ''}`}
             onClick={() => setTab('drills')}
           >
             Endgame &amp; Drills ({completedDrillSet.size}/{STRUCTURED_DRILLS.length})
           </button>
           <button
             type="button"
-            className={`li-btn ${tab === 'vision' ? 'blue' : ''}`}
+            className={`mode-btn ${tab === 'vision' ? 'active' : ''}`}
             onClick={() => setTab('vision')}
           >
             Vision Trainer
           </button>
           {onClose && (
-            <button type="button" className="li-btn" onClick={onClose}>
-              ✕ Close
+            <button type="button" className="icon-btn" onClick={onClose} title="Close and return to the review">
+              <IconX size={15} />
             </button>
           )}
         </div>
@@ -493,7 +503,7 @@ export const TrainingHubPanel: React.FC<Props> = ({
                 <div>
                   <button
                     type="button"
-                    className={`li-btn ${idx === 0 ? 'green' : 'blue'}`}
+                    className={`li-btn ${idx === 0 ? 'green' : ''}`}
                     onClick={() => {
                       if (act.target.kind === 'mistakes') setTab('mistakes');
                       else if (act.target.kind === 'vision') setTab('vision');
@@ -534,7 +544,7 @@ export const TrainingHubPanel: React.FC<Props> = ({
             <div style={{ display: 'flex', gap: 6 }}>
               <button
                 type="button"
-                className={`li-btn ${!showAllPuzzles ? 'blue' : ''}`}
+                className={`mode-btn ${!showAllPuzzles ? 'active' : ''}`}
                 onClick={() => {
                   setShowAllPuzzles(false);
                   setPuzzleIdx(0);
@@ -544,7 +554,7 @@ export const TrainingHubPanel: React.FC<Props> = ({
               </button>
               <button
                 type="button"
-                className={`li-btn ${showAllPuzzles ? 'blue' : ''}`}
+                className={`mode-btn ${showAllPuzzles ? 'active' : ''}`}
                 onClick={() => {
                   setShowAllPuzzles(true);
                   setPuzzleIdx(0);
@@ -568,7 +578,7 @@ export const TrainingHubPanel: React.FC<Props> = ({
               </strong>
               <p style={{ margin: '0 0 12px 0', fontSize: 13, color: 'var(--li-muted)' }}>
                 {allPuzzles.length === 0
-                  ? 'Review a few of your Lichess games and your blunders & missed tactics will automatically appear here for spaced-repetition training.'
+                  ? 'Review a few games and your mistakes will show up here.'
                   : 'Switch to "All" above to keep drilling, or try an Endgame Drill.'}
               </p>
               {allPuzzles.length > 0 && (
@@ -644,8 +654,9 @@ export const TrainingHubPanel: React.FC<Props> = ({
                         type="button"
                         className="li-btn"
                         onClick={() => setPuzzleHint(puzzleHint === 'none' ? 'piece' : 'answer')}
+                        title={puzzleHint === 'none' ? 'Highlight the piece to move' : 'Reveal the best move'}
                       >
-                        💡 {puzzleHint === 'none' ? 'Hint (Highlight Piece)' : `Show Best (${currentPuzzle.bestMoveSan})`}
+                        <IconLightbulb size={13} /> {puzzleHint === 'none' ? 'Hint' : `Show Best (${currentPuzzle.bestMoveSan})`}
                       </button>
                     </>
                   )}
@@ -656,32 +667,48 @@ export const TrainingHubPanel: React.FC<Props> = ({
                       setPuzzleIdx((idx) => (activeQueue.length > 0 ? (idx + 1) % activeQueue.length : 0))
                     }
                   >
-                    Next Mistake ▶
+                    Next Mistake <ChevronRight size={13} />
                   </button>
-                  <button
-                    type="button"
-                    className="li-btn blue"
-                    onClick={() =>
-                      onStartCoachSession({
-                        fen: currentPuzzle.fen,
-                        userColor: currentPuzzle.color,
-                        title: `Practice vs. Coach (Move ${currentPuzzle.moveNumber} vs. ${currentPuzzle.opponentName})`,
-                        subtitle: `In your game you played ${currentPuzzle.playedSan}. Play out this position against the Coach!`,
-                        mode: 'practice',
-                      })
+                  <PopMenu
+                    title="More options"
+                    buttonClassName="li-btn"
+                    align="left"
+                    up
+                    label={
+                      <>
+                        More <IconChevronDown size={12} />
+                      </>
                     }
                   >
-                    ★ Practice From Here vs. Coach
-                  </button>
-                  {onOpenGameReview && (
-                    <button
-                      type="button"
-                      className="li-btn"
-                      onClick={() => onOpenGameReview(currentPuzzle.gameId)}
-                    >
-                      Open Original Game
-                    </button>
-                  )}
+                    {(close) => (
+                      <>
+                        <PopMenuItem
+                          icon={<IconStar size={14} />}
+                          label="Practice from here vs. Coach"
+                          onClick={() => {
+                            close();
+                            onStartCoachSession({
+                              fen: currentPuzzle.fen,
+                              userColor: currentPuzzle.color,
+                              title: `Practice vs. Coach (Move ${currentPuzzle.moveNumber} vs. ${currentPuzzle.opponentName})`,
+                              subtitle: `In your game you played ${currentPuzzle.playedSan}. Play out this position against the Coach!`,
+                              mode: 'practice',
+                            });
+                          }}
+                        />
+                        {onOpenGameReview && (
+                          <PopMenuItem
+                            icon={<IconBarChart size={14} />}
+                            label="Open original game"
+                            onClick={() => {
+                              close();
+                              onOpenGameReview(currentPuzzle.gameId);
+                            }}
+                          />
+                        )}
+                      </>
+                    )}
+                  </PopMenu>
                 </div>
               </div>
             </div>
@@ -695,7 +722,7 @@ export const TrainingHubPanel: React.FC<Props> = ({
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button
               type="button"
-              className={`li-btn ${drillCat === 'all' ? 'blue' : ''}`}
+              className={`mode-btn ${drillCat === 'all' ? 'active' : ''}`}
               onClick={() => setDrillCat('all')}
             >
               All ({STRUCTURED_DRILLS.length})
@@ -704,7 +731,7 @@ export const TrainingHubPanel: React.FC<Props> = ({
               <button
                 key={cat}
                 type="button"
-                className={`li-btn ${drillCat === cat ? 'blue' : ''}`}
+                className={`mode-btn ${drillCat === cat ? 'active' : ''}`}
                 onClick={() => setDrillCat(cat)}
               >
                 {DRILL_CATEGORY_LABELS[cat]}
@@ -736,8 +763,12 @@ export const TrainingHubPanel: React.FC<Props> = ({
                 >
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                      <strong style={{ fontSize: 14, color: 'var(--li-text-bright)' }}>
-                        {done ? '✓ ' : ''}
+                      <strong style={{ fontSize: 14, color: 'var(--li-text-bright)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        {done && (
+                          <span style={{ color: 'var(--c-good-text)', display: 'inline-flex' }} title="Completed">
+                            <IconCheck size={13} />
+                          </span>
+                        )}
                         {drill.title}
                       </strong>
                       <span
@@ -766,7 +797,7 @@ export const TrainingHubPanel: React.FC<Props> = ({
                       className={`li-btn ${done ? '' : 'green'}`}
                       onClick={() => startDrill(drill)}
                     >
-                      {done ? '↻ Replay Drill' : '▶ Start Drill'}
+                      {done ? <><IconRefresh size={13} /> Replay Drill</> : <><IconPlay size={13} /> Start Drill</>}
                     </button>
                   </div>
                 </div>
@@ -798,7 +829,7 @@ export const TrainingHubPanel: React.FC<Props> = ({
             <div>
               <strong style={{ fontSize: 16, color: 'var(--li-text-bright)' }}>Board Vision Trainer</strong>
               <div style={{ fontSize: 12.5, color: 'var(--li-muted)', marginTop: 4 }}>
-                Click the target square as fast as you can in 30 seconds to build instant coordinate fluency.
+                Click the named square as fast as you can for 30 seconds.
               </div>
             </div>
 
@@ -857,7 +888,7 @@ export const TrainingHubPanel: React.FC<Props> = ({
             </div>
 
             <button type="button" className="li-btn green" onClick={startVisionRound}>
-              {visionRunning ? '↻ Restart 30s Round' : '▶ Start 30s Vision Drill'}
+              {visionRunning ? <><IconRefresh size={13} /> Restart 30s Round</> : <><IconPlay size={13} /> Start 30s Vision Drill</>}
             </button>
           </div>
         </div>

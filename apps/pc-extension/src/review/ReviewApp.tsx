@@ -69,18 +69,23 @@ import {
 import {
   ClassSymbolIcon,
   GameArcIcon,
+  IconActivity,
   IconAlertTriangle,
+  IconArrowLeft,
   IconBarChart,
   IconBolt,
   IconBook,
   IconCheck,
+  IconChevronDown,
   IconClock,
   IconCompass,
   IconCopy,
   IconEye,
   IconEyeOff,
+  IconFilm,
   IconFlame,
   IconGrid,
+  IconKeyboard,
   IconKnight,
   IconLightbulb,
   IconMessage,
@@ -88,6 +93,7 @@ import {
   IconPlay,
   IconRefresh,
   IconSearch,
+  IconSettings,
   IconSkipBack,
   IconSkipForward,
   IconSliders,
@@ -95,10 +101,13 @@ import {
   IconTarget,
   IconTrendingUp,
   IconTrophy,
+  IconUpload,
+  IconDownload,
   IconVolume,
   IconVolumeOff,
   IconX,
 } from '../components/Icons';
+import { ChevronLeft, ChevronRight, PopMenu, PopMenuDivider, PopMenuItem } from './PopMenu';
 
 interface ClassMeta {
   label: string;
@@ -1951,20 +1960,19 @@ export const ReviewApp: React.FC = () => {
               <>
                 <button
                   type="button"
-                  className="li-btn"
+                  className="icon-btn"
                   onClick={() =>
                     (
                       window as unknown as { lichessReviewDesktop?: { backToLichess?: () => void } }
                     ).lichessReviewDesktop?.backToLichess?.()
                   }
                   title="Return to Lichess (Alt+B)"
-                  style={{ marginRight: 6 }}
                 >
-                  ← Back to Lichess
+                  <IconArrowLeft size={14} /> Lichess
                 </button>
                 <button
                   type="button"
-                  className="li-btn"
+                  className="icon-btn"
                   onClick={() =>
                     (
                       window as unknown as {
@@ -1975,9 +1983,8 @@ export const ReviewApp: React.FC = () => {
                     ).lichessReviewDesktop?.openPlugins?.('installed')
                   }
                   title="Manage or submit plugins (Ctrl+Shift+P)"
-                  style={{ marginRight: 6 }}
                 >
-                  Plugins
+                  <IconGrid size={14} /> Plugins
                 </button>
               </>
             )}
@@ -1987,120 +1994,135 @@ export const ReviewApp: React.FC = () => {
               outpost<span className="li-brand-tld">.review</span>
             </span>
           </span>
-          {engineStatus && <span className="li-engine-pill">{engineStatus.label}</span>}
-          {savedUsername && (
-            <button
-              type="button"
-              className="li-engine-pill"
-              onClick={() => setActiveTab('profile')}
-              title="Your Lichess username (used to place you on the bottom of the board). Click to change."
-              style={{
-                background: 'var(--c-bg-zebra)',
-                color: 'var(--c-font-clearer)',
-                borderColor: 'var(--c-border)',
-                cursor: 'pointer',
-              }}
-            >
-              @{savedUsername}
-            </button>
-          )}
-          {report?.speed && (
-            <span className="li-engine-pill" style={{ background: 'var(--c-bg-zebra)', color: 'var(--c-font)', borderColor: 'var(--c-border)' }}>
-              {report.speed.toUpperCase()}
+          {(savedUsername || report?.speed || engineStatus) && (
+            <span className="li-header-meta" title={engineStatus ? `Engine: ${engineStatus.label}` : undefined}>
+              {savedUsername && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('profile')}
+                  title="Your Lichess username (used to place you on the bottom of the board). Click to change."
+                >
+                  @{savedUsername}
+                </button>
+              )}
+              {report?.speed && <>{savedUsername ? ' · ' : ''}{report.speed}</>}
+              {engineStatus && <>{savedUsername || report?.speed ? ' · ' : ''}{engineStatus.label}</>}
             </span>
           )}
-          <button
-            type="button"
-            className={`li-btn ${playCoachOpen ? 'blue' : 'green'}`}
-            onClick={() => {
-              if (playCoachOpen) {
-                setPlayCoachOpen(false);
-                setCoachInitialPosition(null);
-              } else {
-                openCoachWithPosition(null);
-              }
-            }}
-            title="Play an offline guided training game against Personality Bots with live Coach feedback"
-            style={{ padding: '4px 10px', fontSize: 12 }}
-          >
-            {playCoachOpen ? '← Back to Review' : '★ Play vs. Coach'}
-          </button>
-          <button
-            type="button"
-            className={`li-btn ${trainingHubOpen ? 'blue' : ''}`}
-            onClick={() => {
-              if (trainingHubOpen) {
-                setTrainingHubOpen(false);
-              } else {
-                openTrainingHub('plan');
-              }
-            }}
-            title="Personal Training Plan, My Mistakes spaced-repetition puzzles, Endgame Drills & Vision Trainer"
-            style={{ padding: '4px 10px', fontSize: 12 }}
-          >
-            {trainingHubOpen ? '← Back to Review' : 'Training Hub'}
-          </button>
-          <button
-            type="button"
-            className={`li-btn ${tacticsMissedOpen ? 'blue' : ''}`}
-            onClick={() => {
-              if (tacticsMissedOpen) {
-                setTacticsMissedOpen(false);
-              } else {
-                openTacticsMissed();
-              }
-            }}
-            title="Drill every tactic you missed across reviewed & coach-trained games with spot-rate overview"
-            style={{ padding: '4px 10px', fontSize: 12 }}
-          >
-            {tacticsMissedOpen ? '← Back to Review' : '🎯 Tactics I Missed'}
-          </button>
         </div>
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            runReview(gameIdInput);
-          }}
-          style={{ display: 'flex', gap: 6 }}
-        >
-          <input
-            value={gameIdInput}
-            onChange={(e) => setGameIdInput(e.target.value)}
-            onPaste={(e) => {
-              const pasted = e.clipboardData.getData('text');
-              if (looksLikePgn(pasted)) {
-                e.preventDefault();
-                setPgnDialog({ text: pasted });
-              }
-            }}
-            placeholder={t('import.placeholder')}
-            style={{
-              padding: '6px 10px',
-              borderRadius: 3,
-              border: '1px solid var(--li-border)',
-              background: 'var(--li-inset)',
-              color: 'var(--li-text-bright)',
-              width: 240,
-            }}
-          />
-          <button type="submit" className="li-btn green" disabled={!savedUsername}>
-            {t('import.review')}
-          </button>
-          <button type="button" className="li-btn" disabled={!savedUsername} onClick={() => setPgnDialog({ text: '' })}>
-            {t('import.pgnButton')}
-          </button>
-          {report && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {(playCoachOpen || trainingHubOpen || tacticsMissedOpen) && (
             <button
               type="button"
               className="li-btn"
-              title="Force fresh Stockfish 19 re-analysis"
-              onClick={() => runReview(report.gameId, true)}
+              onClick={() => {
+                setPlayCoachOpen(false);
+                setCoachInitialPosition(null);
+                setTrainingHubOpen(false);
+                setTacticsMissedOpen(false);
+              }}
+              title="Close the trainer and return to the game review"
             >
-              ↻ {t('import.reanalyze')}
+              <IconArrowLeft size={13} /> Back to Review
             </button>
           )}
-        </form>
+          <PopMenu
+            title="Training: Play vs. Coach, Training Hub, Tactics I Missed"
+            buttonClassName="li-btn"
+            label={
+              <>
+                <IconTarget size={13} /> Train <IconChevronDown size={12} />
+              </>
+            }
+          >
+            {(close) => (
+              <>
+                <PopMenuItem
+                  icon={<IconKnight size={14} />}
+                  label="Play vs. Coach"
+                  checked={playCoachOpen || undefined}
+                  title="Play an offline guided training game against Personality Bots with live Coach feedback"
+                  onClick={() => {
+                    close();
+                    openCoachWithPosition(null);
+                  }}
+                />
+                <PopMenuItem
+                  icon={<IconTrophy size={14} />}
+                  label="Training Hub"
+                  checked={trainingHubOpen || undefined}
+                  title="Personal Training Plan, My Mistakes spaced-repetition puzzles, Endgame Drills & Vision Trainer"
+                  onClick={() => {
+                    close();
+                    openTrainingHub('plan');
+                  }}
+                />
+                <PopMenuItem
+                  icon={<IconTarget size={14} />}
+                  label="Tactics I Missed"
+                  checked={tacticsMissedOpen || undefined}
+                  title="Drill every tactic you missed across reviewed & coach-trained games with spot-rate overview"
+                  onClick={() => {
+                    close();
+                    openTacticsMissed();
+                  }}
+                />
+              </>
+            )}
+          </PopMenu>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              runReview(gameIdInput);
+            }}
+            style={{ display: 'flex', gap: 6 }}
+          >
+            <input
+              className="li-header-input"
+              value={gameIdInput}
+              onChange={(e) => setGameIdInput(e.target.value)}
+              onPaste={(e) => {
+                const pasted = e.clipboardData.getData('text');
+                if (looksLikePgn(pasted)) {
+                  e.preventDefault();
+                  setPgnDialog({ text: pasted });
+                }
+              }}
+              placeholder={t('import.placeholder')}
+            />
+            <button type="submit" className="li-btn green" disabled={!savedUsername}>
+              {t('import.review')}
+            </button>
+            <PopMenu title="More import options" label={<IconChevronDown size={14} />}>
+              {(close) => (
+                <>
+                  <PopMenuItem
+                    icon={<IconUpload size={14} />}
+                    label={t('import.pgnButton')}
+                    disabled={!savedUsername}
+                    onClick={() => {
+                      close();
+                      setPgnDialog({ text: '' });
+                    }}
+                  />
+                  {report && (
+                    <PopMenuItem
+                      icon={<IconRefresh size={14} />}
+                      label={t('import.reanalyze')}
+                      title="Force fresh Stockfish 19 re-analysis"
+                      onClick={() => {
+                        close();
+                        runReview(report.gameId, true);
+                      }}
+                    />
+                  )}
+                </>
+              )}
+            </PopMenu>
+          </form>
+        </div>
       </header>
 
       {pgnDialog && (
@@ -2263,8 +2285,9 @@ export const ReviewApp: React.FC = () => {
                             setExplainAutoPlay(false);
                             setExplainStepIdx((i) => Math.max(0, i - 1));
                           }}
+                          title="Previous step"
                         >
-                          ◀
+                          <ChevronLeft size={12} />
                         </button>
                         <button
                           type="button"
@@ -2274,15 +2297,17 @@ export const ReviewApp: React.FC = () => {
                             setExplainAutoPlay(false);
                             setExplainStepIdx((i) => Math.min(explainLine.steps.length - 1, i + 1));
                           }}
+                          title="Next step"
                         >
-                          ▶
+                          <ChevronRight size={12} />
                         </button>
                         <button
                           type="button"
                           className="mobile-coach-chip red"
                           onClick={stopExplaining}
+                          title="Stop explaining"
                         >
-                          ✕
+                          <IconX size={12} />
                         </button>
                       </div>
                     </div>
@@ -2369,7 +2394,7 @@ export const ReviewApp: React.FC = () => {
                               setRetryFeedback(`Hint: look closely at your piece on ${sq}!`);
                             }}
                           >
-                            💡 Hint
+                            <IconLightbulb size={11} /> Hint
                           </button>
                         )}
                       </div>
@@ -2526,14 +2551,14 @@ export const ReviewApp: React.FC = () => {
                   onClick={() => { setAutoPlay(false); jumpToPly(Math.max(0, plyIdx - 1)); }}
                   title="Previous move (←)"
                 >
-                  ◀
+                  <ChevronLeft size={15} />
                 </button>
                 <button
                   className="li-btn"
                   onClick={() => { setAutoPlay(false); jumpToPly(Math.min(report.moves.length - 1, plyIdx + 1)); }}
                   title="Next move (→)"
                 >
-                  ▶
+                  <ChevronRight size={15} />
                 </button>
                 <button
                   className="li-btn"
@@ -2545,49 +2570,41 @@ export const ReviewApp: React.FC = () => {
                 <button
                   className="li-btn"
                   onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
-                  title="Flip board"
+                  title="Flip board (F)"
                 >
-                  <IconRefresh size={13} /> Flip
+                  <IconRefresh size={13} />
                 </button>
               </div>
 
-              {/* Compact optional / niche tools tray */}
-              <div className="niche-tray">
+              {/* Board toolbar: the few most-used toggles + one settings menu (like Lichess's analysis menu) */}
+              <div className="board-tools">
                 <button
-                  className={`niche-btn ${autoPlay ? 'active' : ''}`}
+                  type="button"
+                  className={`icon-btn ${autoPlay ? 'active' : ''}`}
                   onClick={() => setAutoPlay((v) => !v)}
-                  title="Auto-play moves like a replay"
+                  title={autoPlay ? 'Pause auto-play (Space)' : 'Auto-play moves like a replay (Space)'}
                 >
-                  {autoPlay ? <><IconPause size={12} /> Pause</> : <><IconPlay size={12} /> Auto</>}
+                  {autoPlay ? <IconPause size={15} /> : <IconPlay size={15} />}
                 </button>
                 <button
-                  className={`niche-btn ${showHeatmap ? 'active' : autoShowHeatmap ? 'auto-active' : ''}`}
-                  onClick={() => setShowHeatmap((v) => !v)}
-                  title={
-                    showHeatmap
-                      ? 'Square Control Heatmap pinned ON (click to unpin)'
-                      : autoShowHeatmap
-                      ? 'Auto-shown for this positional move (click to pin ON for all moves)'
-                      : 'Square Control Heatmap (Green=You, Red=Opponent, Yellow=Contested)'
-                  }
+                  type="button"
+                  className={`icon-btn ${showBestArrow ? 'active' : ''}`}
+                  onClick={() => setShowBestArrow((v) => !v)}
+                  title="Toggle green Best Move arrow on board (Shortcut: B)"
                 >
-                  <IconFlame size={12} /> Control
+                  <IconCompass size={15} />
                 </button>
                 <button
-                  className={`niche-btn ${showThreatArrows ? 'active' : autoShowThreatArrow ? 'auto-active' : ''}`}
-                  onClick={() => setShowThreatArrows((v) => !v)}
-                  title={
-                    showThreatArrows
-                      ? 'Threat Arrows pinned ON (click to unpin)'
-                      : autoShowThreatArrow
-                      ? 'Auto-shown for this move’s threat (click to pin ON for all moves)'
-                      : "Show red arrow for opponent's top threat"
-                  }
+                  type="button"
+                  className={`icon-btn ${showEngineLines ? 'active' : ''}`}
+                  onClick={() => setShowEngineLines((v) => !v)}
+                  title="Show Stockfish top engine lines (MultiPV)"
                 >
-                  <IconTarget size={12} /> Threats
+                  <IconBarChart size={15} />
                 </button>
                 <button
-                  className={`niche-btn ${hideEvalBar ? 'active' : retryActive ? 'auto-active' : ''}`}
+                  type="button"
+                  className={`icon-btn ${hideEvalBar ? 'active' : retryActive ? 'auto-active' : ''}`}
                   onClick={() => setHideEvalBar((v) => !v)}
                   title={
                     hideEvalBar
@@ -2597,77 +2614,103 @@ export const ReviewApp: React.FC = () => {
                       : 'Hide Eval Bar (Blind Mode)'
                   }
                 >
-                  {hideEvalBar || retryActive ? <><IconEye size={12} /> Eval</> : <><IconEyeOff size={12} /> Eval</>}
+                  {hideEvalBar || retryActive ? <IconEyeOff size={15} /> : <IconEye size={15} />}
                 </button>
-                <button
-                  className={`niche-btn ${voiceEnabled ? 'active' : ''}`}
-                  onClick={() => {
-                    const next = !voiceEnabled;
-                    setVoiceEnabled(next);
-                    try {
-                      window.localStorage.setItem('lichessreview_sound', String(next));
-                    } catch {
-                      // ignore
-                    }
-                    if (next) {
-                      unlockSoundEngine();
-                    }
-                  }}
-                  title="Toggle Lichess Classic Chess Sound FX"
-                >
-                  {voiceEnabled ? <><IconVolume size={12} /> Sound</> : <><IconVolumeOff size={12} /> Sound</>}
-                </button>
-                {isTtsSupported() && (
-                  <button
-                    className={`niche-btn ${ttsEnabled ? 'active' : ''}`}
-                    onClick={() => toggleTts(!ttsEnabled)}
-                    title="Optional Coach Text-to-Speech (automatically uses short responses so Coach never rambles)"
-                  >
-                    <IconMessage size={12} /> {ttsEnabled ? 'Voice: On' : 'Voice: Off'}
-                  </button>
-                )}
-                <button
-                  className={`niche-btn ${showBestArrow ? 'active' : ''}`}
-                  onClick={() => setShowBestArrow((v) => !v)}
-                  title="Toggle green Best Move arrow on board (Shortcut: B)"
-                >
-                  <IconCompass size={12} /> Arrow
-                </button>
-                <button
-                  className={`niche-btn ${showMoveBadges ? 'active' : ''}`}
-                  onClick={() => setShowMoveBadges((v) => !v)}
-                  title="Toggle move classification badges on the board"
-                >
-                  <IconStar size={12} /> Badges
-                </button>
-                <button
-                  className={`niche-btn ${showEngineLines ? 'active' : ''}`}
-                  onClick={() => setShowEngineLines((v) => !v)}
-                  title="Show Stockfish top engine lines (MultiPV)"
-                >
-                  <IconBarChart size={12} /> Lines
-                </button>
-                <button
-                  className={`niche-btn ${showShortcuts ? 'active' : ''}`}
-                  onClick={() => setShowShortcuts((v) => !v)}
-                  title="Keyboard shortcuts (?)"
-                >
-                  ? Keys
-                </button>
-                <button
-                  className="niche-btn"
-                  onClick={() => {
-                    if (currentFenForMaterial) {
-                      navigator.clipboard?.writeText(currentFenForMaterial).then(() => {
-                        setFenCopied(true);
-                        setTimeout(() => setFenCopied(false), 1500);
-                      });
-                    }
-                  }}
-                  title="Copy current position FEN"
-                >
-                  {fenCopied ? <><IconCheck size={12} /> FEN</> : <><IconCopy size={12} /> FEN</>}
-                </button>
+                <span className="spacer" />
+                <PopMenu title="Board settings & tools" label={<IconSettings size={15} />} up>
+                  {(close) => (
+                    <>
+                      <PopMenuDivider label="Board" />
+                      <PopMenuItem
+                        icon={<IconFlame size={14} />}
+                        label="Square control heatmap"
+                        checked={showHeatmap}
+                        auto={autoShowHeatmap}
+                        title={
+                          showHeatmap
+                            ? 'Square Control Heatmap pinned ON (click to unpin)'
+                            : autoShowHeatmap
+                            ? 'Auto-shown for this positional move (click to pin ON for all moves)'
+                            : 'Square Control Heatmap (Green=You, Red=Opponent, Yellow=Contested)'
+                        }
+                        onClick={() => setShowHeatmap((v) => !v)}
+                      />
+                      <PopMenuItem
+                        icon={<IconTarget size={14} />}
+                        label="Threat arrows"
+                        checked={showThreatArrows}
+                        auto={autoShowThreatArrow}
+                        title={
+                          showThreatArrows
+                            ? 'Threat Arrows pinned ON (click to unpin)'
+                            : autoShowThreatArrow
+                            ? 'Auto-shown for this move’s threat (click to pin ON for all moves)'
+                            : "Show red arrow for opponent's top threat"
+                        }
+                        onClick={() => setShowThreatArrows((v) => !v)}
+                      />
+                      <PopMenuItem
+                        icon={<IconStar size={14} />}
+                        label="Move badges"
+                        checked={showMoveBadges}
+                        title="Toggle move classification badges on the board"
+                        onClick={() => setShowMoveBadges((v) => !v)}
+                      />
+                      <PopMenuDivider label="Sound" />
+                      <PopMenuItem
+                        icon={voiceEnabled ? <IconVolume size={14} /> : <IconVolumeOff size={14} />}
+                        label="Move sounds"
+                        checked={voiceEnabled}
+                        title="Toggle Lichess Classic Chess Sound FX"
+                        onClick={() => {
+                          const next = !voiceEnabled;
+                          setVoiceEnabled(next);
+                          try {
+                            window.localStorage.setItem('lichessreview_sound', String(next));
+                          } catch {
+                            // ignore
+                          }
+                          if (next) {
+                            unlockSoundEngine();
+                          }
+                        }}
+                      />
+                      {isTtsSupported() && (
+                        <PopMenuItem
+                          icon={<IconMessage size={14} />}
+                          label="Coach voice"
+                          hint="V"
+                          checked={ttsEnabled}
+                          title="Optional Coach Text-to-Speech (automatically uses short responses so Coach never rambles)"
+                          onClick={() => toggleTts(!ttsEnabled)}
+                        />
+                      )}
+                      <PopMenuDivider />
+                      <PopMenuItem
+                        icon={fenCopied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+                        label={fenCopied ? 'FEN copied' : 'Copy FEN'}
+                        title="Copy current position FEN"
+                        onClick={() => {
+                          if (currentFenForMaterial) {
+                            navigator.clipboard?.writeText(currentFenForMaterial).then(() => {
+                              setFenCopied(true);
+                              setTimeout(() => setFenCopied(false), 1500);
+                            });
+                          }
+                        }}
+                      />
+                      <PopMenuItem
+                        icon={<IconKeyboard size={14} />}
+                        label="Keyboard shortcuts"
+                        hint="?"
+                        onClick={() => {
+                          close();
+                          setShowShortcuts(true);
+                        }}
+                      />
+                    </>
+                  )}
+                </PopMenu>
               </div>
             </div>
 
@@ -2696,27 +2739,21 @@ export const ReviewApp: React.FC = () => {
 
               {/* Live Classic vs Reasonable-for-Elo Switcher */}
               <div className="mode-bar">
-                <span style={{ fontSize: 11, color: 'var(--li-muted)', marginRight: 4 }}>
-                  Coach Mode:
-                </span>
-                <button
-                  className={`mode-btn ${report.settingsUsed.mode === 'classic' ? 'active' : ''}`}
-                  onClick={() => switchMode('classic')}
+                <span style={{ fontSize: 11, color: 'var(--li-muted)' }}>Coach</span>
+                <select
+                  className="mode-btn"
+                  value={report.settingsUsed.mode}
+                  title="How strictly the Coach grades moves"
+                  onChange={(e) => {
+                    const m = e.target.value as ReviewMode;
+                    if (m === 'elo-manual') switchMode('elo-manual', report.settingsUsed.manualElo || 800);
+                    else switchMode(m);
+                  }}
                 >
-                  Classic
-                </button>
-                <button
-                  className={`mode-btn ${report.settingsUsed.mode === 'elo-auto' ? 'active' : ''}`}
-                  onClick={() => switchMode('elo-auto')}
-                >
-                  Reasonable for Elo (Auto)
-                </button>
-                <button
-                  className={`mode-btn ${report.settingsUsed.mode === 'elo-manual' ? 'active' : ''}`}
-                  onClick={() => switchMode('elo-manual', report.settingsUsed.manualElo || 800)}
-                >
-                  Manual Elo
-                </button>
+                  <option value="classic">Classic</option>
+                  <option value="elo-auto">Reasonable for Elo (Auto)</option>
+                  <option value="elo-manual">Manual Elo</option>
+                </select>
                 {report.settingsUsed.mode === 'elo-manual' && (
                   <select
                     value={report.settingsUsed.manualElo}
@@ -2788,7 +2825,7 @@ export const ReviewApp: React.FC = () => {
                         Save User
                       </button>
                       <button className="li-btn green" onClick={syncAllGamesForUser}>
-                        ⬇ Grab All Games
+                        <IconDownload size={13} /> Grab All Games
                       </button>
                     </div>
 
@@ -2864,7 +2901,7 @@ export const ReviewApp: React.FC = () => {
                             onClick={openTacticsMissed}
                             title="View your tactical spot-rate overview and drill tactics you missed across all reviewed & trained games"
                           >
-                            🎯 Tactics I Missed
+                            <IconTarget size={13} /> Tactics I Missed
                           </button>
                         </div>
                       )}
@@ -2898,8 +2935,8 @@ export const ReviewApp: React.FC = () => {
                             </h3>
                             <div style={{ fontSize: 11, color: 'var(--li-muted)', marginBottom: 8 }}>
                               {profileModeFilter === 'bullet'
-                                ? 'Bullet is tracked completely separately so fast bullet blunders never skew your Blitz, Rapid, or Classical stats.'
-                                : 'Bullet games are excluded from Overall so chaotic 1-minute scrambles never distort your core chess strengths & weaknesses.'}
+                                ? 'Tracked separately from your other speeds.'
+                                : 'Bullet games are left out of Overall.'}
                             </div>
                             {activeSummary && activeSummary.gamesAnalyzed > 0 ? (
                               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -3002,10 +3039,6 @@ export const ReviewApp: React.FC = () => {
                             <h3 className="coach-title" style={{ marginBottom: 4 }}>
                               Coach Notes &amp; Habits ({GAMEMODE_LABEL[profileModeFilter]})
                             </h3>
-                            <div style={{ fontSize: 11, color: 'var(--li-muted)', marginBottom: 8 }}>
-                              Specific recurring patterns the Coach has spotted across your reviewed{' '}
-                              {GAMEMODE_LABEL[profileModeFilter]} games.
-                            </div>
                             {habits.length > 0 ? (
                               <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
                                 {habits.map((h) => {
@@ -3087,18 +3120,25 @@ export const ReviewApp: React.FC = () => {
                     <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
                       <button
                         type="button"
-                        className="li-btn green"
-                        onClick={() => setPlayCoachOpen(true)}
+                        className="li-btn"
+                        onClick={() => openCoachWithPosition(null)}
+                        title="Live guided training game against Personality Bots with Coach feedback"
                       >
-                        ★ Launch Play vs. Coach (Live Guided Training)
+                        <IconKnight size={13} /> Play vs. Coach
                       </button>
                     </div>
-                    <AdvancedInsightsPanel
-                      username={savedUsername || profileUser}
-                      snapshots={profile?.snapshots ?? []}
-                      syncedGames={savedUserGames}
-                      modeFilter={profileModeFilter}
-                    />
+                    <details className="calm-section">
+                      <summary>
+                        <span className="chev"><IconChevronDown size={13} /></span>
+                        <IconActivity size={13} /> Deep insights
+                      </summary>
+                      <AdvancedInsightsPanel
+                        username={savedUsername || profileUser}
+                        snapshots={profile?.snapshots ?? []}
+                        syncedGames={savedUserGames}
+                        modeFilter={profileModeFilter}
+                      />
+                    </details>
 
                     {/* Audit Chess / Chess X-Ray Style Opening Win-Rate Breakdown */}
                     {openingWinRates.length > 0 && (
@@ -3182,7 +3222,7 @@ export const ReviewApp: React.FC = () => {
                       {filteredUserGames.length === 0 ? (
                         <div style={{ padding: 12, fontSize: 12, color: 'var(--li-muted)' }}>
                           No {GAMEMODE_LABEL[profileModeFilter]} games saved yet for{' '}
-                          {profileUser || 'this username'}. Click <strong>⬇ Grab All Games</strong>{' '}
+                          {profileUser || 'this username'}. Click <strong>Grab All Games</strong>{' '}
                           above to download your Lichess library.
                         </div>
                       ) : (
@@ -3223,7 +3263,7 @@ export const ReviewApp: React.FC = () => {
                                   gap: 4,
                                 }}
                               >
-                                {isRev ? <><IconCheck size={12} /> Reviewed</> : 'Review →'}
+                                {isRev ? <><IconCheck size={12} /> Reviewed</> : <>Review <ChevronRight size={12} /></>}
                               </span>
                             </div>
                           );
@@ -3271,17 +3311,17 @@ export const ReviewApp: React.FC = () => {
                               </span>
                               <span>{coachSummary.workOn}</span>
                             </p>
-                            <div style={{ marginTop: 2 }}>
+                            <div className="overview-meta-line" style={{ margin: '2px 0 0', fontSize: 11 }}>
                               <button
                                 type="button"
-                                className="mode-btn"
+                                className="link-btn"
                                 onClick={() => setActiveTab('profile')}
-                                style={{ fontSize: 11, color: 'var(--c-primary-text)', borderColor: 'var(--c-primary-tint-border)' }}
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
                               >
-                                <IconBarChart size={11} />{' '}
+                                <IconBarChart size={11} />
                                 {coachSummary.baselineGamesCount >= 2 && coachSummary.baselineModeLabel
-                                  ? `Personalized from ${coachSummary.baselineGamesCount} ${coachSummary.baselineModeLabel} games · View Profile →`
-                                  : 'Train on past games in My Profile to personalize Coach →'}
+                                  ? `Personalized from ${coachSummary.baselineGamesCount} ${coachSummary.baselineModeLabel} games`
+                                  : 'Personalize the Coach in My Profile'}
                               </button>
                             </div>
                           </div>
@@ -3289,127 +3329,65 @@ export const ReviewApp: React.FC = () => {
                       );
                     })()}
 
-                    {report.opening?.name && (
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color: 'var(--c-good-text)',
-                          background: 'var(--li-inset)',
-                          border: '1px solid var(--li-border)',
-                          borderRadius: 3,
-                          padding: '6px 10px',
-                          marginBottom: 8,
-                          display: 'flex',
-                          flexWrap: 'wrap',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: 6,
-                        }}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                          <IconBook size={13} /> Opening: <strong>{report.opening.eco ? `${report.opening.eco} · ` : ''}{report.opening.name}</strong>
-                        </span>
-                        {gameStory?.openingDeviation && (
-                          <button
-                            className="mode-btn"
-                            onClick={() => jumpToPly(gameStory.openingDeviation!.moveIdx, true)}
-                            title="Jump to first move out of opening book theory"
-                            style={{
-                              borderColor:
-                                gameStory.openingDeviation.verdict === 'error'
-                                  ? '#e06c75'
-                                  : gameStory.openingDeviation.verdict === 'dubious'
-                                  ? '#f7c631'
-                                  : 'var(--c-good)',
-                            }}
-                          >
-                            First Deviation: {gameStory.openingDeviation.moveNumber}
-                            {gameStory.openingDeviation.color === 'w' ? '.' : '...'}{' '}
-                            {gameStory.openingDeviation.san} ({gameStory.openingDeviation.moverName}) →
-                          </button>
+                    {/* Opening + storyline as two quiet one-liners (links jump to the move) */}
+                    {(report.opening?.name || gameStory) && (
+                      <div className="overview-meta-line" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+                        {report.opening?.name && (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                            <IconBook size={13} />
+                            <strong style={{ color: 'var(--c-font-clear)' }}>
+                              {report.opening.eco ? `${report.opening.eco} · ` : ''}
+                              {report.opening.name}
+                            </strong>
+                            {gameStory?.openingDeviation && (
+                              <>
+                                {' · '}
+                                <button
+                                  type="button"
+                                  className="link-btn"
+                                  onClick={() => jumpToPly(gameStory.openingDeviation!.moveIdx, true)}
+                                  title={`Jump to the first move out of opening book theory (${gameStory.openingDeviation.verdict})`}
+                                  style={{
+                                    color:
+                                      gameStory.openingDeviation.verdict === 'error'
+                                        ? 'var(--c-bad-text)'
+                                        : gameStory.openingDeviation.verdict === 'dubious'
+                                        ? onPage('#f7c631')
+                                        : undefined,
+                                  }}
+                                >
+                                  left book at {gameStory.openingDeviation.moveNumber}
+                                  {gameStory.openingDeviation.color === 'w' ? '.' : '...'}
+                                  {gameStory.openingDeviation.san} ({gameStory.openingDeviation.moverName})
+                                </button>
+                              </>
+                            )}
+                          </span>
+                        )}
+                        {gameStory && (
+                          <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 5, flexWrap: 'wrap' }}>
+                            <GameArcIcon arc={gameStory.arc} size={13} />
+                            <strong style={{ color: 'var(--c-font-clear)' }}>{gameStory.arcLabel}:</strong>
+                            <span>{gameStory.summary}</span>
+                            {gameStory.turningPoint && (
+                              <button
+                                type="button"
+                                className="link-btn"
+                                onClick={() => jumpToPly(gameStory.turningPoint!.moveIdx, true)}
+                                title="Jump to the biggest turning point"
+                              >
+                                Turning point: {gameStory.turningPoint.moveNumber}. {gameStory.turningPoint.san}
+                              </button>
+                            )}
+                          </span>
                         )}
                       </div>
                     )}
 
-                    {/* Game Storyline & Biggest Turning Point */}
-                    {gameStory && (
-                      <div
-                        style={{
-                          fontSize: 12,
-                          background: 'var(--li-inset)',
-                          border: '1px solid var(--li-border)',
-                          borderRadius: 3,
-                          padding: '7px 10px',
-                          marginBottom: 10,
-                          display: 'flex',
-                          flexWrap: 'wrap',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 8,
-                        }}
-                      >
-                        <span>
-                          <strong style={{ color: 'var(--li-text-bright)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                            <GameArcIcon arc={gameStory.arc} size={13} /> {gameStory.arcLabel}:
-                          </strong>{' '}
-                          <span>{gameStory.summary}</span>
-                        </span>
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          {gameStory.turningPoint && (
-                            <button
-                              className="mode-btn"
-                              onClick={() => jumpToPly(gameStory.turningPoint!.moveIdx, true)}
-                            >
-                              <IconBolt size={11} /> Turning Point (Move {gameStory.turningPoint.moveNumber}:{' '}
-                              {gameStory.turningPoint.san})
-                            </button>
-                          )}
-                          <button
-                            className="mode-btn"
-                            onClick={() => {
-                              const pgn = exportAnnotatedPgn(report);
-                              navigator.clipboard?.writeText(pgn).then(() => {
-                                setPgnCopied(true);
-                                setTimeout(() => setPgnCopied(false), 2000);
-                              });
-                            }}
-                            title="Copy full Stockfish + Coach annotated PGN for Lichess Studies"
-                          >
-                            {pgnCopied ? <><IconCheck size={11} /> PGN Copied</> : <><IconCopy size={11} /> Copy Coach PGN</>}
-                          </button>
-                          <button
-                            className="niche-btn"
-                            onClick={() => {
-                              const w = report.summaryWhite;
-                              const b = report.summaryBlack;
-                              const text = [
-                                `Lichess Game Review — ${report.white.name} vs ${report.black.name}`,
-                                `Accuracy: White ${w.accuracy.toFixed(1)}% (Est. ${w.estimatedRating}) | Black ${b.accuracy.toFixed(1)}% (Est. ${b.estimatedRating})`,
-                                `Brilliant: ${w.counts.brilliant ?? 0}/${b.counts.brilliant ?? 0} · Great: ${w.counts.great ?? 0}/${b.counts.great ?? 0} · Best: ${w.counts.best ?? 0}/${b.counts.best ?? 0} · Blunders: ${w.counts.blunder ?? 0}/${b.counts.blunder ?? 0}`,
-                                isImportedGameId(report.gameId) ? report.url : `https://lichess.org/${report.gameId}`,
-                              ]
-                                .filter(Boolean)
-                                .join('\n');
-                              navigator.clipboard?.writeText(text).then(() => {
-                                setSummaryCopied(true);
-                                setTimeout(() => setSummaryCopied(false), 2000);
-                              });
-                            }}
-                            title="Copy a shareable Game Review summary"
-                          >
-                            {summaryCopied ? <><IconCheck size={11} /> Summary Copied</> : <><IconCopy size={11} /> Share Summary</>}
-                          </button>
-                          <button className="niche-btn" onClick={() => setGifOpen(true)} title={t('gif.help')}>
-                            🎞 {t('gif.button')}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+                    {/* One primary action, secondary actions stay small */}
+                    <div className="overview-actions">
                       <button
                         className="chesscom-next-btn"
-                        style={{ flex: 1.3 }}
                         onClick={() => {
                           const firstMoment =
                             report.keyMoments.length > 0 ? report.keyMoments[0] - 1 : 0;
@@ -3419,12 +3397,70 @@ export const ReviewApp: React.FC = () => {
                         <IconPlay size={14} /> Start Review
                       </button>
                       <button
-                        className="li-btn blue"
-                        style={{ flex: 1, justifyContent: 'center', padding: '10px 12px', fontSize: 13.5, borderRadius: 8 }}
+                        className="li-btn"
+                        style={{ alignSelf: 'stretch' }}
                         onClick={startPracticeAllMistakes}
+                        title="Replay each of your mistakes and find the better move"
                       >
                         <IconTarget size={14} /> Practice Mistakes
                       </button>
+                      <PopMenu
+                        title="Share & export"
+                        buttonClassName="li-btn"
+                        label={
+                          <>
+                            <IconDownload size={14} />
+                            <IconChevronDown size={12} />
+                          </>
+                        }
+                      >
+                        {(close) => (
+                          <>
+                            <PopMenuItem
+                              icon={pgnCopied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+                              label={pgnCopied ? 'PGN copied' : 'Copy Coach PGN'}
+                              title="Copy full Stockfish + Coach annotated PGN for Lichess Studies"
+                              onClick={() => {
+                                const pgn = exportAnnotatedPgn(report);
+                                navigator.clipboard?.writeText(pgn).then(() => {
+                                  setPgnCopied(true);
+                                  setTimeout(() => setPgnCopied(false), 2000);
+                                });
+                              }}
+                            />
+                            <PopMenuItem
+                              icon={summaryCopied ? <IconCheck size={14} /> : <IconMessage size={14} />}
+                              label={summaryCopied ? 'Summary copied' : 'Copy share summary'}
+                              title="Copy a shareable Game Review summary"
+                              onClick={() => {
+                                const w = report.summaryWhite;
+                                const b = report.summaryBlack;
+                                const text = [
+                                  `Lichess Game Review — ${report.white.name} vs ${report.black.name}`,
+                                  `Accuracy: White ${w.accuracy.toFixed(1)}% (Est. ${w.estimatedRating}) | Black ${b.accuracy.toFixed(1)}% (Est. ${b.estimatedRating})`,
+                                  `Brilliant: ${w.counts.brilliant ?? 0}/${b.counts.brilliant ?? 0} · Great: ${w.counts.great ?? 0}/${b.counts.great ?? 0} · Best: ${w.counts.best ?? 0}/${b.counts.best ?? 0} · Blunders: ${w.counts.blunder ?? 0}/${b.counts.blunder ?? 0}`,
+                                  isImportedGameId(report.gameId) ? report.url : `https://lichess.org/${report.gameId}`,
+                                ]
+                                  .filter(Boolean)
+                                  .join('\n');
+                                navigator.clipboard?.writeText(text).then(() => {
+                                  setSummaryCopied(true);
+                                  setTimeout(() => setSummaryCopied(false), 2000);
+                                });
+                              }}
+                            />
+                            <PopMenuItem
+                              icon={<IconFilm size={14} />}
+                              label={t('gif.button')}
+                              title={t('gif.help')}
+                              onClick={() => {
+                                close();
+                                setGifOpen(true);
+                              }}
+                            />
+                          </>
+                        )}
+                      </PopMenu>
                     </div>
 
                     {/* Side-by-side Chess.com-style Accuracy & Rating Cards */}
@@ -3509,10 +3545,15 @@ export const ReviewApp: React.FC = () => {
                         marginBottom: 5,
                       }}
                     >
-                      <span style={{ fontSize: 11, color: 'var(--li-muted)', fontWeight: 600 }}>
-                        {graphMode === 'eval'
-                          ? 'Evaluation Graph (Click to Jump)'
-                          : 'Time Spent Per Move — Green=Good · Amber=Mistake · Red=Blunder · Cyan=Premove'}
+                      <span
+                        style={{ fontSize: 11, color: 'var(--li-muted)', fontWeight: 600 }}
+                        title={
+                          graphMode === 'eval'
+                            ? 'Click the graph to jump to a move'
+                            : 'Green = good · Amber = mistake · Red = blunder · Cyan = premove. Click to jump.'
+                        }
+                      >
+                        {graphMode === 'eval' || !hasClockData ? 'Evaluation' : 'Time per move'}
                       </span>
                       {hasClockData && (
                         <div style={{ display: 'flex', gap: 4 }}>
@@ -3614,7 +3655,7 @@ export const ReviewApp: React.FC = () => {
                       <thead>
                         <tr>
                           <th>{report.white.name}</th>
-                          <th>Move Type (Click to Jump)</th>
+                          <th title="Click a row to jump to that kind of move">Moves</th>
                           <th>{report.black.name}</th>
                         </tr>
                       </thead>
@@ -3675,11 +3716,15 @@ export const ReviewApp: React.FC = () => {
                               (Step {explainStepIdx + 1}/{explainLine.steps.length})
                             </h3>
                             <button
-                              className="li-btn"
-                              style={{ borderColor: 'var(--c-bad)', color: 'var(--c-bad-text)', padding: '4px 10px' }}
-                              onClick={stopExplaining}
+                              type="button"
+                              className="icon-btn"
+                              onClick={() => {
+                                setExplainAutoPlay(false);
+                                stopExplaining();
+                              }}
+                              title="Stop explaining (Esc)"
                             >
-                              <IconX size={13} /> Stop Explaining
+                              <IconX size={15} />
                             </button>
                           </div>
 
@@ -3750,8 +3795,9 @@ export const ReviewApp: React.FC = () => {
                                 setExplainAutoPlay(false);
                                 setExplainStepIdx((i) => Math.max(0, i - 1));
                               }}
+                              title="Previous step"
                             >
-                              ◀ Prev
+                              <ChevronLeft size={13} />
                             </button>
                             {explainStepIdx < explainLine.steps.length - 1 ? (
                               <button
@@ -3763,7 +3809,7 @@ export const ReviewApp: React.FC = () => {
                                   );
                                 }}
                               >
-                                Next ({explainLine.steps[explainStepIdx + 1].san}) ▶
+                                Next ({explainLine.steps[explainStepIdx + 1].san}) <ChevronRight size={13} />
                               </button>
                             ) : (
                               <button
@@ -3787,15 +3833,6 @@ export const ReviewApp: React.FC = () => {
                                 <IconCompass size={13} /> Best ({currentMove.bestMoveSan})
                               </button>
                             )}
-                            <button
-                              className="li-btn"
-                              onClick={() => {
-                                setExplainAutoPlay(false);
-                                stopExplaining();
-                              }}
-                            >
-                              <IconX size={13} /> Close
-                            </button>
                           </div>
                         </div>
                       </div>
@@ -3890,16 +3927,16 @@ export const ReviewApp: React.FC = () => {
                               }}
                             >
                               {activeVisualArrows.some((a) => a.brush === 'green') && (
-                                <span style={{ color: 'var(--c-good-text)' }}>● Green: Better move</span>
+                                <span style={{ color: 'var(--c-good-text)' }}><span className="swatch" style={{ background: 'currentColor', borderRadius: '50%', border: 0, width: 8, height: 8 }} /> Better move</span>
                               )}
                               {activeVisualArrows.some((a) => a.brush === 'blue') && (
-                                <span style={{ color: 'var(--c-primary-text)' }}>● Blue: Why / target</span>
+                                <span style={{ color: 'var(--c-primary-text)' }}><span className="swatch" style={{ background: 'currentColor', borderRadius: '50%', border: 0, width: 8, height: 8 }} /> Why / target</span>
                               )}
                               {activeVisualArrows.some((a) => a.brush === 'red') && (
-                                <span style={{ color: 'var(--c-bad-text)' }}>● Red: Opponent threat</span>
+                                <span style={{ color: 'var(--c-bad-text)' }}><span className="swatch" style={{ background: 'currentColor', borderRadius: '50%', border: 0, width: 8, height: 8 }} /> Opponent threat</span>
                               )}
                               {activeVisualArrows.some((a) => a.brush === 'yellow') && (
-                                <span style={{ color: onPage('#f7c631') }}>● Yellow: Free target</span>
+                                <span style={{ color: onPage('#f7c631') }}><span className="swatch" style={{ background: 'currentColor', borderRadius: '50%', border: 0, width: 8, height: 8 }} /> Free target</span>
                               )}
                             </div>
                           )}
@@ -3954,27 +3991,15 @@ export const ReviewApp: React.FC = () => {
                             </p>
                           )}
 
-                          {/* Primary Coach Actions */}
-                          <div className="coach-actions">
+                          {/* Coach actions: 1–2 primary buttons, the rest in a "More" menu */}
+                          <div className="coach-actions" style={{ alignItems: 'center' }}>
                             <button
                               className="li-btn green"
                               onClick={() => startExplaining('best')}
+                              title="Step through the best line (E)"
                             >
                               <IconCompass size={13} /> Explain Best Move ({currentMove.bestMoveSan})
                             </button>
-
-                            {isImprovableMove && currentMove.refutationLineUci?.length > 0 && (
-                              <button
-                                className="li-btn red"
-                                onClick={() => startExplaining('threat')}
-                                title="Step through what this move allows your opponent to do"
-                              >
-                                <IconBolt size={13} /> Explain Threat
-                                {currentMove.refutationLineSan?.[0]
-                                  ? ` (${currentMove.refutationLineSan[0]})`
-                                  : ''}
-                              </button>
-                            )}
 
                             {isImprovableMove && (
                               <button
@@ -3987,6 +4012,7 @@ export const ReviewApp: React.FC = () => {
                                     next ? 'Your turn! Find a better move on the board.' : ''
                                   );
                                 }}
+                                title="Find a better move on the board (R)"
                               >
                                 {retryActive ? <><IconX size={13} /> Exit Retry</> : <><IconRefresh size={13} /> Retry Move</>}
                               </button>
@@ -3994,60 +4020,29 @@ export const ReviewApp: React.FC = () => {
 
                             {retryActive && currentMove.bestMoveUci?.length >= 4 && (
                               <button
-                                className="li-btn green"
+                                className="li-btn"
                                 onClick={() => {
                                   const sq = currentMove.bestMoveUci.slice(0, 2);
                                   setRetryHintSquare(sq);
                                   setRetryFeedback(`Hint: check your piece on ${sq}!`);
                                 }}
+                                title="Highlight the piece to move"
                               >
-                                <IconLightbulb size={13} /> Retry Hint
+                                <IconLightbulb size={13} /> Hint
                               </button>
                             )}
 
-                            <button
-                              className={`li-btn ${exploreFen ? 'blue' : ''}`}
-                              onClick={() => {
-                                if (exploreFen) {
+                            {exploreFen && (
+                              <button
+                                className="li-btn blue"
+                                onClick={() => {
                                   setExploreFen(null);
                                   setExploreEval(null);
-                                } else {
-                                  startExploreMode(currentMove.fenAfter);
-                                }
-                              }}
-                            >
-                              {exploreFen ? <><IconX size={13} /> Back to Game</> : <><IconSearch size={13} /> Explore</>}
-                            </button>
-
-                            <button
-                              className={`li-btn ${playBotActive ? 'blue' : ''}`}
-                              onClick={() => {
-                                if (playBotActive) {
-                                  exitPlayVsBot();
-                                } else {
-                                  startPlayVsBot(currentMove.fenBefore);
-                                }
-                              }}
-                              title="Play out this position inline against Stockfish"
-                            >
-                              {playBotActive ? <><IconX size={13} /> Exit Bot</> : <><IconKnight size={13} /> Play vs Bot</>}
-                            </button>
-
-                            <button
-                              className="li-btn green"
-                              onClick={() =>
-                                openCoachWithPosition({
-                                  fen: currentMove.fenBefore,
-                                  userColor: currentMove.color,
-                                  title: `Practice Move ${currentMove.moveNumber}${currentMove.color === 'w' ? '.' : '...'} vs. Coach`,
-                                  subtitle: `In the game ${currentMove.san} was played (best: ${currentMove.bestMoveSan}). Play out this position with live Coach feedback, hints & takebacks!`,
-                                  mode: 'practice',
-                                })
-                              }
-                              title="Open full Play vs. Coach at this exact position with live coaching, takebacks & hints"
-                            >
-                              ★ Practice vs. Coach
-                            </button>
+                                }}
+                              >
+                                <IconX size={13} /> Back to Game
+                              </button>
+                            )}
 
                             {practiceQueue.length > 0 && (
                               <button
@@ -4055,38 +4050,94 @@ export const ReviewApp: React.FC = () => {
                                 onClick={advancePracticeMistake}
                               >
                                 {practiceIdx + 1 < practiceQueue.length
-                                  ? `Next Mistake (${practiceIdx + 2}/${practiceQueue.length}) ▶`
-                                  : <><IconCheck size={13} /> Finish Practice ({practiceSolved}/${practiceQueue.length})</>}
+                                  ? <>Next Mistake ({practiceIdx + 2}/{practiceQueue.length}) <ChevronRight size={13} /></>
+                                  : <><IconCheck size={13} /> Finish Practice ({practiceSolved}/{practiceQueue.length})</>}
                               </button>
                             )}
-                          </div>
 
-                          {/* Compact optional / niche Coach tools */}
-                          <div className="niche-tray inline">
-                            <button
-                              className={`niche-btn ${showDecode360 ? 'active' : autoShowDecode360 ? 'auto-active' : ''}`}
-                              onClick={() => setShowDecode360((v) => !v)}
-                              title={
-                                showDecode360
-                                  ? '360° Decode pinned ON (click to unpin)'
-                                  : autoShowDecode360
-                                  ? 'Auto-shown for this key moment (click to pin ON for all moves)'
-                                  : 'DecodeChess-style 360° Position Breakdown'
+                            <PopMenu
+                              title="More coach tools"
+                              buttonClassName="li-btn"
+                              align="left"
+                              label={
+                                <>
+                                  More <IconChevronDown size={12} />
+                                </>
                               }
                             >
-                              <IconGrid size={12} /> 360° Decode
-                            </button>
-                            {retryActive && currentMove.bestMoveUci.length >= 2 && (
-                              <button
-                                className="niche-btn"
-                                onClick={() =>
-                                  setRetryHintSquare(currentMove.bestMoveUci.slice(0, 2))
-                                }
-                                title="Highlight the piece to move"
-                              >
-                                <IconLightbulb size={12} /> Hint
-                              </button>
-                            )}
+                              {(close) => (
+                                <>
+                                  {isImprovableMove && currentMove.refutationLineUci?.length > 0 && (
+                                    <PopMenuItem
+                                      icon={<IconBolt size={14} />}
+                                      label={`Explain threat${currentMove.refutationLineSan?.[0] ? ` (${currentMove.refutationLineSan[0]})` : ''}`}
+                                      title="Step through what this move allows your opponent to do"
+                                      onClick={() => {
+                                        close();
+                                        startExplaining('threat');
+                                      }}
+                                    />
+                                  )}
+                                  <PopMenuItem
+                                    icon={exploreFen ? <IconX size={14} /> : <IconSearch size={14} />}
+                                    label={exploreFen ? 'Back to game' : 'Explore this position'}
+                                    title="Try your own moves from here with live Stockfish eval"
+                                    onClick={() => {
+                                      close();
+                                      if (exploreFen) {
+                                        setExploreFen(null);
+                                        setExploreEval(null);
+                                      } else {
+                                        startExploreMode(currentMove.fenAfter);
+                                      }
+                                    }}
+                                  />
+                                  <PopMenuItem
+                                    icon={playBotActive ? <IconX size={14} /> : <IconKnight size={14} />}
+                                    label={playBotActive ? 'Exit bot' : 'Play vs Stockfish from here'}
+                                    title="Play out this position inline against Stockfish"
+                                    onClick={() => {
+                                      close();
+                                      if (playBotActive) {
+                                        exitPlayVsBot();
+                                      } else {
+                                        startPlayVsBot(currentMove.fenBefore);
+                                      }
+                                    }}
+                                  />
+                                  <PopMenuItem
+                                    icon={<IconStar size={14} />}
+                                    label="Practice vs. Coach"
+                                    title="Open full Play vs. Coach at this exact position with live coaching, takebacks & hints"
+                                    onClick={() => {
+                                      close();
+                                      openCoachWithPosition({
+                                        fen: currentMove.fenBefore,
+                                        userColor: currentMove.color,
+                                        title: `Practice Move ${currentMove.moveNumber}${currentMove.color === 'w' ? '.' : '...'} vs. Coach`,
+                                        subtitle: `In the game ${currentMove.san} was played (best: ${currentMove.bestMoveSan}). Play out this position with live Coach feedback, hints & takebacks!`,
+                                        mode: 'practice',
+                                      });
+                                    }}
+                                  />
+                                  <PopMenuDivider />
+                                  <PopMenuItem
+                                    icon={<IconGrid size={14} />}
+                                    label="360° position decode"
+                                    checked={showDecode360}
+                                    auto={autoShowDecode360}
+                                    title={
+                                      showDecode360
+                                        ? '360° Decode pinned ON (click to unpin)'
+                                        : autoShowDecode360
+                                        ? 'Auto-shown for this key moment (click to pin ON for all moves)'
+                                        : 'DecodeChess-style 360° Position Breakdown'
+                                    }
+                                    onClick={() => setShowDecode360((v) => !v)}
+                                  />
+                                </>
+                              )}
+                            </PopMenu>
                           </div>
 
                           {/* Play From Here (vs Stockfish Bot) Controls */}
@@ -4115,7 +4166,7 @@ export const ReviewApp: React.FC = () => {
                                   disabled={playBotHistory.length <= 1 || playBotThinking}
                                   onClick={undoPlayBotMove}
                                 >
-                                  ↩ Undo
+                                  <IconArrowLeft size={12} /> Undo
                                 </button>
                                 <button
                                   type="button"
@@ -4285,7 +4336,7 @@ export const ReviewApp: React.FC = () => {
                         onClick={() => stepReview(-1)}
                         title="Previous move (←)"
                       >
-                        ←
+                        <ChevronLeft size={15} />
                       </button>
                       <button
                         className="chesscom-next-btn"
@@ -4294,7 +4345,7 @@ export const ReviewApp: React.FC = () => {
                         onClick={() => stepReview(1)}
                         title="Next move (→)"
                       >
-                        {keyMomentsOnly ? 'Next Key Moment →' : 'Next →'}
+                        {keyMomentsOnly ? 'Next Key Moment' : 'Next'} <ChevronRight size={15} />
                       </button>
                     </div>
 

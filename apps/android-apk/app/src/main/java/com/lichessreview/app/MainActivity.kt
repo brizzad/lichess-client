@@ -186,31 +186,19 @@ class MainActivity : AppCompatActivity() {
                 return false;
               }
               var lastUrl = '';
-              function syncBtn() {
-                if (!document.body) return;
-                if (window.location.href !== lastUrl) {
-                  lastUrl = window.location.href;
-                  var prev = document.getElementById(BUTTON_ID);
-                  if (prev) prev.remove();
-                }
-                var id = extractGameId(window.location.href);
-                if (!id || !isFinished()) {
-                  var ex = document.getElementById(BUTTON_ID);
-                  if (ex) ex.remove();
-                  return;
-                }
-                var followUp = document.querySelector('.follow-up');
-                var existingBtn = document.getElementById(BUTTON_ID);
-                if (existingBtn) {
-                  if (followUp && existingBtn.parentElement !== followUp) {
-                    existingBtn.remove();
-                  } else {
-                    return;
-                  }
-                }
+              var WRAP_CLASS = 'outpost-review-bar';
+              function removeBtn() {
+                var el = document.getElementById(BUTTON_ID);
+                if (!el) return;
+                var w = el.parentElement;
+                if (w && w.classList.contains(WRAP_CLASS)) w.remove(); else el.remove();
+              }
+              function makeBtn(id) {
                 var btn = document.createElement('button');
                 btn.id = BUTTON_ID;
                 btn.type = 'button';
+                btn.className = 'button button-metal text';
+                btn.setAttribute('data-icon', '');
                 btn.textContent = 'Game Review';
                 btn.addEventListener('click', function(ev) {
                   ev.preventDefault();
@@ -219,19 +207,46 @@ class MainActivity : AppCompatActivity() {
                     window.LichessReviewBridge.openReview(id);
                   }
                 });
-                if (followUp) {
-                  btn.className = 'fbt';
-                  followUp.appendChild(btn);
-                } else {
-                  btn.className = 'button';
-                  btn.style.cssText =
-                    'position:fixed;right:14px;bottom:16px;z-index:2147483647;padding:9px 15px;' +
-                    'border:1px solid var(--c-border, #403d39);border-radius:3px;' +
-                    'background:var(--c-bg-box, #262421);color:var(--c-font-clear, #d8d4ce);' +
-                    'font-weight:600;font-size:13px;letter-spacing:0.03em;text-transform:uppercase;' +
-                    'box-shadow:0 2px 10px rgba(0,0,0,0.4);font-family:"Noto Sans",system-ui,sans-serif;';
-                  document.body.appendChild(btn);
+                return btn;
+              }
+              // Same placement as packages/review-core/src/gameReviewButton.ts: directly below the board.
+              function syncBtn() {
+                if (!document.body) return;
+                if (window.location.href !== lastUrl) {
+                  lastUrl = window.location.href;
+                  removeBtn();
                 }
+                var id = extractGameId(window.location.href);
+                if (!id || !isFinished()) { removeBtn(); return; }
+                var existing = document.getElementById(BUTTON_ID);
+                var under = document.querySelector('.analyse__underboard') || document.querySelector('.round__underboard');
+                if (under) {
+                  var wrap = existing && existing.parentElement;
+                  if (existing && wrap && wrap.classList.contains(WRAP_CLASS) && wrap.parentElement === under) {
+                    if (under.firstElementChild !== wrap) under.insertBefore(wrap, under.firstChild);
+                    return;
+                  }
+                  removeBtn();
+                  var bar = document.createElement('div');
+                  bar.className = WRAP_CLASS;
+                  bar.style.cssText = 'display:flex;margin:0 0 1em;';
+                  var b = makeBtn(id);
+                  b.style.cssText = 'flex:1 1 auto;';
+                  bar.appendChild(b);
+                  under.insertBefore(bar, under.firstChild);
+                  return;
+                }
+                var followUp = document.querySelector('.follow-up');
+                if (followUp) {
+                  if (existing && existing.parentElement === followUp) return;
+                  removeBtn();
+                  var fb = makeBtn(id);
+                  fb.className = 'fbt';
+                  fb.removeAttribute('data-icon');
+                  followUp.appendChild(fb);
+                  return;
+                }
+                removeBtn();
               }
               var t = null;
               function sched() {

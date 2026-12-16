@@ -1,13 +1,14 @@
 import React, { useRef, useState } from 'react';
 import {
-  ALL_LCC_BADGE_IDS,
   DEFAULT_AVATAR_SERVICE_URL,
   LCC_BADGE_CATALOG,
   isSafeAvatarServiceUrl,
   sanitizeLccBadges,
   type AvatarSettings,
   type LccAccount,
+  type LccBadgeId,
 } from '@lichessreview/review-core';
+import { Fold } from './Fold';
 
 export interface ProfilePictureSectionProps {
   isDesktop: boolean;
@@ -149,307 +150,134 @@ export const ProfilePictureSection: React.FC<ProfilePictureSectionProps> = ({
     }
   };
 
+  const badgeChip = (id: LccBadgeId) => {
+    const def = LCC_BADGE_CATALOG[id];
+    return (
+      <span
+        key={id}
+        className="pl-tag"
+        title={`${def.title} — ${def.description}`}
+        style={{ background: def.bg, color: def.fg, borderColor: def.border }}
+      >
+        {def.label}
+      </span>
+    );
+  };
+
+  const switchControl = (checked: boolean, onChange: (next: boolean) => void) => (
+    <label className="pl-switch">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span className="pl-switch-track">
+        <span className="pl-switch-thumb" />
+      </span>
+    </label>
+  );
+
   return (
-    <div style={{ borderTop: '1px solid var(--c-border)', paddingTop: 18, marginTop: 18 }}>
-      <div className="pl-setting-row" style={{ borderTop: 'none', paddingTop: 0 }}>
-        <div className="pl-setting-info">
-          <div className="pl-setting-title">Profile Picture (Outpost Account)</div>
-          <div className="pl-setting-desc">
-            Set a profile picture for your Outpost account. Other Outpost users will see it on{' '}
-            <code>lichess.org</code> right where Lichess normally displays the little user status icon.
-          </div>
-        </div>
-      </div>
-
+    <div>
       {isDesktop && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 16,
-            flexWrap: 'wrap',
-            padding: '14px 16px',
-            borderRadius: 4,
-            background: 'var(--c-bg-zebra)',
-            border: '1px solid var(--c-border)',
-            marginBottom: 14,
-          }}
-        >
-          <div
-            style={{
-              width: 64,
-              height: 64,
-              borderRadius: '50%',
-              overflow: 'hidden',
-              background: 'var(--c-bg-input)',
-              border: activeAvatarSrc ? '2px solid var(--c-good)' : '1px dashed var(--c-border)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}
-          >
-            {activeAvatarSrc ? (
-              <img
-                src={activeAvatarSrc}
-                alt={lccAccount ? `@${lccAccount.username} avatar` : 'Profile picture'}
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-              />
-            ) : (
-              <span style={{ fontSize: 11, color: 'var(--c-font-dim)', textAlign: 'center', padding: 4 }}>
-                No photo
-              </span>
-            )}
+        <div className="pl-setting-row">
+          <div className="pl-avatar-block">
+            <div className={`pl-avatar ${activeAvatarSrc ? 'set' : ''}`}>
+              {activeAvatarSrc ? (
+                <img src={activeAvatarSrc} alt={lccAccount ? `@${lccAccount.username} avatar` : 'Profile picture'} />
+              ) : (
+                <span>{lccAccount ? lccAccount.username.slice(0, 1).toUpperCase() : '?'}</span>
+              )}
+            </div>
+            <div className="pl-setting-info">
+              <div className="pl-setting-title">Profile picture</div>
+              <div className="pl-setting-desc">
+                {lccAccount ? 'Shown to other Outpost users on lichess.org.' : 'Sign in with Lichess to set one.'}
+              </div>
+            </div>
           </div>
-
-          <div style={{ flex: 1, minWidth: 200 }}>
+          <div className="pl-row-btns">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              style={{ display: 'none' }}
+              onChange={handleFileChange}
+            />
             {lccAccount ? (
               <>
-                <div style={{ fontWeight: 600, color: 'var(--c-font-clearer)', marginBottom: 4 }}>
-                  @{lccAccount.username}
-                </div>
-                <div
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontSize: 12.5,
-                    padding: '4px 9px',
-                    borderRadius: 3,
-                    background: 'var(--c-bg-input)',
-                    border: '1px solid var(--c-border)',
-                    marginBottom: 8,
-                  }}
-                  title="Preview of how your name appears to other Outpost users"
-                >
-                  <span style={{ fontSize: 11, color: 'var(--c-font-dim)', marginRight: 2 }}>Preview:</span>
-                  {activeAvatarSrc ? (
-                    <img
-                      src={activeAvatarSrc}
-                      alt=""
-                      style={{
-                        width: 17,
-                        height: 17,
-                        borderRadius: '50%',
-                        objectFit: 'cover',
-                        boxShadow: '0 0 0 1.5px var(--c-good)',
-                      }}
-                    />
-                  ) : (
-                    <span
-                      style={{
-                        width: 9,
-                        height: 9,
-                        borderRadius: '50%',
-                        background: 'var(--c-good)',
-                        display: 'inline-block',
-                      }}
-                    />
-                  )}
-                  {lccAccount.title && (
-                    <span style={{ color: 'var(--c-brag)', fontWeight: 700, fontSize: 12 }}>
-                      {lccAccount.title}
-                    </span>
-                  )}
-                  {showBadges &&
-                    userBadges.map((id) => {
-                      const def = LCC_BADGE_CATALOG[id];
-                      return (
-                        <span
-                          key={id}
-                          title={def.title}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            padding: '1px 5px',
-                            borderRadius: 3,
-                            fontSize: 10,
-                            fontWeight: 700,
-                            letterSpacing: '0.04em',
-                            background: def.bg,
-                            color: def.fg,
-                            border: `1px solid ${def.border}`,
-                          }}
-                        >
-                          {def.label}
-                        </span>
-                      );
-                    })}
-                  <span style={{ color: 'var(--c-font-clearer)', fontWeight: 600 }}>{lccAccount.username}</span>
-                </div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    style={{ display: 'none' }}
-                    onChange={handleFileChange}
-                  />
-                  <button
-                    type="button"
-                    className="pl-btn pl-btn-primary"
-                    disabled={busy}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    {busy ? 'Uploading...' : activeAvatarSrc ? 'Change Picture' : 'Upload Picture'}
+                <button type="button" className="pl-btn" disabled={busy} onClick={() => fileInputRef.current?.click()}>
+                  {busy ? 'Uploading…' : activeAvatarSrc ? 'Change' : 'Upload'}
+                </button>
+                {activeAvatarSrc && (
+                  <button type="button" className="pl-btn pl-btn-subtle" disabled={busy} onClick={handleRemove}>
+                    Remove
                   </button>
-                  {activeAvatarSrc && (
-                    <button type="button" className="pl-btn" disabled={busy} onClick={handleRemove}>
-                      Remove
-                    </button>
-                  )}
-                </div>
+                )}
               </>
             ) : (
-              <div>
-                <div style={{ fontSize: 13, color: 'var(--c-font-dim)', marginBottom: 8 }}>
-                  Sign in with your Lichess account to upload a verified profile picture.
-                </div>
-                <button
-                  type="button"
-                  className="pl-btn pl-btn-primary"
-                  disabled={signingInLcc}
-                  onClick={onSignInLcc}
-                >
-                  {signingInLcc ? 'Connecting...' : 'Sign in with Lichess'}
-                </button>
-              </div>
+              <button type="button" className="pl-btn pl-btn-primary" disabled={signingInLcc} onClick={onSignInLcc}>
+                {signingInLcc ? 'Connecting…' : 'Sign in with Lichess'}
+              </button>
             )}
           </div>
         </div>
       )}
 
       {localError && (
-        <div style={{ color: 'var(--c-bad-text)', fontSize: 12.5, marginBottom: 10 }}>{localError}</div>
+        <div className="pl-setting-desc" role="alert" style={{ color: 'var(--c-bad-text)', padding: '0 20px 10px' }}>
+          {localError}
+        </div>
       )}
 
       <div className="pl-setting-row">
         <div className="pl-setting-info">
-          <div className="pl-setting-title">Show Outpost Profile Pictures</div>
-          <div className="pl-setting-desc">
-            Replace the default user icon on <code>lichess.org</code> with profile pictures set by Outpost users.
-          </div>
+          <div className="pl-setting-title">Show profile pictures</div>
+          <div className="pl-setting-desc">Show pictures set by Outpost users on lichess.org.</div>
         </div>
-        <label className="pl-switch">
-          <input
-            type="checkbox"
-            checked={avatarSettings.enabled}
-            onChange={(e) => void onUpdateAvatarSettings({ enabled: e.target.checked })}
-          />
-          <span className="pl-switch-track">
-            <span className="pl-switch-thumb" />
-          </span>
-        </label>
+        {switchControl(avatarSettings.enabled, (next) => void onUpdateAvatarSettings({ enabled: next }))}
       </div>
 
       <div className="pl-setting-row">
         <div className="pl-setting-info">
-          <div className="pl-setting-title">Show Custom Community Titles</div>
-          <div className="pl-setting-desc">
-            Display Outpost community titles (like <strong>DEV</strong>, <strong>YT</strong>,{' '}
-            <strong>TW</strong>) next to usernames on <code>lichess.org</code>. Stacks cleanly with official Lichess
-            chess titles (<code>GM</code>, <code>IM</code>, etc.) even with 3+ tags.
-          </div>
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-              flexWrap: 'wrap',
-              marginTop: 8,
-              padding: '5px 10px',
-              borderRadius: 4,
-              background: 'var(--c-bg-input)',
-              border: '1px solid var(--c-border)',
-              fontSize: 12.5,
-            }}
-          >
-            <span style={{ fontSize: 11, color: 'var(--c-font-dim)', marginRight: 2 }}>Multi-tag example:</span>
-            <span style={{ color: 'var(--c-brag)', fontWeight: 700 }}>IM</span>
-            {(['DEV', 'YT', 'TW'] as const).map((id) => {
-              const def = LCC_BADGE_CATALOG[id];
-              return (
-                <span
-                  key={id}
-                  title={def.title}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    padding: '1px 5px',
-                    borderRadius: 3,
-                    fontSize: 10,
-                    fontWeight: 700,
-                    letterSpacing: '0.04em',
-                    background: def.bg,
-                    color: def.fg,
-                    border: `1px solid ${def.border}`,
-                  }}
-                >
-                  {def.label}
-                </span>
-              );
-            })}
-            <span style={{ color: 'var(--c-font-clearer)', fontWeight: 600 }}>ChessCreator</span>
-          </div>
-          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 8 }}>
-            {ALL_LCC_BADGE_IDS.map((id) => {
-              const def = LCC_BADGE_CATALOG[id];
-              return (
-                <span
-                  key={id}
-                  title={`${def.title} — ${def.description}`}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    padding: '1px 5px',
-                    borderRadius: 3,
-                    fontSize: 10,
-                    fontWeight: 700,
-                    letterSpacing: '0.04em',
-                    background: def.bg,
-                    color: def.fg,
-                    border: `1px solid ${def.border}`,
-                  }}
-                >
-                  {def.label}
-                </span>
-              );
-            })}
+          <div className="pl-setting-title">Show community titles</div>
+          <div className="pl-setting-desc pl-tag-preview">
+            {lccAccount && userBadges.length > 0 ? (
+              <>
+                {lccAccount.title && <span className="pl-tag-title">{lccAccount.title}</span>}
+                {userBadges.map(badgeChip)}
+                <span className="pl-tag-name">{lccAccount.username}</span>
+              </>
+            ) : (
+              <>
+                <span>Tags like</span>
+                {(['DEV', 'YT'] as const).map(badgeChip)}
+                <span>next to usernames.</span>
+              </>
+            )}
           </div>
         </div>
-        <label className="pl-switch">
-          <input
-            type="checkbox"
-            checked={showBadges}
-            onChange={(e) => void onUpdateAvatarSettings({ showBadges: e.target.checked })}
-          />
-          <span className="pl-switch-track">
-            <span className="pl-switch-thumb" />
-          </span>
-        </label>
+        {switchControl(showBadges, (next) => void onUpdateAvatarSettings({ showBadges: next }))}
       </div>
 
-      <div className="pl-setting-row">
-        <div className="pl-setting-info">
-          <div className="pl-setting-title">Avatar Server URL</div>
-          <div className="pl-setting-desc">
-            Cloudflare Worker endpoint (see <code>services/avatar-worker</code>) used to sync profile pictures between
-            Outpost users.
+      <div className="pl-setting-row pl-setting-row-fold">
+        <Fold title="Advanced">
+          <div className="pl-setting-row pl-setting-row-flat">
+            <div className="pl-setting-info">
+              <div className="pl-setting-title">Avatar server URL</div>
+              <div className="pl-setting-desc">Server used to share profile pictures. Leave as is.</div>
+            </div>
+            <div className="pl-row-btns">
+              <input
+                type="url"
+                className="pl-input"
+                style={{ width: 270 }}
+                value={serviceUrlInput}
+                placeholder={DEFAULT_AVATAR_SERVICE_URL}
+                onChange={(e) => setServiceUrlInput(e.target.value)}
+              />
+              <button type="button" className="pl-btn" onClick={() => void handleSaveServiceUrl()}>
+                {urlSaved ? 'Saved' : 'Save'}
+              </button>
+            </div>
           </div>
-        </div>
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          <input
-            type="url"
-            className="pl-input"
-            style={{ width: 270 }}
-            value={serviceUrlInput}
-            placeholder={DEFAULT_AVATAR_SERVICE_URL}
-            onChange={(e) => setServiceUrlInput(e.target.value)}
-          />
-          <button type="button" className="pl-btn" onClick={() => void handleSaveServiceUrl()}>
-            {urlSaved ? 'Saved' : 'Save'}
-          </button>
-        </div>
+        </Fold>
       </div>
     </div>
   );

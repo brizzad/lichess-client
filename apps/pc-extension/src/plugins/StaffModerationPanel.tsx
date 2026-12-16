@@ -13,6 +13,7 @@ import {
   type StaffProfile,
   type StaffUserLookup,
 } from '@lichessreview/review-core';
+import { IconCheck, IconPlus } from '../components/Icons';
 
 export interface StaffApiResult<T = Record<string, unknown>> {
   ok: boolean;
@@ -148,33 +149,21 @@ export const ReportCenterPanel: React.FC<{
     <div>
       <div className="pl-box-top">
         <div>
-          <h1 className="pl-box-title">Report an Outpost Issue</h1>
-          <p className="pl-box-subtitle">
-            Report inappropriate Outpost profile pictures (PFPs), themes, plugins, or badges directly to staff.
-          </p>
+          <h1 className="pl-box-title">Report an issue</h1>
+          <p className="pl-box-subtitle">Report an inappropriate profile picture, theme, plugin or badge.</p>
         </div>
       </div>
 
       <div className="pl-box-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div
-          style={{
-            padding: '12px 14px',
-            borderRadius: 4,
-            background: 'var(--c-brag-tint)',
-            border: '1px solid color-mix(in srgb, var(--c-brag) 50%, transparent)',
-            color: 'var(--c-font-clearer)',
-            fontSize: 13,
-            lineHeight: 1.5,
-          }}
-        >
-          <strong>Important — Not for Chess Cheating Reports:</strong> {REPORT_NO_CHEATING_NOTICE}
+        <div className="pl-review-note pl-note-warn">
+          <span>
+            {REPORT_NO_CHEATING_NOTICE}
+          </span>
         </div>
 
         {!lccAccount ? (
           <div style={{ padding: '14px 0', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 13, color: 'var(--c-font-dim)' }}>
-              Sign in with your Lichess account to submit a report (prevents anonymous spam).
-            </span>
+            <span style={{ fontSize: 13, color: 'var(--c-font-dim)' }}>Sign in with Lichess to send a report.</span>
             <button type="button" className="pl-btn pl-btn-primary" onClick={onSignIn}>
               Sign in with Lichess
             </button>
@@ -198,7 +187,7 @@ export const ReportCenterPanel: React.FC<{
             </label>
 
             <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span className="pl-label">Target (username, plugin ID, or theme name)</span>
+              <span className="pl-label">Who or what</span>
               <input
                 type="text"
                 className="pl-input"
@@ -210,20 +199,20 @@ export const ReportCenterPanel: React.FC<{
             </label>
 
             <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span className="pl-label">Reason & details</span>
+              <span className="pl-label">Details</span>
               <textarea
                 className="pl-input"
                 rows={4}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                placeholder="Explain what is wrong with this PFP, theme, plugin, or badge..."
+                placeholder="What is wrong?"
                 maxLength={1000}
               />
             </label>
 
             <div>
               <button type="submit" className="pl-btn pl-btn-primary" disabled={submitting}>
-                {submitting ? 'Submitting...' : 'Submit Report to Staff'}
+                {submitting ? 'Sending…' : 'Send report'}
               </button>
             </div>
           </form>
@@ -934,7 +923,7 @@ export const StaffModerationPanel: React.FC<{
                           }}
                           title={allowed ? def.title : 'Owner only'}
                         >
-                          {active ? '✓ ' : '+ '}
+                          {active ? <IconCheck size={12} /> : <IconPlus size={12} />}
                           {def.label}
                         </button>
                       );

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { TFunction } from '../i18n/useI18n';
+import { IconUpload } from '../components/Icons';
 
 export type PgnSide = 'auto' | 'white' | 'black';
 
@@ -70,7 +71,7 @@ export const PgnImportDialog: React.FC<Props> = ({ initialText = '', error, t, o
             onChange={(e) => void openFile(e.target.files?.[0])}
           />
           <button type="button" className="li-btn" onClick={() => fileRef.current?.click()}>
-            {t('import.openFile')}
+            <IconUpload size={13} /> {t('import.openFile')}
           </button>
           <span style={{ flex: 1 }} />
           <button type="button" className="li-btn" onClick={onClose}>
