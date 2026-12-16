@@ -1557,6 +1557,12 @@ app.on('open-url', (event, url) => {
 });
 
 app.whenReady().then(() => {
+  // First, so a bug anywhere later in startup can never stop users from getting the fix.
+  try {
+    initAutoUpdater(() => mainWindow);
+  } catch (err) {
+    console.error('[updater] failed to start', err);
+  }
   initLichessBg();
   registerReviewProtocol();
   getPluginManager();
@@ -1600,7 +1606,6 @@ app.whenReady().then(() => {
     pendingInstallPluginId = null;
   }
   pluginHost.syncBackgrounds();
-  initAutoUpdater(() => mainWindow);
   void checkPluginRevocations();
   setInterval(() => void checkPluginRevocations(), REVOCATION_CHECK_INTERVAL_MS);
 

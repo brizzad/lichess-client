@@ -102,6 +102,11 @@ export function initAutoUpdater(windowGetter: () => BrowserWindow | null): void 
   });
 
   autoUpdater.on('error', (err: Error) => {
+    // Network blips shouldn't cost a whole check interval: try again in 30 minutes.
+    if (app.isPackaged) {
+      const retry = setTimeout(() => void autoUpdater.checkForUpdates().catch(() => {}), 30 * 60 * 1000);
+      retry.unref();
+    }
     if (manualCheckInFlight) {
       manualCheckInFlight = false;
       const win = getWindow();
@@ -182,7 +187,7 @@ export function checkForUpdatesManual(): void {
           detail: message,
           buttons: ['OK'],
         }),
-    });
+    }, true);
     return;
   }
 

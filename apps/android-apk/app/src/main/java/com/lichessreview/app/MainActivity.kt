@@ -94,6 +94,9 @@ class MainActivity : AppCompatActivity() {
         private const val CLIENT_ORIGIN = "https://appassets.androidplatform.net/assets/review/plugins.html"
         private const val GITHUB_LATEST_RELEASE_API =
             "https://api.github.com/repos/brizzad/lichess-client/releases/latest"
+        /** All recent releases: an update is found even when the newest release has no APK (e.g. Windows-only). */
+        private const val GITHUB_RELEASES_API =
+            "https://api.github.com/repos/brizzad/lichess-client/releases?per_page=30"
         private const val PLUGIN_REVOCATIONS_URL =
             "https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/revoked.json"
         private const val PLUGIN_REGISTRY_URL =
@@ -1305,32 +1308,43 @@ class MainActivity : AppCompatActivity() {
         thread(isDaemon = true) {
             var conn: HttpURLConnection? = null
             try {
-                conn = (URL(GITHUB_LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                    setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "Outpost-Android/$currentVersion")
-                }
-                if (conn.responseCode != 200) return@thread
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-
-                val json = JSONObject(body)
-                val tagName = json.optString("tag_name", "").trim()
-                val cleanVersion = tagName.removePrefix("v")
-                if (!Regex("^[0-9]+\\.[0-9]+\\.[0-9]+$").matches(cleanVersion) || !isNewerSemver(cleanVersion, currentVersion)) {
-                    return@thread
-                }
-
-                val assets = json.optJSONArray("assets") ?: return@thread
-                var apkUrl: String? = null
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i) ?: continue
-                    val name = asset.optString("name", "")
-                    val url = asset.optString("browser_download_url", "")
-                    if (name.endsWith(".apk", ignoreCase = true) && isTrustedApkDownloadUrl(url)) {
-                        apkUrl = url
+                // Prefer the release list; fall back to "latest" if the list can't be read.
+                var body: String? = null
+                for (api in listOf(GITHUB_RELEASES_API, GITHUB_LATEST_RELEASE_API)) {
+                    conn?.disconnect()
+                    conn = (URL(api).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 10000
+                        readTimeout = 15000
+                        setRequestProperty("Accept", "application/vnd.github+json")
+                        setRequestProperty("User-Agent", "Outpost-Android/$currentVersion")
+                    }
+                    if (conn.responseCode == 200) {
+                        body = conn.inputStream.bufferedReader().use { it.readText() }
                         break
+                    }
+                }
+                if (body == null) return@thread
+
+                val releases = if (body.trimStart().startsWith("[")) JSONArray(body) else JSONArray().put(JSONObject(body))
+                var cleanVersion = currentVersion
+                var apkUrl: String? = null
+                for (r in 0 until releases.length()) {
+                    val rel = releases.optJSONObject(r) ?: continue
+                    if (rel.optBoolean("draft") || rel.optBoolean("prerelease")) continue
+                    val tagVersion = Regex("([0-9]+\\.[0-9]+\\.[0-9]+)").find(rel.optString("tag_name", ""))?.groupValues?.get(1)
+                        ?: continue
+                    if (!isNewerSemver(tagVersion, cleanVersion)) continue
+                    val assets = rel.optJSONArray("assets") ?: continue
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i) ?: continue
+                        val name = asset.optString("name", "")
+                        val url = asset.optString("browser_download_url", "")
+                        if (name.endsWith(".apk", ignoreCase = true) && isTrustedApkDownloadUrl(url)) {
+                            apkUrl = url
+                            cleanVersion = tagVersion
+                            break
+                        }
                     }
                 }
                 if (apkUrl == null) return@thread
