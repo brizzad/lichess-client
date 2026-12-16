@@ -1,6 +1,6 @@
 {
   "name": "lichessreview",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Outpost for Lichess: a free, open-source chess coach with post-game review, plus community themes and plugins (desktop, Android and browser extension)",
   "workspaces": [
