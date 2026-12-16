@@ -24,6 +24,7 @@ import { PluginManager } from './pluginManager';
 import { checkForUpdatesManual, initAutoUpdater } from './updater';
 import { VoiceController } from './voiceController';
 import { SpotifyController } from './spotifyController';
+import { initLichessBg, lichessBgWindowColor, normalizeLichessBg, setLichessBg } from './lichessBg';
 import { PLUGIN_SDK_PATH, PluginHostService, buildBackgroundPageHtml, injectPluginSdkTag } from './pluginHostService';
 
 const APP_NAME = 'Outpost';
@@ -884,7 +885,7 @@ function createMainWindow(): void {
     minHeight: 640,
     title: APP_NAME,
     icon: getAppIconPath(),
-    backgroundColor: '#161512',
+    backgroundColor: lichessBgWindowColor(),
     webPreferences: {
       preload: path.join(__dirname, 'preload-lichess.js'),
       contextIsolation: true,
@@ -1017,6 +1018,15 @@ ipcMain.on('open-review', (event, rawGameId: unknown) => {
   } else {
     openReviewInMainWindow();
   }
+});
+
+// The lichess.org page reports the user's Lichess background (light / dark / device theme) so
+// Outpost's own pages match it (see lichessBg.ts).
+ipcMain.on('lichess-bg', (event, raw: unknown) => {
+  if (!isLichessOrigin(event)) return;
+  const bg = normalizeLichessBg(raw);
+  if (!bg || !setLichessBg(bg)) return;
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(lichessBgWindowColor());
 });
 
 ipcMain.on('back-to-lichess', (event) => {
@@ -1547,6 +1557,7 @@ app.on('open-url', (event, url) => {
 });
 
 app.whenReady().then(() => {
+  initLichessBg();
   registerReviewProtocol();
   getPluginManager();
   voiceController = new VoiceController({

@@ -75,7 +75,7 @@ export const AdvancedInsightsPanel: React.FC<Props> = ({
             y1={avgY}
             x2={w - padX}
             y2={avgY}
-            stroke="#5c5955"
+            style={{ stroke: 'var(--c-border-light)' }}
             strokeDasharray="4 4"
             strokeWidth="1"
           />
@@ -126,7 +126,7 @@ export const AdvancedInsightsPanel: React.FC<Props> = ({
             {insights.accuracyDelta !== null && (
               <span
                 className="insights-delta"
-                style={{ color: insights.accuracyDelta >= 0 ? '#a4d96c' : '#e06c75' }}
+                style={{ color: insights.accuracyDelta >= 0 ? 'var(--c-good-text)' : 'var(--c-bad-text)' }}
               >
                 {insights.accuracyDelta >= 0 ? `+${insights.accuracyDelta}` : insights.accuracyDelta}%
               </span>
@@ -137,7 +137,7 @@ export const AdvancedInsightsPanel: React.FC<Props> = ({
           <div className="insights-kpi-label">Timeout Losses</div>
           <div
             className="insights-kpi-val"
-            style={{ color: insights.clockHabits.timeoutLossPct >= 25 ? '#e58f2a' : undefined }}
+            style={{ color: insights.clockHabits.timeoutLossPct >= 25 ? 'color-mix(in oklab, #e58f2a 75%, var(--c-font-clearer))' : undefined }}
           >
             {insights.clockHabits.timeoutLossPct}%
           </div>
@@ -160,7 +160,7 @@ export const AdvancedInsightsPanel: React.FC<Props> = ({
         <div className="insights-card-head">
           <span>Performance by Time of Day</span>
           {insights.peakTimeOfDay && (
-            <span style={{ color: '#a4d96c', fontSize: 11 }}>
+            <span style={{ color: 'var(--c-good-text)', fontSize: 11 }}>
               Peak: {insights.peakTimeOfDay.label} ({insights.peakTimeOfDay.winPct}%)
             </span>
           )}
@@ -199,19 +199,19 @@ export const AdvancedInsightsPanel: React.FC<Props> = ({
                 <div
                   style={{
                     width: `${(insights.asWhite.wins / insights.asWhite.games) * 100}%`,
-                    background: '#629924',
+                    background: 'var(--c-good)',
                   }}
                 />
                 <div
                   style={{
                     width: `${(insights.asWhite.draws / insights.asWhite.games) * 100}%`,
-                    background: '#7c7a76',
+                    background: 'var(--c-font-dimmer)',
                   }}
                 />
                 <div
                   style={{
                     width: `${(insights.asWhite.losses / insights.asWhite.games) * 100}%`,
-                    background: '#ca3431',
+                    background: 'var(--c-bad)',
                   }}
                 />
               </>
@@ -230,19 +230,19 @@ export const AdvancedInsightsPanel: React.FC<Props> = ({
                 <div
                   style={{
                     width: `${(insights.asBlack.wins / insights.asBlack.games) * 100}%`,
-                    background: '#629924',
+                    background: 'var(--c-good)',
                   }}
                 />
                 <div
                   style={{
                     width: `${(insights.asBlack.draws / insights.asBlack.games) * 100}%`,
-                    background: '#7c7a76',
+                    background: 'var(--c-font-dimmer)',
                   }}
                 />
                 <div
                   style={{
                     width: `${(insights.asBlack.losses / insights.asBlack.games) * 100}%`,
-                    background: '#ca3431',
+                    background: 'var(--c-bad)',
                   }}
                 />
               </>
@@ -333,7 +333,7 @@ export const AdvancedInsightsPanel: React.FC<Props> = ({
               <div key={o.name} className="insights-opening-row">
                 <span className="insights-opening-name" title={o.name}>{o.name}</span>
                 <span className="insights-opening-stat">
-                  {o.games}g · <strong style={{ color: o.winPct >= 50 ? '#a4d96c' : '#e06c75' }}>{o.winPct}%</strong>
+                  {o.games}g · <strong style={{ color: o.winPct >= 50 ? 'var(--c-good-text)' : 'var(--c-bad-text)' }}>{o.winPct}%</strong>
                 </span>
               </div>
             ))}
@@ -344,7 +344,7 @@ export const AdvancedInsightsPanel: React.FC<Props> = ({
               <div key={o.name} className="insights-opening-row">
                 <span className="insights-opening-name" title={o.name}>{o.name}</span>
                 <span className="insights-opening-stat">
-                  {o.games}g · <strong style={{ color: o.winPct >= 50 ? '#a4d96c' : '#e06c75' }}>{o.winPct}%</strong>
+                  {o.games}g · <strong style={{ color: o.winPct >= 50 ? 'var(--c-good-text)' : 'var(--c-bad-text)' }}>{o.winPct}%</strong>
                 </span>
               </div>
             ))}

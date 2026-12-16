@@ -1344,7 +1344,7 @@ export const PluginsApp: React.FC = () => {
                       borderRadius: '50%',
                       objectFit: 'cover',
                       cursor: 'pointer',
-                      border: '1px solid rgba(255,255,255,0.25)',
+                      border: '1px solid var(--c-border)',
                     }}
                   />
                 )}
@@ -2272,7 +2272,7 @@ export const PluginsApp: React.FC = () => {
                   )}
 
                   <div className="pl-field full">
-                    <label className="pl-perm-item" style={{ borderColor: 'rgba(54, 146, 231, 0.4)' }}>
+                    <label className="pl-perm-item" style={{ borderColor: 'var(--c-primary-tint-border)' }}>
                       <input
                         type="checkbox"
                         checked={useEasyScript}

@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { initVoiceOverlay } from './voiceOverlay';
 import { initSpotifyWidget } from './spotifyWidget';
+import { initLichessBgReporter } from './lichessBgReporter';
+
+initLichessBgReporter();
 
 /**
  * Outpost.net / .data / .messages / ... for plugin scripts (lichess.org, Game Review) and plugin
@@ -288,10 +291,10 @@ function injectButtonIfReady(): void {
     btn.textContent = 'Game Review';
     btn.style.cssText =
       'position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:8px 14px;' +
-      'border:1px solid var(--c-border, #403d39);border-radius:3px;' +
-      'background:var(--c-bg-box, #262421);color:var(--c-font-clear, #d8d4ce);' +
+      'border:1px solid var(--c-border, #404040);border-radius:3px;' +
+      'background:var(--c-bg-popup, #2a2825);color:var(--c-font-clear, #cccccc);' +
       'font-weight:600;cursor:pointer;font-size:12.5px;letter-spacing:0.03em;' +
-      'text-transform:uppercase;box-shadow:0 2px 8px rgba(0,0,0,0.35);' +
+      'text-transform:uppercase;box-shadow:0 14px 28px rgba(0,0,0,.25),0 10px 10px rgba(0,0,0,.22);' +
       'font-family:"Noto Sans",system-ui,-apple-system,sans-serif;transition:background 120ms,color 120ms;';
     btn.addEventListener('mouseenter', () => {
       btn.style.background = 'var(--c-primary, #3692e7)';
@@ -299,9 +302,9 @@ function injectButtonIfReady(): void {
       btn.style.borderColor = 'var(--c-primary, #3692e7)';
     });
     btn.addEventListener('mouseleave', () => {
-      btn.style.background = 'var(--c-bg-box, #262421)';
-      btn.style.color = 'var(--c-font-clear, #d8d4ce)';
-      btn.style.borderColor = 'var(--c-border, #403d39)';
+      btn.style.background = 'var(--c-bg-popup, #2a2825)';
+      btn.style.color = 'var(--c-font-clear, #cccccc)';
+      btn.style.borderColor = 'var(--c-border, #404040)';
     });
     document.body.appendChild(btn);
   }

@@ -38,6 +38,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var reviewContainer: LinearLayout
     private lateinit var reviewWebView: WebView
     private lateinit var overlayTitleView: TextView
+    private lateinit var rootLayout: FrameLayout
+    private lateinit var reviewTopBar: LinearLayout
+    private lateinit var reviewTopBarDivider: View
+    private lateinit var reviewBackBtn: Button
+    private lateinit var reviewClientBtn: Button
     private lateinit var assetLoader: WebViewAssetLoader
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
@@ -58,6 +63,33 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val LICHESS_HOME = "https://lichess.org"
+
+        /** Reports the background Lichess is showing (its <body data-theme>), and again when it changes. */
+        private val REPORT_LICHESS_BG_JS = """
+            (function() {
+              if (window.__outpostBgReporter) { window.__outpostBgReporter(); return; }
+              var last = null;
+              function report() {
+                try {
+                  var t = (document.body && document.body.dataset.theme) || '';
+                  var mode = t.indexOf('light') >= 0 ? 'light'
+                    : t.indexOf('dark') >= 0 ? 'dark'
+                    : t.indexOf('system') >= 0
+                      ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+                      : null;
+                  if (!mode || mode === last) return;
+                  last = mode;
+                  window.LichessReviewBridge && window.LichessReviewBridge.reportLichessBg(mode);
+                } catch (e) {}
+              }
+              window.__outpostBgReporter = report;
+              report();
+              try {
+                new MutationObserver(report).observe(document.body, { attributes: true, attributeFilter: ['data-theme'] });
+                window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', report);
+              } catch (e) {}
+            })();
+        """.trimIndent()
         private const val REVIEW_ORIGIN = "https://appassets.androidplatform.net/assets/review/review.html"
         private const val CLIENT_ORIGIN = "https://appassets.androidplatform.net/assets/review/plugins.html"
         private const val GITHUB_LATEST_RELEASE_API =
@@ -225,6 +257,63 @@ class MainActivity : AppCompatActivity() {
                 openBuiltInClient()
             }
         }
+
+        /** The Lichess page reports which background (light / dark) it is showing. */
+        @JavascriptInterface
+        fun reportLichessBg(mode: String) {
+            if (!isLichessUrl(lichessPageUrl)) return
+            if (mode != "light" && mode != "dark") return
+            runOnUiThread { setLichessMode(mode) }
+        }
+    }
+
+    // ---- Follow the user's Lichess light / dark background in Outpost's own UI ----
+
+    private fun lichessMode(): String =
+        getSharedPreferences("lichess_client_themes", MODE_PRIVATE).getString("lichess_bg_mode", null)
+            ?: if ((resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_NO
+            ) "light" else "dark"
+
+    private fun setLichessMode(mode: String) {
+        val prefs = getSharedPreferences("lichess_client_themes", MODE_PRIVATE)
+        if (prefs.getString("lichess_bg_mode", null) == mode) return
+        prefs.edit().putString("lichess_bg_mode", mode).apply()
+        applyNativeLichessMode()
+        pushLichessModeToReview(if (::reviewWebView.isInitialized) reviewWebView else null)
+    }
+
+    /** Colours from Lichess's own light / dark themes (lila _theme.light.scss / _theme.default.scss). */
+    private fun applyNativeLichessMode() {
+        val light = lichessMode() == "light"
+        val page = Color.parseColor(if (light) "#edebe9" else "#161512")
+        val bar = Color.parseColor(if (light) "#ffffff" else "#1a1917")
+        @Suppress("DEPRECATION")
+        window.statusBarColor = page
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = page
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
+        if (::rootLayout.isInitialized) rootLayout.setBackgroundColor(page)
+        if (::lichessWebView.isInitialized) lichessWebView.setBackgroundColor(page)
+        if (::reviewContainer.isInitialized) reviewContainer.setBackgroundColor(page)
+        if (::reviewWebView.isInitialized) reviewWebView.setBackgroundColor(page)
+        if (::reviewTopBar.isInitialized) reviewTopBar.setBackgroundColor(bar)
+        if (::reviewTopBarDivider.isInitialized) {
+            reviewTopBarDivider.setBackgroundColor(Color.parseColor(if (light) "#d9d9d9" else "#363636"))
+        }
+        if (::reviewBackBtn.isInitialized) reviewBackBtn.setTextColor(Color.parseColor(if (light) "#4d4d4d" else "#bababa"))
+        if (::overlayTitleView.isInitialized) overlayTitleView.setTextColor(Color.parseColor(if (light) "#1f1f1f" else "#e3e3e3"))
+        if (::reviewClientBtn.isInitialized) reviewClientBtn.setTextColor(Color.parseColor(if (light) "#1b78d0" else "#3692e7"))
+    }
+
+    private fun pushLichessModeToReview(webView: WebView?) {
+        val wv = webView ?: return
+        if (!isAppAssetsUrl(reviewPageUrl)) return
+        val mode = lichessMode()
+        wv.evaluateJavascript("window.__outpostSetLichessBg && window.__outpostSetLichessBg('$mode');", null)
     }
 
     /** URL of the page currently loaded in the review WebView (bridge calls are only honoured from app pages). */
@@ -767,20 +856,13 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        @Suppress("DEPRECATION")
-        window.statusBarColor = Color.parseColor("#161512")
-        @Suppress("DEPRECATION")
-        window.navigationBarColor = Color.parseColor("#161512")
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-        }
+        applyNativeLichessMode()
 
         assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
 
-        val root = FrameLayout(this).apply {
+        val root = FrameLayout(this).also { rootLayout = it }.apply {
             setBackgroundColor(Color.parseColor("#161512"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -850,6 +932,7 @@ class MainActivity : AppCompatActivity() {
                         applyAndroidPluginInjections(view)
                         applyAndroidThemeCss(view, false)
                         applyAndroidAvatarInjection(view)
+                        view?.evaluateJavascript(REPORT_LICHESS_BG_JS, null)
                     }
                 }
 
@@ -891,7 +974,7 @@ class MainActivity : AppCompatActivity() {
         val density = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).toInt()
 
-        val topBar = LinearLayout(this).apply {
+        val topBar = LinearLayout(this).also { reviewTopBar = it }.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.parseColor("#262421"))
@@ -899,7 +982,7 @@ class MainActivity : AppCompatActivity() {
             minimumHeight = dp(48)
         }
 
-        val backBtn = Button(this).apply {
+        val backBtn = Button(this).also { reviewBackBtn = it }.apply {
             text = "← Lichess"
             textSize = 13f
             setTextColor(Color.parseColor("#bababa"))
@@ -922,7 +1005,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val pluginsBtn = Button(this).apply {
+        val pluginsBtn = Button(this).also { reviewClientBtn = it }.apply {
             text = "CLIENT"
             textSize = 12f
             setTextColor(Color.parseColor("#3692e7"))
@@ -938,7 +1021,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val topBarDivider = View(this).apply {
+        val topBarDivider = View(this).also { reviewTopBarDivider = it }.apply {
             setBackgroundColor(Color.parseColor("#383838"))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1025,11 +1108,14 @@ class MainActivity : AppCompatActivity() {
                     super.onPageFinished(view, url)
                     reviewPageUrl = url
                     if (isAppAssetsUrl(url)) {
+                        pushLichessModeToReview(view)
                         applyAndroidThemeCss(view, true)
                     }
                 }
             }
         }
+
+        applyNativeLichessMode()
 
         reviewContainer.addView(topBar)
         reviewContainer.addView(topBarDivider)

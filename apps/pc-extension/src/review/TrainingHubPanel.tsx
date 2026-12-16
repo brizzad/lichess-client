@@ -449,7 +449,7 @@ export const TrainingHubPanel: React.FC<Props> = ({
       {/* ===== 1. PERSONAL TRAINING PLAN ===== */}
       {tab === 'plan' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div className="play-coach-banner" style={{ borderLeftColor: '#81b64c' }}>
+          <div className="play-coach-banner" style={{ borderLeftColor: 'var(--c-good)' }}>
             <div className="play-coach-banner-head">
               <strong>{trainingPlan.focusHeadline}</strong>
               <span style={{ fontSize: 12, color: 'var(--li-muted)' }}>
@@ -626,8 +626,8 @@ export const TrainingHubPanel: React.FC<Props> = ({
                     style={{
                       padding: '10px 12px',
                       borderRadius: 4,
-                      background: puzzleStatus === 'solved' ? 'rgba(98,153,36,0.18)' : 'rgba(202,52,49,0.16)',
-                      borderLeft: `3px solid ${puzzleStatus === 'solved' ? '#81b64c' : '#ca3431'}`,
+                      background: puzzleStatus === 'solved' ? 'var(--c-good-tint)' : 'var(--c-bad-tint)',
+                      borderLeft: `3px solid ${puzzleStatus === 'solved' ? 'var(--c-good)' : 'var(--c-bad)'}`,
                       fontSize: 13,
                       lineHeight: 1.45,
                       color: 'var(--li-text-bright)',
@@ -731,7 +731,7 @@ export const TrainingHubPanel: React.FC<Props> = ({
                     flexDirection: 'column',
                     justifyContent: 'space-between',
                     gap: 10,
-                    borderLeft: `3px solid ${done ? '#81b64c' : '#3692e7'}`,
+                    borderLeft: `3px solid ${done ? 'var(--c-good)' : 'var(--c-primary)'}`,
                   }}
                 >
                   <div>
@@ -819,7 +819,7 @@ export const TrainingHubPanel: React.FC<Props> = ({
                   fontSize: 44,
                   fontWeight: 800,
                   letterSpacing: 1,
-                  color: visionRunning ? '#a4d96c' : 'var(--li-text-bright)',
+                  color: visionRunning ? 'var(--c-good-text)' : 'var(--li-text-bright)',
                   margin: '4px 0',
                 }}
               >

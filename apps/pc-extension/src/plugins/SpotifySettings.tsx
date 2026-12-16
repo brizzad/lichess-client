@@ -152,7 +152,7 @@ export default function SpotifySettings() {
       )}
 
       {(error || info?.message) && (
-        <div className="pl-setting-desc" role="alert" style={{ color: '#e0a05f' }}>
+        <div className="pl-setting-desc" role="alert" style={{ color: 'var(--c-brag-text)' }}>
           {error ?? info?.message}
         </div>
       )}

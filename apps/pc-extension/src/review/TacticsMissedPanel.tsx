@@ -48,17 +48,23 @@ function getLegalDests(chess: Chess): Map<Key, Key[]> {
 }
 
 function pctColor(pct: number | null): string {
-  if (pct === null) return 'var(--li-muted)';
-  if (pct >= 70) return '#81b64c';
+  if (pct === null) return 'var(--c-font-dim)';
+  if (pct >= 70) return 'var(--c-good)';
   if (pct >= 45) return '#e58f2a';
-  return '#ca3431';
+  return 'var(--c-bad)';
+}
+
+/** pctColor, adjusted to stay readable as text on the page in light and dark themes. */
+function pctText(pct: number | null): string {
+  if (pct === null) return 'var(--c-font-dim)';
+  return `color-mix(in oklab, ${pctColor(pct)} 75%, var(--c-font-clearer))`;
 }
 
 function pctBg(pct: number | null): string {
-  if (pct === null) return 'rgba(148,148,148,0.14)';
-  if (pct >= 70) return 'rgba(129,182,76,0.18)';
-  if (pct >= 45) return 'rgba(229,143,42,0.18)';
-  return 'rgba(202,52,49,0.18)';
+  if (pct === null) return 'color-mix(in srgb, var(--c-font-dim) 14%, transparent)';
+  if (pct >= 70) return 'var(--c-good-tint)';
+  if (pct >= 45) return 'color-mix(in srgb, #e58f2a 18%, transparent)';
+  return 'var(--c-bad-tint)';
 }
 
 export const TacticsMissedPanel: React.FC<Props> = ({
@@ -295,7 +301,7 @@ export const TacticsMissedPanel: React.FC<Props> = ({
                     borderRadius: 999,
                     fontWeight: 700,
                     background: pctBg(analysis.overallSpotRatePct),
-                    color: pctColor(analysis.overallSpotRatePct),
+                    color: pctText(analysis.overallSpotRatePct),
                   }}
                 >
                   Overall: {analysis.overallSpotRatePct}% spotted ({analysis.overallSpotted}/{analysis.overallSpotted + analysis.overallMissed})
@@ -309,7 +315,7 @@ export const TacticsMissedPanel: React.FC<Props> = ({
                   onClick={() => setSelectedTactic(analysis.bestAt!.tactic)}
                 >
                   Best: {CHESS_TACTIC_META[analysis.bestAt.tactic].label}{' '}
-                  <strong style={{ color: pctColor(analysis.bestAt.spotRatePct) }}>
+                  <strong style={{ color: pctText(analysis.bestAt.spotRatePct) }}>
                     ({analysis.bestAt.spotRatePct}%)
                   </strong>
                 </button>
@@ -322,7 +328,7 @@ export const TacticsMissedPanel: React.FC<Props> = ({
                   onClick={() => setSelectedTactic(analysis.worstAt!.tactic)}
                 >
                   Needs Work: {CHESS_TACTIC_META[analysis.worstAt.tactic].label}{' '}
-                  <strong style={{ color: pctColor(analysis.worstAt.spotRatePct) }}>
+                  <strong style={{ color: pctText(analysis.worstAt.spotRatePct) }}>
                     ({analysis.worstAt.spotRatePct}%)
                   </strong>
                 </button>
@@ -374,7 +380,7 @@ export const TacticsMissedPanel: React.FC<Props> = ({
                         padding: '7px 9px',
                         borderRadius: 4,
                         border: `1px solid ${isSel ? 'var(--li-blue)' : 'var(--li-border-subtle)'}`,
-                        background: isSel ? 'rgba(54,146,231,0.14)' : 'var(--li-inset)',
+                        background: isSel ? 'var(--c-primary-tint)' : 'var(--li-inset)',
                         cursor: 'pointer',
                         display: 'flex',
                         flexDirection: 'column',
@@ -392,7 +398,7 @@ export const TacticsMissedPanel: React.FC<Props> = ({
                             padding: '1px 6px',
                             borderRadius: 999,
                             background: pctBg(stat.spotRatePct),
-                            color: pctColor(stat.spotRatePct),
+                            color: pctText(stat.spotRatePct),
                             flexShrink: 0,
                           }}
                         >
@@ -403,7 +409,7 @@ export const TacticsMissedPanel: React.FC<Props> = ({
                         style={{
                           height: 4,
                           borderRadius: 2,
-                          background: 'rgba(255,255,255,0.08)',
+                          background: 'var(--c-bg-low)',
                           overflow: 'hidden',
                         }}
                       >
@@ -610,7 +616,7 @@ export const TacticsMissedPanel: React.FC<Props> = ({
                           borderRadius: 999,
                           fontSize: 10.5,
                           background: pctBg(pct),
-                          color: pctColor(pct),
+                          color: pctText(pct),
                         }}
                         title={`You spot ${CHESS_TACTIC_META[t].pluralLabel} ${pct}% of the time`}
                       >
@@ -636,8 +642,8 @@ export const TacticsMissedPanel: React.FC<Props> = ({
                 style={{
                   padding: '10px 12px',
                   borderRadius: 4,
-                  background: status === 'solved' ? 'rgba(98,153,36,0.18)' : 'rgba(202,52,49,0.16)',
-                  borderLeft: `3px solid ${status === 'solved' ? '#81b64c' : '#ca3431'}`,
+                  background: status === 'solved' ? 'var(--c-good-tint)' : 'var(--c-bad-tint)',
+                  borderLeft: `3px solid ${status === 'solved' ? 'var(--c-good)' : 'var(--c-bad)'}`,
                   fontSize: 13,
                   lineHeight: 1.45,
                   color: 'var(--li-text-bright)',

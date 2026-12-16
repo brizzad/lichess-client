@@ -172,9 +172,9 @@ export const PopupApp: React.FC = () => {
     width: '100%',
     padding: '7px 9px',
     borderRadius: 3,
-    border: '1px solid #404040',
-    background: '#211f1c',
-    color: '#e3e3e3',
+    border: '1px solid var(--c-border)',
+    background: 'var(--c-bg-input)',
+    color: 'var(--c-font-clear)',
     marginTop: 4,
     marginBottom: 10,
     boxSizing: 'border-box',
@@ -186,15 +186,15 @@ export const PopupApp: React.FC = () => {
     padding: '9px 12px',
     borderRadius: 3,
     border: 'none',
-    background: '#3692e7',
+    background: 'var(--c-primary)',
     color: '#fff',
     fontFamily: "'Roboto', 'Noto Sans', sans-serif",
     fontWeight: 500,
     fontSize: 13,
     textTransform: 'uppercase',
     letterSpacing: '0.3px',
-    textShadow: '0.5px 0.5px 0 rgba(0,0,0,0.55)',
-    boxShadow: '0 1px 2px rgba(0,0,0,0.35)',
+    textShadow: 'var(--text-shadow-brand)',
+    boxShadow: 'var(--box-shadow)',
     cursor: 'pointer',
   };
 
@@ -202,9 +202,10 @@ export const PopupApp: React.FC = () => {
     width: '100%',
     padding: '8px 10px',
     borderRadius: 3,
-    border: '1px solid #404040',
-    background: 'linear-gradient(to bottom, #3c3934, #33312e)',
-    color: '#e3e3e3',
+    border: '1px solid var(--c-border)',
+    background: 'linear-gradient(to bottom, var(--c-metal-top), var(--c-metal-bottom))',
+    color: 'var(--c-font)',
+    boxShadow: 'var(--box-shadow)',
     fontFamily: "'Roboto', 'Noto Sans', sans-serif",
     fontWeight: 500,
     fontSize: 12.5,
@@ -215,15 +216,15 @@ export const PopupApp: React.FC = () => {
 
   const shellStyle: React.CSSProperties = {
     padding: 14,
-    background: '#161512 linear-gradient(to bottom, #2e2a24, #161512 84px) no-repeat',
-    color: '#bababa',
+    background: 'var(--c-bg-page) linear-gradient(to bottom, var(--c-body-gradient), var(--c-bg-page) 84px) no-repeat',
+    color: 'var(--c-font)',
   };
 
   if (storageLoaded && !savedUsername) {
     return (
       <div style={shellStyle}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <h3 style={{ margin: 0, color: '#e3e3e3', fontWeight: 400, fontSize: 17, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+          <h3 style={{ margin: 0, color: 'var(--c-font-clearer)', fontWeight: 400, fontSize: 17, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
             <IconKnight size={18} />
             <span>
               outpost
@@ -234,9 +235,9 @@ export const PopupApp: React.FC = () => {
               fontSize: 10.5,
               padding: '2px 7px',
               borderRadius: 3,
-              background: '#262421',
-              border: '1px solid #404040',
-              color: '#bf811d',
+              background: 'var(--c-bg-box)',
+              border: '1px solid var(--c-border)',
+              color: 'var(--c-brag-text)',
               fontWeight: 600,
             }}
           >
@@ -244,9 +245,9 @@ export const PopupApp: React.FC = () => {
           </span>
         </div>
 
-        <p style={{ fontSize: 12.5, lineHeight: 1.45, color: '#bababa', margin: '0 0 12px 0' }}>
-          Enter your <strong style={{ color: '#e3e3e3' }}>Lichess username</strong> to continue. This ensures you are always placed on the{' '}
-          <strong style={{ color: '#e3e3e3' }}>bottom of the board</strong> and personalizes your Coach review.
+        <p style={{ fontSize: 12.5, lineHeight: 1.45, color: 'var(--c-font)', margin: '0 0 12px 0' }}>
+          Enter your <strong style={{ color: 'var(--c-font-clear)' }}>Lichess username</strong> to continue. This ensures you are always placed on the{' '}
+          <strong style={{ color: 'var(--c-font-clear)' }}>bottom of the board</strong> and personalizes your Coach review.
         </p>
 
         <form
@@ -255,8 +256,8 @@ export const PopupApp: React.FC = () => {
             saveSettings();
           }}
         >
-          <label style={{ fontSize: 12, color: '#cccccc', fontWeight: 600 }}>
-            Lichess Username <span style={{ color: '#cc3333' }}>*</span>
+          <label style={{ fontSize: 12, color: 'var(--c-font-clear)', fontWeight: 600 }}>
+            Lichess Username <span style={{ color: 'var(--c-bad)' }}>*</span>
           </label>
           <input
             style={inputStyle}
@@ -267,7 +268,7 @@ export const PopupApp: React.FC = () => {
             required
           />
           {errorMsg && (
-            <div style={{ fontSize: 12, color: '#e67373', marginBottom: 8 }}>{errorMsg}</div>
+            <div style={{ fontSize: 12, color: 'var(--c-bad-text)', marginBottom: 8 }}>{errorMsg}</div>
           )}
           <button type="submit" style={primaryBtnStyle}>
             Save Username &amp; Continue
@@ -280,7 +281,7 @@ export const PopupApp: React.FC = () => {
   return (
     <div style={shellStyle}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-        <h3 style={{ margin: 0, color: '#e3e3e3', fontWeight: 400, fontSize: 17, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+        <h3 style={{ margin: 0, color: 'var(--c-font-clearer)', fontWeight: 400, fontSize: 17, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
           <IconKnight size={18} />
           <span>
             outpost
@@ -291,9 +292,9 @@ export const PopupApp: React.FC = () => {
             fontSize: 10.5,
             padding: '2px 7px',
             borderRadius: 3,
-            background: '#262421',
-            border: '1px solid #383838',
-            color: '#9ed164',
+            background: 'var(--c-bg-box)',
+            border: '1px solid var(--c-border)',
+            color: 'var(--c-good-text)',
             fontWeight: 500,
           }}
         >
@@ -306,8 +307,8 @@ export const PopupApp: React.FC = () => {
           style={{
             padding: '8px 10px',
             borderRadius: 3,
-            background: 'rgba(98, 153, 36, 0.16)',
-            borderLeft: '3px solid #629924',
+            background: 'var(--c-good-tint)',
+            borderLeft: '3px solid var(--c-good)',
             marginBottom: 10,
             fontSize: 12,
             display: 'flex',
@@ -320,7 +321,7 @@ export const PopupApp: React.FC = () => {
             href={updateInfo.downloadUrl}
             target="_blank"
             rel="noopener noreferrer"
-            style={{ color: '#9ed164', fontWeight: 600, textDecoration: 'none' }}
+            style={{ color: 'var(--c-good-text)', fontWeight: 600, textDecoration: 'none' }}
           >
             Install →
           </a>
@@ -333,7 +334,7 @@ export const PopupApp: React.FC = () => {
         disabled={busyLatest}
         style={{
           ...primaryBtnStyle,
-          background: '#629924',
+          background: 'var(--c-secondary)',
           marginBottom: 10,
           display: 'inline-flex',
           alignItems: 'center',
@@ -346,10 +347,10 @@ export const PopupApp: React.FC = () => {
       </button>
 
       {errorMsg && (
-        <div style={{ fontSize: 12, color: '#e67373', marginBottom: 8 }}>{errorMsg}</div>
+        <div style={{ fontSize: 12, color: 'var(--c-bad-text)', marginBottom: 8 }}>{errorMsg}</div>
       )}
 
-      <label style={{ fontSize: 12, color: '#cccccc' }}>Or Paste Any Finished Lichess Game URL / ID</label>
+      <label style={{ fontSize: 12, color: 'var(--c-font-clear)' }}>Or Paste Any Finished Lichess Game URL / ID</label>
       <div style={{ display: 'flex', gap: 6, marginTop: 4, marginBottom: 12 }}>
         <input
           style={{ ...inputStyle, marginTop: 0, marginBottom: 0 }}
@@ -369,8 +370,8 @@ export const PopupApp: React.FC = () => {
         </button>
       </div>
 
-      <label style={{ fontSize: 12, color: '#cccccc' }}>
-        Lichess Username <span style={{ color: '#cc3333' }}>*</span>
+      <label style={{ fontSize: 12, color: 'var(--c-font-clear)' }}>
+        Lichess Username <span style={{ color: 'var(--c-bad)' }}>*</span>
       </label>
       <input
         style={inputStyle}
@@ -380,7 +381,7 @@ export const PopupApp: React.FC = () => {
         required
       />
 
-      <label style={{ fontSize: 12, color: '#cccccc' }}>Coach &amp; Grading Mode</label>
+      <label style={{ fontSize: 12, color: 'var(--c-font-clear)' }}>Coach &amp; Grading Mode</label>
       <select
         style={inputStyle}
         value={mode}
@@ -393,7 +394,7 @@ export const PopupApp: React.FC = () => {
 
       {mode === 'elo-manual' && (
         <>
-          <label style={{ fontSize: 12, color: '#cccccc' }}>Target Elo: {manualElo}</label>
+          <label style={{ fontSize: 12, color: 'var(--c-font-clear)' }}>Target Elo: {manualElo}</label>
           <input
             type="range"
             min={100}
@@ -406,7 +407,7 @@ export const PopupApp: React.FC = () => {
         </>
       )}
 
-      <label style={{ fontSize: 12, color: '#cccccc' }}>Coach Explanation Style</label>
+      <label style={{ fontSize: 12, color: 'var(--c-font-clear)' }}>Coach Explanation Style</label>
       <select
         style={inputStyle}
         value={explanationStyle}
@@ -454,7 +455,7 @@ export const PopupApp: React.FC = () => {
         Open Outpost Manager
       </button>
 
-      <details style={{ marginBottom: 10, fontSize: 12, color: '#949494' }}>
+      <details style={{ marginBottom: 10, fontSize: 12, color: 'var(--c-font-dim)' }}>
         <summary style={{ cursor: 'pointer' }}>Optional: Lichess API Token</summary>
         <input
           style={{ ...inputStyle, marginTop: 6, marginBottom: 0 }}
@@ -477,24 +478,24 @@ export const PopupApp: React.FC = () => {
 
       {recent.length > 0 && (
         <div style={{ marginTop: 14 }}>
-          <div style={{ fontSize: 11.5, color: '#949494', textTransform: 'uppercase', letterSpacing: '0.4px', marginBottom: 6 }}>
+          <div style={{ fontSize: 11.5, color: 'var(--c-font-dim)', textTransform: 'uppercase', letterSpacing: '0.4px', marginBottom: 6 }}>
             Recent Reviews
           </div>
-          <div style={{ background: '#262421', borderRadius: 3, border: '1px solid #383838', overflow: 'hidden' }}>
+          <div style={{ background: 'var(--c-bg-box)', borderRadius: 3, border: '1px solid var(--c-border)', boxShadow: 'var(--box-shadow)', overflow: 'hidden' }}>
             {recent.map((r, idx) => (
               <div
                 key={r.gameId}
                 onClick={() => openGameReview(r.gameId)}
                 style={{
                   padding: '7px 9px',
-                  borderTop: idx > 0 ? '1px solid #33312e' : undefined,
+                  borderTop: idx > 0 ? '1px solid var(--c-border)' : undefined,
                   fontSize: 12,
-                  color: '#e3e3e3',
+                  color: 'var(--c-font-clear)',
                   cursor: 'pointer',
                 }}
               >
                 {r.white.name} vs {r.black.name}{' '}
-                <span style={{ color: '#949494' }}>
+                <span style={{ color: 'var(--c-font-dim)' }}>
                   ({r.summaryWhite.accuracy}% / {r.summaryBlack.accuracy}%)
                 </span>
               </div>

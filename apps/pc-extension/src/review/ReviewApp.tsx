@@ -121,6 +121,9 @@ const CLASS_META: Record<MoveClassification, ClassMeta> = {
   blunder: { label: 'Blunder', color: '#ca3431' },
 };
 
+/** Make a semantic (classification/status) colour readable as text on the page in light and dark themes. */
+const onPage = (c: string) => `color-mix(in oklab, ${c} 75%, var(--c-font-clearer))`;
+
 const TALLY_ORDER: MoveClassification[] = [
   'brilliant',
   'great',
@@ -149,9 +152,9 @@ const CoachAvatar: React.FC<{ accentColor?: string; speaking?: boolean }> = ({
     <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
       <path
         d="M12 3L9 7H7l1 4-2 2v3h12v-3l-2-2 1-4h-2l-3-4z"
-        fill="#ececec"
+        style={{ fill: 'var(--c-font-clear)' }}
       />
-      <rect x="6" y="18" width="12" height="3" rx="1" fill={accentColor || '#81b64c'} />
+      <rect x="6" y="18" width="12" height="3" rx="1" fill={accentColor || 'var(--c-good)'} />
     </svg>
   </div>
 );
@@ -1992,9 +1995,9 @@ export const ReviewApp: React.FC = () => {
               onClick={() => setActiveTab('profile')}
               title="Your Lichess username (used to place you on the bottom of the board). Click to change."
               style={{
-                background: '#262421',
-                color: '#ececec',
-                borderColor: '#3a3733',
+                background: 'var(--c-bg-zebra)',
+                color: 'var(--c-font-clearer)',
+                borderColor: 'var(--c-border)',
                 cursor: 'pointer',
               }}
             >
@@ -2002,7 +2005,7 @@ export const ReviewApp: React.FC = () => {
             </button>
           )}
           {report?.speed && (
-            <span className="li-engine-pill" style={{ background: '#262421', color: '#bababa', borderColor: '#3a3733' }}>
+            <span className="li-engine-pill" style={{ background: 'var(--c-bg-zebra)', color: 'var(--c-font)', borderColor: 'var(--c-border)' }}>
               {report.speed.toUpperCase()}
             </span>
           )}
@@ -2197,7 +2200,7 @@ export const ReviewApp: React.FC = () => {
         {error && (
           <div
             className="li-panel"
-            style={{ padding: 14, marginBottom: 16, borderColor: '#ca3431', color: '#ff8a80' }}
+            style={{ padding: 14, marginBottom: 16, borderColor: 'var(--c-bad)', color: 'var(--c-bad-text)' }}
           >
             {error}
           </div>
@@ -2205,7 +2208,7 @@ export const ReviewApp: React.FC = () => {
 
         {!report && syncingMsg && (
           <div className="li-panel" style={{ padding: 14, marginBottom: 16, display: 'flex', gap: 10, alignItems: 'center' }}>
-            <span style={{ flex: 1, color: '#a4d96c' }}>{syncingMsg}</span>
+            <span style={{ flex: 1, color: 'var(--c-good-text)' }}>{syncingMsg}</span>
             {isTraining && (
               <button type="button" className="li-btn" onClick={() => (trainCancelRef.current = true)}>
                 Stop
@@ -2225,7 +2228,7 @@ export const ReviewApp: React.FC = () => {
                   borderLeftColor:
                     explainLine && currentExplainStep
                       ? explainLine.kind === 'best'
-                        ? '#629924'
+                        ? 'var(--c-good)'
                         : '#e06c75'
                       : currentMeta.color,
                 }}
@@ -2381,12 +2384,12 @@ export const ReviewApp: React.FC = () => {
                     <strong>{topPlayer.name}</strong>{' '}
                     <span style={{ color: 'var(--li-muted)' }}>({topPlayer.rating ?? '?'})</span>
                     {topCaptured.length > 0 && (
-                      <span style={{ marginLeft: 8, letterSpacing: 1, fontSize: 13, color: '#d8d4ce' }}>
+                      <span style={{ marginLeft: 8, letterSpacing: 1, fontSize: 13, color: 'var(--c-font-clear)' }}>
                         {topCaptured.join('')}
                       </span>
                     )}
                     {topMatAdv > 0 && (
-                      <span style={{ marginLeft: 6, color: '#a4d96c', fontWeight: 700, fontSize: 12 }}>
+                      <span style={{ marginLeft: 6, color: 'var(--c-good-text)', fontWeight: 700, fontSize: 12 }}>
                         +{topMatAdv}
                       </span>
                     )}
@@ -2499,12 +2502,12 @@ export const ReviewApp: React.FC = () => {
                     <strong>{bottomPlayer.name}</strong>{' '}
                     <span style={{ color: 'var(--li-muted)' }}>({bottomPlayer.rating ?? '?'})</span>
                     {bottomCaptured.length > 0 && (
-                      <span style={{ marginLeft: 8, letterSpacing: 1, fontSize: 13, color: '#d8d4ce' }}>
+                      <span style={{ marginLeft: 8, letterSpacing: 1, fontSize: 13, color: 'var(--c-font-clear)' }}>
                         {bottomCaptured.join('')}
                       </span>
                     )}
                     {bottomMatAdv > 0 && (
-                      <span style={{ marginLeft: 6, color: '#a4d96c', fontWeight: 700, fontSize: 12 }}>
+                      <span style={{ marginLeft: 6, color: 'var(--c-good-text)', fontWeight: 700, fontSize: 12 }}>
                         +{bottomMatAdv}
                       </span>
                     )}
@@ -2841,7 +2844,7 @@ export const ReviewApp: React.FC = () => {
                       {isTraining ? (
                         <button
                           className="li-btn"
-                          style={{ marginLeft: 'auto', borderColor: '#ca3431', color: '#ff8a80' }}
+                          style={{ marginLeft: 'auto', borderColor: 'var(--c-bad)', color: 'var(--c-bad-text)' }}
                           onClick={() => {
                             trainCancelRef.current = true;
                           }}
@@ -2871,10 +2874,10 @@ export const ReviewApp: React.FC = () => {
                       <div
                         style={{
                           fontSize: 12,
-                          color: '#a4d96c',
+                          color: 'var(--c-good-text)',
                           marginBottom: 10,
                           padding: '6px 8px',
-                          background: '#23271e',
+                          background: 'var(--c-good-tint)',
                           borderRadius: 3,
                         }}
                       >
@@ -2886,7 +2889,7 @@ export const ReviewApp: React.FC = () => {
                     {(() => {
                       const activeSummary = profile?.byMode?.[profileModeFilter];
                       return (
-                        <div className="coach-card" style={{ borderLeftColor: '#3692e7' }}>
+                        <div className="coach-card" style={{ borderLeftColor: 'var(--c-primary)' }}>
                           <CoachAvatar />
                           <div>
                             <h3 className="coach-title" style={{ marginBottom: 4 }}>
@@ -2908,8 +2911,8 @@ export const ReviewApp: React.FC = () => {
                                       style={{
                                         margin: '0 0 6px 0',
                                         padding: '6px 8px',
-                                        background: '#171512',
-                                        border: '1px solid #302d29',
+                                        background: 'var(--c-bg-zebra)',
+                                        border: '1px solid var(--c-border-page)',
                                         borderRadius: 3,
                                         color: 'var(--li-text-bright)',
                                       }}
@@ -2923,12 +2926,12 @@ export const ReviewApp: React.FC = () => {
                                   const meta = SKILL_META[k];
                                   const badgeColor =
                                     tr.status === 'improving'
-                                      ? '#3692e7'
+                                      ? 'var(--c-primary)'
                                       : tr.status === 'strength'
-                                      ? '#629924'
+                                      ? 'var(--c-good)'
                                       : tr.status === 'weakness'
                                       ? '#e58f2a'
-                                      : '#55524d';
+                                      : 'var(--c-font-dimmer)';
                                   return (
                                     <div key={k}>
                                       <div
@@ -2943,7 +2946,7 @@ export const ReviewApp: React.FC = () => {
                                           {meta.label}
                                         </span>
                                         <span>
-                                          <strong style={{ color: badgeColor, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                          <strong style={{ color: onPage(badgeColor), display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                                             {tr.status === 'improving'
                                               ? <><IconTrendingUp size={12} /> Improving (+{tr.delta})</>
                                               : tr.status === 'strength'
@@ -2958,7 +2961,7 @@ export const ReviewApp: React.FC = () => {
                                       <div
                                         style={{
                                           height: 5,
-                                          background: '#161512',
+                                          background: 'var(--c-bg-low)',
                                           borderRadius: 2,
                                           overflow: 'hidden',
                                         }}
@@ -3019,8 +3022,8 @@ export const ReviewApp: React.FC = () => {
                                       key={h.id}
                                       style={{
                                         padding: '7px 9px',
-                                        background: '#171512',
-                                        border: `1px solid ${isStrength ? '#2f4023' : '#332b24'}`,
+                                        background: 'var(--c-bg-zebra)',
+                                        border: `1px solid ${isStrength ? 'var(--c-good-tint-border)' : 'color-mix(in srgb, #e58f2a 35%, transparent)'}`,
                                         borderLeft: `3px solid ${accent}`,
                                         borderRadius: 3,
                                       }}
@@ -3046,9 +3049,9 @@ export const ReviewApp: React.FC = () => {
                                             padding: '1px 6px',
                                             borderRadius: 999,
                                             background: isStrength
-                                              ? 'rgba(129,182,76,0.16)'
-                                              : 'rgba(229,143,42,0.16)',
-                                            color: accent,
+                                              ? 'var(--c-good-tint)'
+                                              : 'color-mix(in srgb, #e58f2a 16%, transparent)',
+                                            color: onPage(accent),
                                           }}
                                         >
                                           {isStrength
@@ -3058,10 +3061,10 @@ export const ReviewApp: React.FC = () => {
                                             : 'Habit to Fix'}
                                         </span>
                                       </div>
-                                      <div style={{ fontSize: 11, color: '#a8a39d', marginBottom: 3 }}>
+                                      <div style={{ fontSize: 11, color: 'var(--c-font-dim)', marginBottom: 3 }}>
                                         {h.statLine}
                                       </div>
-                                      <div style={{ fontSize: 12, color: '#ddd9d3', lineHeight: 1.4 }}>
+                                      <div style={{ fontSize: 12, color: 'var(--c-font-clear)', lineHeight: 1.4 }}>
                                         {h.coachingTip}
                                       </div>
                                     </div>
@@ -3124,7 +3127,7 @@ export const ReviewApp: React.FC = () => {
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                           {openingWinRates.map((op) => {
                             const barColor =
-                              op.winPct >= 55 ? '#629924' : op.winPct <= 40 ? '#ca3431' : '#3692e7';
+                              op.winPct >= 55 ? 'var(--c-good)' : op.winPct <= 40 ? 'var(--c-bad)' : 'var(--c-primary)';
                             return (
                               <div key={op.openingName} style={{ fontSize: 12 }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
@@ -3132,7 +3135,7 @@ export const ReviewApp: React.FC = () => {
                                     {op.openingName}
                                   </span>
                                   <span>
-                                    <strong style={{ color: barColor }}>{op.winPct}%</strong>{' '}
+                                    <strong style={{ color: onPage(barColor) }}>{op.winPct}%</strong>{' '}
                                     <span style={{ color: 'var(--li-muted)' }}>
                                       ({op.wins}W-{op.draws}D-{op.losses}L · {op.games})
                                     </span>
@@ -3141,7 +3144,7 @@ export const ReviewApp: React.FC = () => {
                                 <div
                                   style={{
                                     height: 4,
-                                    background: '#161512',
+                                    background: 'var(--c-bg-low)',
                                     borderRadius: 2,
                                     overflow: 'hidden',
                                   }}
@@ -3194,7 +3197,7 @@ export const ReviewApp: React.FC = () => {
                               }}
                               style={{
                                 padding: '7px 10px',
-                                borderBottom: '1px solid #262421',
+                                borderBottom: '1px solid var(--c-border-page)',
                                 cursor: 'pointer',
                                 display: 'flex',
                                 justifyContent: 'space-between',
@@ -3214,7 +3217,7 @@ export const ReviewApp: React.FC = () => {
                                 style={{
                                   fontSize: 11,
                                   fontWeight: 700,
-                                  color: isRev ? '#a4d96c' : '#3692e7',
+                                  color: isRev ? 'var(--c-good-text)' : 'var(--c-primary-text)',
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   gap: 4,
@@ -3253,7 +3256,7 @@ export const ReviewApp: React.FC = () => {
                                 className="coach-text"
                                 style={{ margin: 0, display: 'flex', alignItems: 'flex-start', gap: 6 }}
                               >
-                                <span style={{ color: '#81b64c', marginTop: 2 }}>
+                                <span style={{ color: 'var(--c-good-text)', marginTop: 2 }}>
                                   <IconCheck size={13} />
                                 </span>
                                 <span>{line}</span>
@@ -3263,7 +3266,7 @@ export const ReviewApp: React.FC = () => {
                               className="coach-text"
                               style={{ margin: 0, display: 'flex', alignItems: 'flex-start', gap: 6 }}
                             >
-                              <span style={{ color: '#e58f2a', marginTop: 2 }}>
+                              <span style={{ color: onPage('#e58f2a'), marginTop: 2 }}>
                                 <IconAlertTriangle size={13} />
                               </span>
                               <span>{coachSummary.workOn}</span>
@@ -3273,7 +3276,7 @@ export const ReviewApp: React.FC = () => {
                                 type="button"
                                 className="mode-btn"
                                 onClick={() => setActiveTab('profile')}
-                                style={{ fontSize: 11, color: '#8cc4f7', borderColor: '#2d455c' }}
+                                style={{ fontSize: 11, color: 'var(--c-primary-text)', borderColor: 'var(--c-primary-tint-border)' }}
                               >
                                 <IconBarChart size={11} />{' '}
                                 {coachSummary.baselineGamesCount >= 2 && coachSummary.baselineModeLabel
@@ -3290,7 +3293,7 @@ export const ReviewApp: React.FC = () => {
                       <div
                         style={{
                           fontSize: 12,
-                          color: '#a4d96c',
+                          color: 'var(--c-good-text)',
                           background: 'var(--li-inset)',
                           border: '1px solid var(--li-border)',
                           borderRadius: 3,
@@ -3317,7 +3320,7 @@ export const ReviewApp: React.FC = () => {
                                   ? '#e06c75'
                                   : gameStory.openingDeviation.verdict === 'dubious'
                                   ? '#f7c631'
-                                  : '#629924',
+                                  : 'var(--c-good)',
                             }}
                           >
                             First Deviation: {gameStory.openingDeviation.moveNumber}
@@ -3428,7 +3431,7 @@ export const ReviewApp: React.FC = () => {
                     <div className="acc-grid">
                       <div className="acc-box">
                         <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--li-text-bright)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                          <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#ececec', border: '1px solid #666' }} />
+                          <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#ececec', border: '1px solid var(--c-font-dimmer)' }} />
                           {report.white.name}
                         </div>
                         <div>
@@ -3463,7 +3466,7 @@ export const ReviewApp: React.FC = () => {
 
                       <div className="acc-box">
                         <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--li-text-bright)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                          <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#1c1a18', border: '1px solid #666' }} />
+                          <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#1c1a18', border: '1px solid var(--c-font-dimmer)' }} />
                           {report.black.name}
                         </div>
                         <div>
@@ -3540,16 +3543,16 @@ export const ReviewApp: React.FC = () => {
                         style={{
                           width: '100%',
                           height: 68,
-                          background: '#1a1815',
+                          background: 'var(--c-bg-input)',
                           borderRadius: 3,
                           border: '1px solid var(--li-border)',
                           cursor: 'pointer',
                         }}
                       >
-                        <polygon points={evalGraphArea.fill} fill="rgba(236,236,236,0.18)" />
-                        <line x1="0" y1="35" x2="400" y2="35" stroke="#44413c" strokeDasharray="3 3" />
-                        <polyline fill="none" stroke="#ececec" strokeWidth="1.8" points={evalGraphArea.line} />
-                        <line x1={currentMarkerX} y1="0" x2={currentMarkerX} y2="70" stroke="#3692e7" strokeWidth="2" />
+                        <polygon points={evalGraphArea.fill} style={{ fill: 'color-mix(in srgb, var(--c-font-clearer) 16%, transparent)' }} />
+                        <line x1="0" y1="35" x2="400" y2="35" style={{ stroke: 'var(--c-border-light)' }} strokeDasharray="3 3" />
+                        <polyline fill="none" style={{ stroke: 'var(--c-font-clear)' }} strokeWidth="1.8" points={evalGraphArea.line} />
+                        <line x1={currentMarkerX} y1="0" x2={currentMarkerX} y2="70" style={{ stroke: 'var(--c-primary)' }} strokeWidth="2" />
                       </svg>
                     ) : (
                       <svg
@@ -3562,7 +3565,7 @@ export const ReviewApp: React.FC = () => {
                         style={{
                           width: '100%',
                           height: 68,
-                          background: '#1a1815',
+                          background: 'var(--c-bg-input)',
                           borderRadius: 3,
                           border: '1px solid var(--li-border)',
                           cursor: 'pointer',
@@ -3602,7 +3605,7 @@ export const ReviewApp: React.FC = () => {
                             </rect>
                           );
                         })}
-                        <line x1={currentMarkerX} y1="0" x2={currentMarkerX} y2="70" stroke="#3692e7" strokeWidth="2" />
+                        <line x1={currentMarkerX} y1="0" x2={currentMarkerX} y2="70" style={{ stroke: 'var(--c-primary)' }} strokeWidth="2" />
                       </svg>
                     )}
 
@@ -3657,7 +3660,7 @@ export const ReviewApp: React.FC = () => {
                       <div
                         className="coach-card"
                         style={{
-                          borderLeftColor: explainLine.kind === 'best' ? '#629924' : '#e06c75',
+                          borderLeftColor: explainLine.kind === 'best' ? 'var(--c-good)' : '#e06c75',
                         }}
                       >
                         <CoachAvatar />
@@ -3673,7 +3676,7 @@ export const ReviewApp: React.FC = () => {
                             </h3>
                             <button
                               className="li-btn"
-                              style={{ borderColor: '#ca3431', color: '#ff8a80', padding: '4px 10px' }}
+                              style={{ borderColor: 'var(--c-bad)', color: 'var(--c-bad-text)', padding: '4px 10px' }}
                               onClick={stopExplaining}
                             >
                               <IconX size={13} /> Stop Explaining
@@ -3684,9 +3687,9 @@ export const ReviewApp: React.FC = () => {
                           <div
                             style={{
                               fontSize: 12,
-                              color: explainLine.kind === 'best' ? '#a4d96c' : '#ff9ea5',
-                              background: explainLine.kind === 'best' ? '#23271e' : '#2b1e1f',
-                              border: `1px solid ${explainLine.kind === 'best' ? '#3c4a2b' : '#6b3438'}`,
+                              color: explainLine.kind === 'best' ? 'var(--c-good-text)' : 'var(--c-bad-text)',
+                              background: explainLine.kind === 'best' ? 'var(--c-good-tint)' : 'var(--c-bad-tint)',
+                              border: `1px solid ${explainLine.kind === 'best' ? 'var(--c-good-tint-border)' : 'var(--c-bad-tint-border)'}`,
                               borderRadius: 3,
                               padding: '6px 8px',
                               marginBottom: 8,
@@ -3852,16 +3855,16 @@ export const ReviewApp: React.FC = () => {
                                       currentMove.clockInfo.usageTag === 'premove_error'
                                         ? '#e58f2a'
                                         : currentMove.clockInfo.usageTag === 'smart_premove'
-                                        ? '#2e4621'
-                                        : '#2e2c29',
+                                        ? 'var(--c-good-tint)'
+                                        : 'var(--c-bg-zebra2)',
                                     color:
                                       currentMove.clockInfo.usageTag === 'overthought' ||
                                       currentMove.clockInfo.usageTag === 'rushed_error' ||
                                       currentMove.clockInfo.usageTag === 'premove_error'
                                         ? '#111'
                                         : currentMove.clockInfo.usageTag === 'smart_premove'
-                                        ? '#c7f09b'
-                                        : '#ececec',
+                                        ? 'var(--c-good-text)'
+                                        : 'var(--c-font-clearer)',
                                   }}
                                 >
                                   {currentMove.clockInfo.isPremove
@@ -3887,16 +3890,16 @@ export const ReviewApp: React.FC = () => {
                               }}
                             >
                               {activeVisualArrows.some((a) => a.brush === 'green') && (
-                                <span style={{ color: '#a4d96c' }}>● Green: Better move</span>
+                                <span style={{ color: 'var(--c-good-text)' }}>● Green: Better move</span>
                               )}
                               {activeVisualArrows.some((a) => a.brush === 'blue') && (
-                                <span style={{ color: '#6cb4f5' }}>● Blue: Why / target</span>
+                                <span style={{ color: 'var(--c-primary-text)' }}>● Blue: Why / target</span>
                               )}
                               {activeVisualArrows.some((a) => a.brush === 'red') && (
-                                <span style={{ color: '#ff8a80' }}>● Red: Opponent threat</span>
+                                <span style={{ color: 'var(--c-bad-text)' }}>● Red: Opponent threat</span>
                               )}
                               {activeVisualArrows.some((a) => a.brush === 'yellow') && (
-                                <span style={{ color: '#f7c631' }}>● Yellow: Free target</span>
+                                <span style={{ color: onPage('#f7c631') }}>● Yellow: Free target</span>
                               )}
                             </div>
                           )}
@@ -3910,7 +3913,7 @@ export const ReviewApp: React.FC = () => {
                                 borderRadius: 4,
                                 background: 'var(--li-inset)',
                                 border: `1px solid ${sec.accentColor || 'var(--li-border)'}`,
-                                borderLeft: `3px solid ${sec.accentColor || '#81b64c'}`,
+                                borderLeft: `3px solid ${sec.accentColor || 'var(--c-good)'}`,
                                 fontSize: 12,
                               }}
                             >
@@ -3930,7 +3933,7 @@ export const ReviewApp: React.FC = () => {
                               style={{
                                 margin: '6px 0 0 0',
                                 fontSize: 12.5,
-                                color: '#e06c75',
+                                color: 'var(--c-bad-text)',
                                 fontWeight: 600,
                               }}
                             >
@@ -3943,7 +3946,7 @@ export const ReviewApp: React.FC = () => {
                               style={{
                                 margin: '8px 0 0 0',
                                 fontSize: 13,
-                                color: '#a4d96c',
+                                color: 'var(--c-good-text)',
                                 fontWeight: 700,
                               }}
                             >
@@ -4090,7 +4093,7 @@ export const ReviewApp: React.FC = () => {
                           {playBotActive && (
                             <div className="bot-card">
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                <strong style={{ color: '#c7f09b', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                <strong style={{ color: 'var(--c-good-text)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                                   <IconKnight size={13} /> Play From Here (vs Stockfish)
                                 </strong>
                                 <select
@@ -4104,7 +4107,7 @@ export const ReviewApp: React.FC = () => {
                                   <option value={12}>Master (Depth 12)</option>
                                 </select>
                               </div>
-                              <div style={{ fontSize: 12.5, color: '#ececec' }}>{playBotStatus}</div>
+                              <div style={{ fontSize: 12.5, color: 'var(--c-font-clearer)' }}>{playBotStatus}</div>
                               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                                 <button
                                   type="button"
@@ -4186,8 +4189,8 @@ export const ReviewApp: React.FC = () => {
                               style={{
                                 marginTop: 8,
                                 padding: '8px 10px',
-                                background: '#171512',
-                                border: '1px solid #302d29',
+                                background: 'var(--c-bg-zebra)',
+                                border: '1px solid var(--c-border-page)',
                                 borderRadius: 4,
                                 fontSize: 12,
                                 display: 'flex',
@@ -4195,7 +4198,7 @@ export const ReviewApp: React.FC = () => {
                                 gap: 4,
                               }}
                             >
-                              <div style={{ color: '#8cc4f7', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                              <div style={{ color: 'var(--c-primary-text)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                                 <IconGrid size={13} /> 360° Position Decode · {decode360.turnLabel}
                               </div>
                               {decode360.candidates.length > 0 && (
@@ -4228,7 +4231,7 @@ export const ReviewApp: React.FC = () => {
                     {plyIdx === report.moves.length - 1 && !explainLine && (
                       <div
                         className="coach-card"
-                        style={{ borderLeftColor: '#3692e7', background: '#1c2329' }}
+                        style={{ borderLeftColor: 'var(--c-primary)', background: 'color-mix(in srgb, var(--c-primary) 8%, var(--c-bg-input))' }}
                       >
                         <CoachAvatar />
                         <div>
@@ -4308,7 +4311,7 @@ export const ReviewApp: React.FC = () => {
                               <span>{row.white.m.san}</span>
                               <span
                                 style={{
-                                  color: CLASS_META[row.white.m.classificationEffective].color,
+                                  color: onPage(CLASS_META[row.white.m.classificationEffective].color),
                                   fontWeight: 800,
                                   fontSize: 12,
                                 }}
@@ -4327,7 +4330,7 @@ export const ReviewApp: React.FC = () => {
                               <span>{row.black.m.san}</span>
                               <span
                                 style={{
-                                  color: CLASS_META[row.black.m.classificationEffective].color,
+                                  color: onPage(CLASS_META[row.black.m.classificationEffective].color),
                                   fontWeight: 800,
                                   fontSize: 12,
                                 }}
@@ -4356,7 +4359,7 @@ export const ReviewApp: React.FC = () => {
         <div className="shortcuts-backdrop" onClick={() => setShowShortcuts(false)}>
           <div className="shortcuts-popover" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <strong style={{ fontSize: 15, color: '#ececec' }}>Keyboard & Mouse Shortcuts</strong>
+              <strong style={{ fontSize: 15, color: 'var(--c-font-clearer)' }}>Keyboard & Mouse Shortcuts</strong>
               <button type="button" className="li-btn" style={{ padding: '3px 8px' }} onClick={() => setShowShortcuts(false)}>
                 <IconX size={12} />
               </button>

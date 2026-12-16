@@ -1,3 +1,4 @@
+import { LICHESS_BG_STORAGE_KEY, readLichessBgFromDocument, type LichessBg } from '../theme/lichessBg';
 import {
   DEFAULT_AVATAR_SERVICE_URL,
   LCC_BADGE_CATALOG,
@@ -510,4 +511,34 @@ if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
       scanLichessAvatars();
     }
   });
+}
+
+// Share the user's Lichess background (light / dark / device theme) with Outpost's extension
+// pages (review, plugins, popup) so they match it. See theme/lichessBg.ts.
+if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+  let lastLichessBg: LichessBg | null = null;
+  const reportLichessBg = () => {
+    const bg = readLichessBgFromDocument();
+    if (!bg || bg === lastLichessBg) return;
+    lastLichessBg = bg;
+    try {
+      chrome.storage.local.set({ [LICHESS_BG_STORAGE_KEY]: bg });
+    } catch {
+      /* extension context invalidated (reloaded) */
+    }
+  };
+  const startLichessBgReporter = () => {
+    reportLichessBg();
+    if (document.body) {
+      new MutationObserver(reportLichessBg).observe(document.body, {
+        attributes: true,
+        attributeFilter: ['data-theme'],
+      });
+    }
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', startLichessBgReporter, { once: true });
+  } else {
+    startLichessBgReporter();
+  }
 }

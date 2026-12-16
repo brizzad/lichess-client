@@ -1,36 +1,8 @@
-/* Authentic Lichess Dark Theme Design System (from lichess-org/lila) */
-:root {
-  color-scheme: dark;
-  --site-hue: 37deg;
-  --c-bg-page: hsl(37deg 10% 8%);
-  --c-body-gradient: hsl(37deg 12% 16%);
-  --c-bg: hsl(37deg 7% 14%);
-  --c-bg-mid: hsl(37deg 7% 16%);
-  --c-bg-low: hsl(37deg 7% 22%);
-  --c-bg-zebra: hsl(37deg 5% 19%);
-  --c-bg-input: hsl(37deg 10% 12%);
-  --c-metal-top: hsl(37deg 7% 22%);
-  --c-metal-bottom: hsl(37deg 5% 19%);
-  --c-metal-top-hover: hsl(37deg 7% 25%);
-  --c-metal-bottom-hover: hsl(37deg 5% 22%);
-  --c-border: hsl(0 0% 25%);
-  --c-border-page: hsl(0 0% 22%);
-  --c-font: hsl(0 0% 73%);
-  --c-font-clear: hsl(0 0% 80%);
-  --c-font-clearer: hsl(0 0% 89%);
-  --c-font-dim: hsl(0 0% 58%);
-  --c-font-dimmer: hsl(0 0% 42%);
-  --c-primary: hsl(209 79% 56%);
-  --c-primary-dim: hsl(209 79% 46%);
-  --c-secondary: hsl(88 62% 37%);
-  --c-secondary-hover: hsl(88 62% 41%);
-  --c-accent: hsl(22 100% 42%);
-  --c-accent-cloud: hsl(22 100% 42% / 0.5);
-  --c-bad: hsl(0 60% 50%);
-  --c-brag: hsl(37deg 74% 43%);
-  --box-shadow: 0 2px 2px 0 rgba(0, 0, 0, 0.14), 0 3px 1px -2px rgba(0, 0, 0, 0.2),
-    0 1px 5px 0 rgba(0, 0, 0, 0.12);
-}
+/*
+ * Outpost Plugins / Client Settings page.
+ * Colours come from ../theme/lichess-palette.css (Lichess light + dark palettes),
+ * so this page follows the user's Lichess background setting.
+ */
 
 * {
   box-sizing: border-box;
@@ -91,7 +63,7 @@ code {
   font-weight: 400;
   letter-spacing: -0.2px;
   color: var(--c-font-clearer);
-  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+  text-shadow: var(--text-shadow-brand);
   user-select: none;
 }
 
@@ -157,11 +129,11 @@ code {
 
 .pl-subnav-item:hover {
   color: var(--c-font-clearer);
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--c-hover-wash);
 }
 
 .pl-subnav-item.active {
-  background: var(--c-bg);
+  background: var(--c-bg-box);
   color: var(--c-font-clearer);
   box-shadow: var(--box-shadow);
 }
@@ -191,8 +163,8 @@ code {
 
 /* Lichess .box main surface */
 .pl-box {
-  background: var(--c-bg);
-  border-radius: 3px;
+  background: var(--c-bg-box);
+  border-radius: 4px;
   box-shadow: var(--box-shadow);
   overflow: hidden;
 }
@@ -269,20 +241,22 @@ code {
   border-radius: 3px;
   border: 1px solid var(--c-border);
   background: linear-gradient(to bottom, var(--c-metal-top), var(--c-metal-bottom));
-  color: var(--c-font-clearer);
+  color: var(--c-font);
   font-family: 'Roboto', 'Noto Sans', sans-serif;
   font-size: 12.5px;
   font-weight: 500;
   text-transform: uppercase;
   letter-spacing: 0.3px;
   cursor: pointer;
-  text-shadow: 0.5px 0.5px 0 rgba(0, 0, 0, 0.5);
+  /* lila %metal: shadow in the "dimmer" colour (black on dark, white on light) */
+  text-shadow: 0.5px 0.5px 0 color-mix(in srgb, var(--c-dimmer) 80%, transparent);
+  box-shadow: 0 1px 2px color-mix(in srgb, black 12%, transparent);
   transition: filter 0.15s ease, background 0.15s ease;
 }
 
 .pl-btn:hover:not(:disabled) {
   background: linear-gradient(to bottom, var(--c-metal-top-hover), var(--c-metal-bottom-hover));
-  color: #fff;
+  color: var(--c-font-clear);
 }
 
 .pl-btn:disabled {
@@ -293,37 +267,42 @@ code {
 .pl-btn-primary {
   background: var(--c-primary);
   border-color: transparent;
-  color: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  color: var(--c-over);
+  text-shadow: 0.5px 0.5px 0 rgb(0 0 0 / 0.35);
+  box-shadow: var(--box-shadow);
 }
 
 .pl-btn-primary:hover:not(:disabled) {
   background: var(--c-primary);
+  color: var(--c-over);
   filter: brightness(1.12);
 }
 
 .pl-btn-green {
   background: var(--c-secondary);
   border-color: transparent;
-  color: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  color: var(--c-over);
+  text-shadow: 0.5px 0.5px 0 rgb(0 0 0 / 0.35);
+  box-shadow: var(--box-shadow);
 }
 
 .pl-btn-green:hover:not(:disabled) {
   background: var(--c-secondary-hover);
+  color: var(--c-over);
 }
 
 .pl-btn-danger {
   background: transparent;
-  border-color: rgba(204, 51, 51, 0.5);
-  color: #e67373;
+  border-color: var(--c-bad-tint-border);
+  color: var(--c-bad-text);
   text-shadow: none;
+  box-shadow: none;
 }
 
 .pl-btn-danger:hover:not(:disabled) {
   background: var(--c-bad);
   border-color: var(--c-bad);
-  color: #fff;
+  color: var(--c-over);
 }
 
 .pl-btn-subtle {
@@ -331,12 +310,13 @@ code {
   border-color: transparent;
   color: var(--c-font);
   text-shadow: none;
+  box-shadow: none;
   text-transform: none;
   padding: 5px 8px;
 }
 
 .pl-btn-subtle:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--c-hover-wash);
   color: var(--c-font-clearer);
 }
 
@@ -355,21 +335,21 @@ code {
 }
 
 .pl-badge-builtin {
-  background: rgba(98, 153, 36, 0.16);
-  border-color: rgba(98, 153, 36, 0.45);
-  color: #9ed164;
+  background: var(--c-good-tint);
+  border-color: var(--c-good-tint-border);
+  color: var(--c-good-text);
 }
 
 .pl-badge-safe {
-  background: rgba(54, 146, 231, 0.14);
-  border-color: rgba(54, 146, 231, 0.4);
-  color: #7abcf5;
+  background: var(--c-primary-tint);
+  border-color: var(--c-primary-tint-border);
+  color: var(--c-primary-text);
 }
 
 .pl-badge-warn {
-  background: rgba(191, 129, 29, 0.16);
-  border-color: rgba(191, 129, 29, 0.45);
-  color: #e6b85c;
+  background: var(--c-brag-tint);
+  border-color: color-mix(in srgb, var(--c-brag) 45%, transparent);
+  color: var(--c-brag-text);
 }
 
 /* Flash banners (Lichess .flash style) */
@@ -387,21 +367,21 @@ code {
 }
 
 .pl-banner-info {
-  background: rgba(54, 146, 231, 0.14);
+  background: var(--c-primary-tint);
   border-left-color: var(--c-primary);
   color: var(--c-font-clearer);
 }
 
 .pl-banner-success {
-  background: rgba(98, 153, 36, 0.16);
+  background: var(--c-good-tint);
   border-left-color: var(--c-secondary);
-  color: #c2e695;
+  color: var(--c-font-clearer);
 }
 
 .pl-banner-error {
-  background: rgba(204, 51, 51, 0.16);
+  background: var(--c-bad-tint);
   border-left-color: var(--c-bad);
-  color: #f5a6a6;
+  color: var(--c-font-clearer);
 }
 
 /* Plugin rows (Lichess .slist zebra list style) */
@@ -420,7 +400,7 @@ code {
 }
 
 .pl-row:nth-child(even) {
-  background: rgba(255, 255, 255, 0.015);
+  background: var(--c-bg-zebra);
 }
 
 .pl-row:last-child {
@@ -514,7 +494,7 @@ code {
   height: 20px;
   border-radius: 2px;
   background: linear-gradient(to bottom, var(--c-metal-top), var(--c-metal-bottom));
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
   transition: transform 0.15s ease;
 }
 
@@ -597,7 +577,7 @@ code {
 
 .pl-dir-note a,
 .pl-review-note a {
-  color: var(--c-link, var(--c-primary));
+  color: var(--c-link);
 }
 
 .pl-link-dim {
@@ -612,13 +592,13 @@ code {
 }
 
 .pl-badge-danger {
-  background: rgba(204, 51, 51, 0.16);
-  border-color: rgba(204, 51, 51, 0.45);
-  color: #f5a6a6;
+  background: var(--c-bad-tint);
+  border-color: var(--c-bad-tint-border);
+  color: var(--c-bad-text);
 }
 
 .pl-revoked-note {
-  color: #f5a6a6;
+  color: var(--c-bad-text);
 }
 
 .pl-review-note {
@@ -628,7 +608,7 @@ code {
   padding: 10px 14px;
   border-radius: 3px;
   border-left: 3px solid var(--c-primary);
-  background: rgba(54, 146, 231, 0.1);
+  background: color-mix(in srgb, var(--c-primary) 10%, transparent);
   font-size: 13px;
   line-height: 1.5;
   color: var(--c-font);
@@ -718,7 +698,7 @@ code {
 }
 
 .pl-code {
-  background: var(--c-bg-page);
+  background: var(--c-bg-input);
   border: 1px solid var(--c-border-page);
   border-radius: 3px;
   padding: 12px;
@@ -830,7 +810,7 @@ code {
 }
 
 .th-card {
-  background: var(--c-bg-mid);
+  background: var(--c-bg-zebra);
   border: 1px solid var(--c-border-page);
   border-radius: 3px;
   overflow: hidden;
@@ -870,7 +850,7 @@ code {
   width: 14px;
   height: 14px;
   border-radius: 2px;
-  border: 1px solid rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--c-border);
   display: inline-block;
 }
 
@@ -1039,7 +1019,7 @@ code {
 }
 
 .th-stack-item.active {
-  background: rgba(54, 146, 231, 0.06);
+  background: color-mix(in srgb, var(--c-primary) 8%, transparent);
 }
 
 .th-stack-item.base {
@@ -1074,7 +1054,7 @@ code {
   border-radius: 2px;
   border: 1px solid var(--c-border);
   background: linear-gradient(to bottom, var(--c-metal-top), var(--c-metal-bottom));
-  color: var(--c-font-clearer);
+  color: var(--c-font);
   font-size: 10px;
   line-height: 1;
   cursor: pointer;
@@ -1107,9 +1087,10 @@ code {
 }
 
 .pl-badge-sound {
-  background: rgba(27, 172, 166, 0.16) !important;
-  border-color: rgba(27, 172, 166, 0.55) !important;
-  color: #4dd8d2 !important;
+  --c-sound: hsl(178 73% 39%);
+  background: color-mix(in srgb, var(--c-sound) 16%, transparent) !important;
+  border-color: color-mix(in srgb, var(--c-sound) 55%, transparent) !important;
+  color: color-mix(in oklab, var(--c-sound) 70%, var(--c-font-clearer)) !important;
   font-weight: 600;
 }
 
@@ -1144,8 +1125,8 @@ code {
   padding: 5px 0;
   border-radius: 4px;
   border: 1px solid var(--c-border);
-  background: var(--c-bg);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  background: var(--c-bg-popup);
+  box-shadow: var(--popup-shadow);
 }
 
 .th-context-menu-head {
@@ -1176,7 +1157,7 @@ code {
 
 .th-context-menu-item:hover {
   background: var(--c-primary);
-  color: #fff;
+  color: var(--c-over);
 }
 
 .th-context-menu-item.disabled {
@@ -1211,30 +1192,31 @@ code {
   cursor: pointer;
 }
 .pl-like:hover {
-  border-color: #e06c75;
-  color: #f19aa1;
+  border-color: var(--c-bad);
+  color: var(--c-bad-text);
 }
 .pl-like.liked {
-  border-color: rgba(224, 108, 117, 0.6);
-  background: rgba(224, 108, 117, 0.14);
-  color: #f19aa1;
+  border-color: var(--c-bad-tint-border);
+  background: var(--c-bad-tint);
+  color: var(--c-bad-text);
 }
 .pl-link-btn {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--c-primary);
+  color: var(--c-link);
   font: inherit;
   cursor: pointer;
 }
 .pl-link-btn:hover {
+  color: var(--c-link-hover);
   text-decoration: underline;
 }
 .pl-badge-popular {
   margin-left: 6px;
-  background: rgba(240, 179, 39, 0.14);
-  border-color: rgba(240, 179, 39, 0.5);
-  color: #f0c35a;
+  background: var(--c-brag-tint);
+  border-color: color-mix(in srgb, var(--c-brag) 50%, transparent);
+  color: var(--c-brag-text);
 }
 .pl-segmented {
   display: inline-flex;
@@ -1255,7 +1237,7 @@ code {
 }
 .pl-seg.active {
   background: var(--c-primary);
-  color: #fff;
+  color: var(--c-over);
 }
 .pl-creator-id {
   display: flex;
@@ -1286,7 +1268,7 @@ code {
   padding: 14px 16px;
   border: 1px solid var(--c-primary);
   border-radius: 4px;
-  background: rgba(56, 147, 232, 0.08);
+  background: color-mix(in srgb, var(--c-primary) 8%, transparent);
 }
 .pl-install-prompt h3 {
   margin: 0 0 6px;

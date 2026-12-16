@@ -170,7 +170,7 @@ export const ProfilePictureSection: React.FC<ProfilePictureSectionProps> = ({
             flexWrap: 'wrap',
             padding: '14px 16px',
             borderRadius: 4,
-            background: 'var(--c-bg-box, rgba(255,255,255,0.03))',
+            background: 'var(--c-bg-zebra)',
             border: '1px solid var(--c-border)',
             marginBottom: 14,
           }}
@@ -181,8 +181,8 @@ export const ProfilePictureSection: React.FC<ProfilePictureSectionProps> = ({
               height: 64,
               borderRadius: '50%',
               overflow: 'hidden',
-              background: '#262421',
-              border: activeAvatarSrc ? '2px solid #629924' : '1px dashed var(--c-border)',
+              background: 'var(--c-bg-input)',
+              border: activeAvatarSrc ? '2px solid var(--c-good)' : '1px dashed var(--c-border)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -216,7 +216,7 @@ export const ProfilePictureSection: React.FC<ProfilePictureSectionProps> = ({
                     fontSize: 12.5,
                     padding: '4px 9px',
                     borderRadius: 3,
-                    background: 'rgba(0,0,0,0.22)',
+                    background: 'var(--c-bg-input)',
                     border: '1px solid var(--c-border)',
                     marginBottom: 8,
                   }}
@@ -232,7 +232,7 @@ export const ProfilePictureSection: React.FC<ProfilePictureSectionProps> = ({
                         height: 17,
                         borderRadius: '50%',
                         objectFit: 'cover',
-                        boxShadow: '0 0 0 1.5px #629924',
+                        boxShadow: '0 0 0 1.5px var(--c-good)',
                       }}
                     />
                   ) : (
@@ -241,13 +241,13 @@ export const ProfilePictureSection: React.FC<ProfilePictureSectionProps> = ({
                         width: 9,
                         height: 9,
                         borderRadius: '50%',
-                        background: '#629924',
+                        background: 'var(--c-good)',
                         display: 'inline-block',
                       }}
                     />
                   )}
                   {lccAccount.title && (
-                    <span style={{ color: '#d59120', fontWeight: 700, fontSize: 12 }}>
+                    <span style={{ color: 'var(--c-brag)', fontWeight: 700, fontSize: 12 }}>
                       {lccAccount.title}
                     </span>
                   )}
@@ -320,7 +320,7 @@ export const ProfilePictureSection: React.FC<ProfilePictureSectionProps> = ({
       )}
 
       {localError && (
-        <div style={{ color: '#e57373', fontSize: 12.5, marginBottom: 10 }}>{localError}</div>
+        <div style={{ color: 'var(--c-bad-text)', fontSize: 12.5, marginBottom: 10 }}>{localError}</div>
       )}
 
       <div className="pl-setting-row">
@@ -359,13 +359,13 @@ export const ProfilePictureSection: React.FC<ProfilePictureSectionProps> = ({
               marginTop: 8,
               padding: '5px 10px',
               borderRadius: 4,
-              background: 'rgba(0,0,0,0.22)',
+              background: 'var(--c-bg-input)',
               border: '1px solid var(--c-border)',
               fontSize: 12.5,
             }}
           >
             <span style={{ fontSize: 11, color: 'var(--c-font-dim)', marginRight: 2 }}>Multi-tag example:</span>
-            <span style={{ color: '#d59120', fontWeight: 700 }}>IM</span>
+            <span style={{ color: 'var(--c-brag)', fontWeight: 700 }}>IM</span>
             {(['DEV', 'YT', 'TW'] as const).map((id) => {
               const def = LCC_BADGE_CATALOG[id];
               return (

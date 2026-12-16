@@ -94,7 +94,7 @@ export const OnboardingFlow: React.FC<Props> = ({
             ))}
           </select>
           <label className="op-field-label" htmlFor="op-user">
-            {t('onboard.usernameLabel')} <span style={{ color: '#ff8a80' }}>*</span>
+            {t('onboard.usernameLabel')} <span style={{ color: 'var(--c-bad-text)' }}>*</span>
           </label>
           <input
             id="op-user"

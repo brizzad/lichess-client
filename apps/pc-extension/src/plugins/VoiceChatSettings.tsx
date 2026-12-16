@@ -94,7 +94,7 @@ export default function VoiceChatSettings() {
       </div>
 
       {problem && (
-        <div className="pl-setting-desc" role="alert" style={{ color: '#e0a05f' }}>
+        <div className="pl-setting-desc" role="alert" style={{ color: 'var(--c-brag-text)' }}>
           {problem}
         </div>
       )}

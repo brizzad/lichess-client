@@ -28,26 +28,27 @@ const STYLE = `
 .card {
   position: fixed; right: 16px; bottom: 16px; z-index: 2147483000;
   max-width: 300px; box-sizing: border-box; padding: 10px 12px;
-  background: #262421; color: #e8e6e3; border: 1px solid #3d3a36; border-radius: 8px;
-  box-shadow: 0 6px 24px rgba(0,0,0,.45);
+  background: var(--c-bg-popup, #2a2825); color: var(--c-font, #bababa); border: 1px solid var(--c-border, #404040); border-radius: 6px;
+  box-shadow: 0 14px 28px rgba(0,0,0,.25), 0 10px 10px rgba(0,0,0,.22);
   font: 13px/1.4 "Noto Sans", system-ui, sans-serif;
 }
 .title { font-weight: 600; display: flex; align-items: center; gap: 6px; }
-.sub { color: #a8a5a0; font-size: 12px; margin-top: 4px; }
+.sub { color: var(--c-font-dim, #949494); font-size: 12px; margin-top: 4px; }
 .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 button {
   font: inherit; font-size: 12px; cursor: pointer; border-radius: 4px; padding: 5px 10px;
-  border: 1px solid #4a4743; background: #34312d; color: #e8e6e3;
+  border: 1px solid var(--c-border, #404040); color: var(--c-font, #bababa);
+  background: linear-gradient(to bottom, var(--c-metal-top, #34312d), var(--c-metal-bottom, #2b2927));
 }
-button:hover { background: #403c38; }
-button:focus-visible { outline: 2px solid #3692e7; outline-offset: 1px; }
-button.primary { background: #629924; border-color: #629924; color: #fff; }
-button.primary:hover { background: #6fae29; }
-button.danger { color: #e0705f; }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: #629924; flex: none; }
-.dot.wait { background: #c9a227; }
+button:hover { background: linear-gradient(to bottom, var(--c-metal-top-hover, #3b3833), var(--c-metal-bottom-hover, #322f2c)); }
+button:focus-visible { outline: 2px solid var(--c-primary, #3692e7); outline-offset: 1px; }
+button.primary { background: var(--c-secondary, #629924); border-color: var(--c-secondary, #629924); color: #fff; }
+button.primary:hover { background: color-mix(in srgb, var(--c-secondary, #629924) 88%, white); }
+button.danger { color: color-mix(in srgb, var(--c-bad, #cc3333) 75%, var(--c-font, #bababa)); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-secondary, #629924); flex: none; }
+.dot.wait { background: var(--c-brag, #bf811d); }
 .ring { animation: ring 1.2s ease-in-out infinite; }
-@keyframes ring { 50% { box-shadow: 0 0 0 4px rgba(54,146,231,.35); } }
+@keyframes ring { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--c-primary, #3692e7) 35%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .ring { animation: none; } }
 `;
 

@@ -751,7 +751,7 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
       {/* Live Coach Banner right above the board (works great on both mobile & desktop!) */}
       <div
         className="play-coach-banner"
-        style={{ borderLeftColor: clsMeta?.bg ?? '#81b64c' }}
+        style={{ borderLeftColor: clsMeta?.bg ?? 'var(--c-good)' }}
       >
         <div className="play-coach-banner-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -766,7 +766,7 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
             <strong>{coach.headline}</strong>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            {thinking && <span style={{ fontSize: 11, color: '#a4d96c' }}>Thinking...</span>}
+            {thinking && <span style={{ fontSize: 11, color: 'var(--c-good-text)' }}>Thinking...</span>}
             {isTtsSupported() && (
               <button
                 type="button"

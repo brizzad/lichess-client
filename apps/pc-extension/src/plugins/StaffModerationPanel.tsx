@@ -160,8 +160,8 @@ export const ReportCenterPanel: React.FC<{
           style={{
             padding: '12px 14px',
             borderRadius: 4,
-            background: 'rgba(229, 143, 42, 0.14)',
-            border: '1px solid rgba(229, 143, 42, 0.5)',
+            background: 'var(--c-brag-tint)',
+            border: '1px solid color-mix(in srgb, var(--c-brag) 50%, transparent)',
             color: 'var(--c-font-clearer)',
             fontSize: 13,
             lineHeight: 1.5,
@@ -545,8 +545,8 @@ export const StaffModerationPanel: React.FC<{
             style={{
               padding: '10px 14px',
               borderRadius: 4,
-              background: 'rgba(56, 189, 248, 0.14)',
-              border: '1px solid rgba(56, 189, 248, 0.45)',
+              background: 'var(--c-primary-tint)',
+              border: '1px solid var(--c-primary-tint-border)',
               fontSize: 13,
               color: 'var(--c-font-clearer)',
             }}
@@ -858,7 +858,7 @@ export const StaffModerationPanel: React.FC<{
                       {lookedUpUser.banned && <span className="pl-badge pl-badge-warn">PFP BANNED</span>}
                     </div>
                     {lookedUpUser.banned && lookedUpUser.banReason && (
-                      <div style={{ fontSize: 12, color: '#ff9693', marginTop: 4 }}>Ban reason: {lookedUpUser.banReason}</div>
+                      <div style={{ fontSize: 12, color: 'var(--c-bad-text)', marginTop: 4 }}>Ban reason: {lookedUpUser.banReason}</div>
                     )}
                   </div>
                 </div>
