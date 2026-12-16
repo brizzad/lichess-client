@@ -5,8 +5,9 @@
  */
 import { handleRequest } from './index.js';
 import { VoiceRoom } from './voice.js';
+import { PluginStats } from './pluginStats.js';
 
-export { VoiceRoom };
+export { VoiceRoom, PluginStats };
 
 export default {
   fetch: handleRequest,

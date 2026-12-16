@@ -24,6 +24,16 @@ class_name = "VoiceRoom"
 tag = "voice-v1"
 new_sqlite_classes = ["VoiceRoom"]
 
+# Plugin download and like counters: a single Durable Object, so concurrent updates are never
+# lost (KV has no atomic increment). Imports the old KV counts on first use.
+[[durable_objects.bindings]]
+name = "PLUGIN_STATS"
+class_name = "PluginStats"
+
+[[migrations]]
+tag = "plugin-stats-v1"
+new_sqlite_classes = ["PluginStats"]
+
 # Voice chat secrets (never commit them):
 #   npx wrangler secret put VOICE_TICKET_SECRET   # any long random string
 #   npx wrangler secret put TURN_KEY_ID           # Cloudflare Realtime TURN key id

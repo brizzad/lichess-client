@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { handleRequest, _resetWorkerCachesForTests, type Env } from '../src/index.js';
+import { PluginStats, type StatsStorage } from '../src/pluginStats.js';
 
 function createMockKv() {
   const store = new Map<string, string | ArrayBuffer>();
@@ -530,6 +531,43 @@ describe('Avatar Cloudflare Worker', () => {
 });
 
 describe('Plugin downloads and likes', () => {
+  /** Durable Object storage fake. Each call yields to the event loop, like real I/O. */
+  function createMockDoStorage() {
+    const store = new Map<string, unknown>();
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    return {
+      store,
+      async get(key: string) {
+        await tick();
+        return store.has(key) ? structuredClone(store.get(key)) : undefined;
+      },
+      async put(keyOrEntries: string | Record<string, unknown>, value?: unknown) {
+        await tick();
+        if (typeof keyOrEntries === 'string') store.set(keyOrEntries, structuredClone(value));
+        else for (const [k, v] of Object.entries(keyOrEntries)) store.set(k, structuredClone(v));
+      },
+      async list(opts?: { prefix?: string }) {
+        await tick();
+        const prefix = opts?.prefix ?? '';
+        return new Map([...store].filter(([k]) => k.startsWith(prefix)).sort(([a], [b]) => a.localeCompare(b)));
+      },
+    };
+  }
+
+  /** A namespace with one in-process PluginStats object, as the Worker uses it. */
+  function createStatsEnv(kv = createMockKv()) {
+    const storage = createMockDoStorage();
+    const object = new PluginStats({ storage: storage as unknown as StatsStorage }, { AVATARS_KV: kv });
+    const ns = {
+      idFromName: (name: string) => name,
+      get: () => ({
+        fetch: (input: string, init?: RequestInit) => object.fetch(new Request(input, init)),
+      }),
+    } as unknown as DurableObjectNamespace;
+    const env: Env = { AVATARS_KV: kv, PLUGIN_STATS: ns };
+    return { env, kv, storage };
+  }
+
   const REGISTRY = { plugins: [{ manifest: { id: 'zen-focus-theme' } }, { manifest: { id: 'postgame-notes' } }] };
 
   function mockFetch(account: { id: string; username: string } | null = { id: 'fan1', username: 'Fan1' }) {
@@ -559,7 +597,7 @@ describe('Plugin downloads and likes', () => {
     }).stats;
 
   it('counts each device once per plugin and only for directory plugins', async () => {
-    const env: Env = { AVATARS_KV: createMockKv() };
+    const { env } = createStatsEnv();
     mockFetch();
     const a = 'a'.repeat(32);
     const b = 'b'.repeat(32);
@@ -571,19 +609,86 @@ describe('Plugin downloads and likes', () => {
     expect((await stats(env))['zen-focus-theme']).toEqual({ downloads: 2, likes: 0 });
   });
 
-  it('stores only a hash of the install id', async () => {
-    const kv = createMockKv();
-    const env: Env = { AVATARS_KV: kv };
+  it('stores only a hash of the install id, and never writes counts to KV', async () => {
+    const { env, kv, storage } = createStatsEnv();
     mockFetch();
     const installId = 'c'.repeat(32);
     await install(env, 'postgame-notes', installId);
-    const keys = (await kv.list({ prefix: 'plugin-dl:' })).keys.map((k) => k.name);
+    const keys = [...storage.store.keys()].filter((k) => k.startsWith('d:'));
     expect(keys).toHaveLength(1);
     expect(keys[0]).not.toContain(installId);
+    expect((await kv.list()).keys).toHaveLength(0);
+  });
+
+  it('does not lose counts when installs and likes arrive at the same time', async () => {
+    const { env } = createStatsEnv();
+    mockFetch();
+    const devices = Array.from({ length: 25 }, (_, i) => i.toString(16).padStart(32, '0'));
+    const results = await Promise.all(devices.map((d, i) => install(env, 'zen-focus-theme', d, `10.0.0.${i}`)));
+    expect(results.every((r) => r.status === 200)).toBe(true);
+    // The same device twice at once still counts once.
+    await Promise.all([install(env, 'zen-focus-theme', devices[0]), install(env, 'zen-focus-theme', devices[0])]);
+    expect((await stats(env))['zen-focus-theme'].downloads).toBe(25);
+
+    vi.restoreAllMocks();
+    let n = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes('registry.json')) return new Response(JSON.stringify(REGISTRY), { status: 200 });
+      return new Response(JSON.stringify({ id: `fan${n}`, username: `Fan${n++}` }), { status: 200 });
+    });
+    await Promise.all(
+      Array.from({ length: 10 }, (_, i) =>
+        handleRequest(
+          new Request('https://avatars.example/v1/plugins/zen-focus-theme/like', {
+            method: 'PUT',
+            headers: { Authorization: `Bearer lip_token_${i}` },
+          }),
+          env
+        )
+      )
+    );
+    expect((await stats(env))['zen-focus-theme']).toEqual({ downloads: 25, likes: 10 });
+  });
+
+  it('carries over counts, devices and likes stored in KV before the upgrade', async () => {
+    const kv = createMockKv();
+    const oldDevice = 'd'.repeat(32);
+    const oldHash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(oldDevice))))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')
+      .slice(0, 16); // same truncated hash the Worker keys devices by
+    await kv.put('plugin-stats:v1', JSON.stringify({ 'postgame-notes': { downloads: 7, likes: 2 } }));
+    await kv.put(`plugin-dl:postgame-notes:${oldHash}`, '1');
+    await kv.put('plugin-likes:fan1', JSON.stringify(['postgame-notes']));
+    const { env } = createStatsEnv(kv);
+    mockFetch();
+    expect((await stats(env))['postgame-notes']).toEqual({ downloads: 7, likes: 2 });
+    // A device counted before the upgrade isn't counted again.
+    expect(((await (await install(env, 'postgame-notes', oldDevice)).json()) as { counted: boolean }).counted).toBe(false);
+    const like = (method: 'PUT' | 'DELETE') =>
+      handleRequest(
+        new Request('https://avatars.example/v1/plugins/postgame-notes/like', {
+          method,
+          headers: { Authorization: 'Bearer lip_valid_token_12345' },
+        }),
+        env
+      );
+    // fan1 already liked it in KV: liking again changes nothing, unliking removes it.
+    expect(((await (await like('PUT')).json()) as { changed: boolean }).changed).toBe(false);
+    expect(((await (await like('DELETE')).json()) as { changed: boolean }).changed).toBe(true);
+    expect((await stats(env))['postgame-notes']).toEqual({ downloads: 7, likes: 1 });
+  });
+
+  it('answers 503 when the stats object is not configured', async () => {
+    const env: Env = { AVATARS_KV: createMockKv() };
+    mockFetch();
+    expect((await handleRequest(new Request('https://avatars.example/v1/plugins/stats'), env)).status).toBe(503);
+    expect((await install(env, 'zen-focus-theme', 'e'.repeat(32))).status).toBe(503);
   });
 
   it('lets signed-in users like and unlike once, and lists their likes', async () => {
-    const env: Env = { AVATARS_KV: createMockKv() };
+    const { env } = createStatsEnv();
     mockFetch();
     const like = (method: 'PUT' | 'DELETE', id = 'postgame-notes', auth = 'Bearer lip_valid_token_12345') =>
       handleRequest(
@@ -607,7 +712,7 @@ describe('Plugin downloads and likes', () => {
   it('refuses likes from banned accounts', async () => {
     const kv = createMockKv();
     await kv.put('ban:fan1', JSON.stringify({ reason: 'spam' }));
-    const env: Env = { AVATARS_KV: kv };
+    const { env } = createStatsEnv(kv);
     mockFetch();
     const res = await handleRequest(
       new Request('https://avatars.example/v1/plugins/postgame-notes/like', {

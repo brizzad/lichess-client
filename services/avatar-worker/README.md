@@ -61,7 +61,7 @@ A lightweight, free-tier Cloudflare Worker that hosts Outpost user profile pictu
 | `GET` | `/v1/plugins/likes/me` | `Bearer <lichess_token>` | The plugins the signed-in account liked |
 | `PUT` / `DELETE` | `/v1/plugins/:id/like` | `Bearer <lichess_token>` | Likes or unlikes a directory plugin (banned accounts are refused) |
 
-Likes and download counts only accept plugins that are in `plugins/registry.json`. Totals are kept in one KV key; KV has no atomic increment, so two updates in the same instant can lose a count. The per-device and per-account keys stay exact. On the Cloudflare free plan KV allows 1,000 writes a day, and each counted install or like uses two, so a busy directory needs the Workers paid plan.
+Likes and download counts only accept plugins that are in `plugins/registry.json`. Every counter lives in one SQLite-backed Durable Object (`PluginStats`, binding `PLUGIN_STATS`, in `src/pluginStats.ts`), which applies updates one at a time, so simultaneous installs or likes are never lost. Counting writes nothing to KV. Each counted install or like is two Durable Object row writes, and the free plan allows 100,000 a day. The first deploy with this object imports the earlier KV data by itself: the totals in `plugin-stats:v1` are copied once, and old device and like records are read from KV the first time that device or account comes back, so nothing is counted twice. Those KV keys are only read now and can be deleted once the import is no longer needed.
 
 ### Granting Custom Badges
 

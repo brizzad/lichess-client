@@ -11,6 +11,7 @@
  */
 
 import { handleVoiceRoute } from './voice.js';
+import { PLUGIN_STATS_OBJECT_NAME, type PluginStatsRecord } from './pluginStats.js';
 
 export interface Env {
   AVATARS_KV: KVNamespace;
@@ -22,6 +23,8 @@ export interface Env {
   PLUGIN_REGISTRY_URL?: string;
   /** Voice chat rooms, one per game (Durable Object). */
   VOICE_ROOMS?: DurableObjectNamespace;
+  /** Plugin download and like counters (one Durable Object, so updates are never lost). */
+  PLUGIN_STATS?: DurableObjectNamespace;
   /** Signs voice chat join tickets. Set with `wrangler secret put VOICE_TICKET_SECRET`. */
   VOICE_TICKET_SECRET?: string;
   /** Cloudflare Realtime TURN key, so voice audio is relayed and players' IPs stay hidden. */
@@ -1588,15 +1591,9 @@ async function handleRequestInner(request: Request, env: Env): Promise<Response>
 
 const DEFAULT_PLUGIN_REGISTRY_URL =
   'https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/registry.json';
-const PLUGIN_STATS_KEY = 'plugin-stats:v1';
 const REGISTRY_CACHE_TTL_MS = 5 * 60_000;
 const MAX_LIKES_PER_USER = 1_000;
 const INSTALL_ID_RE = /^[a-f0-9]{32}$/;
-
-interface PluginStatsRecord {
-  downloads: number;
-  likes: number;
-}
 
 let registryIdCache: { ids: Set<string>; expiresAt: number } | null = null;
 
@@ -1622,37 +1619,33 @@ async function getRegistryPluginIds(env: Env): Promise<Set<string> | null> {
   }
 }
 
-async function readPluginStats(env: Env): Promise<Record<string, PluginStatsRecord>> {
-  const raw = await env.AVATARS_KV.get<Record<string, PluginStatsRecord>>(PLUGIN_STATS_KEY, 'json');
-  return raw && typeof raw === 'object' ? raw : {};
-}
-
 /**
- * Read-modify-write of the shared totals. KV has no atomic increment, so two updates in the same
- * instant can lose one count; the per-user and per-device keys stay exact and can rebuild totals.
+ * Calls the PluginStats Durable Object, which owns every download and like counter and applies
+ * updates one at a time (KV has no atomic increment, so counting there lost concurrent updates).
  */
-async function bumpPluginStat(env: Env, id: string, field: keyof PluginStatsRecord, delta: number): Promise<PluginStatsRecord> {
-  const all = await readPluginStats(env);
-  const current = all[id] ?? { downloads: 0, likes: 0 };
-  const next = { ...current, [field]: Math.max(0, (current[field] ?? 0) + delta) };
-  all[id] = next;
-  await env.AVATARS_KV.put(PLUGIN_STATS_KEY, JSON.stringify(all));
-  return next;
+async function callPluginStats<T>(env: Env, op: 'stats' | 'install' | 'likes' | 'like', body?: unknown): Promise<T | null> {
+  if (!env.PLUGIN_STATS) return null;
+  try {
+    const stub = env.PLUGIN_STATS.get(env.PLUGIN_STATS.idFromName(PLUGIN_STATS_OBJECT_NAME));
+    const resp = await stub.fetch(`https://plugin-stats.internal/${op}`, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return resp.ok ? ((await resp.json()) as T) : null;
+  } catch {
+    return null;
+  }
 }
 
-function likesKey(userId: string): string {
-  return `plugin-likes:${userId}`;
-}
-
-async function readUserLikes(env: Env, userId: string): Promise<string[]> {
-  const raw = await env.AVATARS_KV.get<string[]>(likesKey(userId), 'json');
-  return Array.isArray(raw) ? raw.filter((id) => typeof id === 'string' && PLUGIN_ID_RE.test(id)) : [];
-}
+const statsUnavailable = () => jsonResponse({ error: 'Plugin stats are unavailable. Try again later.' }, 503);
 
 async function handleCommunityRoute(request: Request, env: Env, path: string): Promise<Response | null> {
   // Public totals for the whole directory: GET /v1/plugins/stats
   if (request.method === 'GET' && path === '/v1/plugins/stats') {
-    return jsonResponse({ stats: await readPluginStats(env) }, 200, { 'Cache-Control': 'public, max-age=60' });
+    const res = await callPluginStats<{ stats: Record<string, PluginStatsRecord> }>(env, 'stats');
+    if (!res) return statsUnavailable();
+    return jsonResponse({ stats: res.stats }, 200, { 'Cache-Control': 'public, max-age=60' });
   }
 
   // Anonymous download count: POST /v1/plugins/:id/install { installId }
@@ -1674,18 +1667,19 @@ async function handleCommunityRoute(request: Request, env: Env, path: string): P
     if (!ids) return jsonResponse({ error: 'Plugin directory unavailable. Try again later.' }, 503);
     if (!ids.has(id)) return jsonResponse({ error: 'Not a directory plugin.' }, 404);
     // Only a hash of the random install id is kept, and only to count each device once.
-    const deviceKey = `plugin-dl:${id}:${await sha256Hex(new TextEncoder().encode(installId))}`;
-    if (await env.AVATARS_KV.get(deviceKey)) return jsonResponse({ ok: true, counted: false });
-    await env.AVATARS_KV.put(deviceKey, '1');
-    const stats = await bumpPluginStat(env, id, 'downloads', 1);
-    return jsonResponse({ ok: true, counted: true, stats });
+    const deviceHash = await sha256Hex(new TextEncoder().encode(installId));
+    const res = await callPluginStats<{ counted: boolean; stats?: PluginStatsRecord }>(env, 'install', { id, deviceHash });
+    if (!res) return statsUnavailable();
+    return jsonResponse(res.counted ? { ok: true, counted: true, stats: res.stats } : { ok: true, counted: false });
   }
 
   // The caller's likes: GET /v1/plugins/likes/me
   if (request.method === 'GET' && path === '/v1/plugins/likes/me') {
     const caller = await resolveCaller(request, env);
     if (!caller) return jsonResponse({ error: 'Valid Lichess OAuth Bearer token required.' }, 401);
-    return jsonResponse({ liked: await readUserLikes(env, caller.id) });
+    const res = await callPluginStats<{ liked: string[] }>(env, 'likes', { userId: caller.id });
+    if (!res) return statsUnavailable();
+    return jsonResponse({ liked: res.liked });
   }
 
   // Like / unlike: PUT or DELETE /v1/plugins/:id/like
@@ -1700,22 +1694,21 @@ async function handleCommunityRoute(request: Request, env: Env, path: string): P
     if (caller.role !== 'owner' && (await env.AVATARS_KV.get(banKey(caller.id)))) {
       return jsonResponse({ error: 'This account is banned from community features.' }, 403);
     }
-    const liked = await readUserLikes(env, caller.id);
-    const has = liked.includes(id);
-    if (request.method === 'PUT') {
-      if (has) return jsonResponse({ ok: true, liked: true, changed: false });
+    const like = request.method === 'PUT';
+    if (like) {
       const ids = await getRegistryPluginIds(env);
       if (!ids) return jsonResponse({ error: 'Plugin directory unavailable. Try again later.' }, 503);
       if (!ids.has(id)) return jsonResponse({ error: 'Not a directory plugin.' }, 404);
-      if (liked.length >= MAX_LIKES_PER_USER) return jsonResponse({ error: 'Like limit reached.' }, 400);
-      await env.AVATARS_KV.put(likesKey(caller.id), JSON.stringify([...liked, id]));
-      const stats = await bumpPluginStat(env, id, 'likes', 1);
-      return jsonResponse({ ok: true, liked: true, changed: true, stats });
     }
-    if (!has) return jsonResponse({ ok: true, liked: false, changed: false });
-    await env.AVATARS_KV.put(likesKey(caller.id), JSON.stringify(liked.filter((x) => x !== id)));
-    const stats = await bumpPluginStat(env, id, 'likes', -1);
-    return jsonResponse({ ok: true, liked: false, changed: true, stats });
+    const res = await callPluginStats<{ changed: boolean; limit?: boolean; stats?: PluginStatsRecord }>(env, 'like', {
+      userId: caller.id,
+      id,
+      like,
+      maxLikes: MAX_LIKES_PER_USER,
+    });
+    if (!res) return statsUnavailable();
+    if (res.limit) return jsonResponse({ error: 'Like limit reached.' }, 400);
+    return jsonResponse(res.changed ? { ok: true, liked: like, changed: true, stats: res.stats } : { ok: true, liked: like, changed: false });
   }
 
   return null;
