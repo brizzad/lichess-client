@@ -1,3 +1,5 @@
+import { MAX_PLUGIN_HOSTS, isValidPluginHostPattern } from './pluginHost.js';
+
 export type PluginCategory = 'analysis' | 'theme' | 'utility' | 'training' | 'sound' | 'other';
 
 export type PluginPermission =
@@ -7,7 +9,10 @@ export type PluginPermission =
   | 'review-hook'
   | 'custom-page'
   | 'storage'
-  | 'menu';
+  | 'menu'
+  | 'network'
+  | 'background'
+  | 'notifications';
 
 export interface LccAccount {
   lichessId: string;
@@ -60,6 +65,10 @@ export interface PluginEntryPoints {
   script?: string;
   /** Relative path to an HTML page opened inside Outpost */
   page?: string;
+  /** Desktop: a script that runs all the time in a hidden page while Outpost is open (needs "background") */
+  background?: string;
+  /** Files run before `script` (and before `background`), in order: bundle a library next to your code */
+  libraries?: string[];
 }
 
 export interface PluginManifest {
@@ -71,6 +80,8 @@ export interface PluginManifest {
   category: PluginCategory;
   permissions: PluginPermission[];
   entry?: PluginEntryPoints;
+  /** Servers Outpost.net may reach ("api.example.com", "*.example.com", "localhost:4455"); needs "network" */
+  hosts?: string[];
   homepage?: string;
   repository?: string;
   fairPlaySafe: boolean;
@@ -246,6 +257,8 @@ export interface PluginSubmissionInput {
   homepage?: string;
   fairPlaySafe: boolean;
   entry?: PluginEntryPoints;
+  /** Servers the plugin talks to (with the "network" permission) */
+  hosts?: string[];
   /** Optional custom starter script (e.g. from the Easy Scripting API builder) */
   easyScriptCode?: string;
 }
@@ -269,6 +282,9 @@ export const ALLOWED_PLUGIN_PERMISSIONS: readonly PluginPermission[] = [
   'custom-page',
   'storage',
   'menu',
+  'network',
+  'background',
+  'notifications',
 ] as const;
 
 export const PLUGIN_PERMISSION_META: Record<
@@ -306,7 +322,27 @@ export const PLUGIN_PERMISSION_META: Record<
     label: 'App Menu Entry',
     description: 'Add a shortcut under the Plugins menu.',
   },
+  network: {
+    label: 'Internet Access',
+    description: 'Send and receive data from the servers listed under "hosts" (and nowhere else).',
+    elevated: true,
+  },
+  background: {
+    label: 'Runs in the Background',
+    description: 'Keep a script running while Outpost is open, even when you are not on Lichess (desktop app).',
+    elevated: true,
+  },
+  notifications: {
+    label: 'Notifications',
+    description: 'Show system notifications.',
+  },
 };
+
+/** Size limits for a plugin you install yourself (folder, .lcc). Directory submissions have their own, stricter limits. */
+export const PLUGIN_FILE_LIMITS = {
+  maxFiles: 64,
+  maxFileBytes: 2 * 1024 * 1024,
+} as const;
 
 export const BUILTIN_GAME_REVIEW_MANIFEST: PluginManifest = {
   id: GAME_REVIEW_PLUGIN_ID,
@@ -326,6 +362,32 @@ export const BUILTIN_GAME_REVIEW_MANIFEST: PluginManifest = {
   builtin: true,
   defaultEnabled: true,
 };
+
+export const SPOTIFY_PLUGIN_ID = 'spotify';
+
+/** Built-in launch mod (desktop app). Off until the player links Spotify. */
+export const BUILTIN_SPOTIFY_MANIFEST: PluginManifest = {
+  id: SPOTIFY_PLUGIN_ID,
+  name: 'Spotify',
+  version: '1.0.0',
+  author: 'Outpost',
+  description:
+    'A mini player on Lichess for the music in your Spotify app: see what is playing, play/pause and skip. Set it up in Client Settings → Spotify.',
+  category: 'other',
+  permissions: ['lichess-dom', 'storage'],
+  homepage: 'https://github.com/brizzad/lichess-client',
+  repository: 'https://github.com/brizzad/lichess-client',
+  fairPlaySafe: true,
+  builtin: true,
+  defaultEnabled: false,
+};
+
+/** Ids that belong to built-in plugins and can never be installed or submitted. */
+export const RESERVED_PLUGIN_IDS: ReadonlySet<string> = new Set([GAME_REVIEW_PLUGIN_ID, SPOTIFY_PLUGIN_ID]);
+
+export function isReservedPluginId(id: string): boolean {
+  return RESERVED_PLUGIN_IDS.has(id);
+}
 
 export const PLUGIN_ID_REGEX = /^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/;
 const SEMVER_REGEX = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -485,7 +547,7 @@ export function validatePluginManifest(raw: unknown): PluginValidationResult {
     } else {
       const e = obj.entry as Record<string, unknown>;
       entry = {};
-      for (const key of ['css', 'script', 'page'] as const) {
+      for (const key of ['css', 'script', 'page', 'background'] as const) {
         if (e[key] !== undefined && e[key] !== '') {
           if (typeof e[key] === 'string' && isSafeRelativePluginPath(e[key])) {
             entry[key] = e[key].trim();
@@ -494,7 +556,42 @@ export function validatePluginManifest(raw: unknown): PluginValidationResult {
           }
         }
       }
+      if (e.libraries !== undefined) {
+        const libs = Array.isArray(e.libraries) ? e.libraries : null;
+        if (!libs || libs.length > 16 || !libs.every((l) => typeof l === 'string' && isSafeRelativePluginPath(l))) {
+          errors.push('entry.libraries must be a list of up to 16 safe relative paths.');
+        } else if (libs.length > 0) {
+          entry.libraries = libs.map((l) => (l as string).trim());
+        }
+      }
+      if (entry.background && !permissions.includes('background')) {
+        errors.push('entry.background needs the "background" permission.');
+      }
     }
+  }
+
+  let hosts: string[] | undefined;
+  if (obj.hosts !== undefined) {
+    const raw = Array.isArray(obj.hosts) ? obj.hosts : null;
+    if (!raw || raw.length > MAX_PLUGIN_HOSTS) {
+      errors.push(`hosts must be a list of at most ${MAX_PLUGIN_HOSTS} host names.`);
+    } else {
+      hosts = [];
+      for (const h of raw) {
+        if (typeof h === 'string' && isValidPluginHostPattern(h)) {
+          const clean = h.trim().toLowerCase();
+          if (!hosts.includes(clean)) hosts.push(clean);
+        } else {
+          errors.push(`Invalid host "${String(h)}": use a host name like "api.example.com", "*.example.com" or "localhost:4455" (no https://, no paths).`);
+        }
+      }
+    }
+  }
+  if (permissions.includes('network') && (!hosts || hosts.length === 0)) {
+    errors.push('The "network" permission needs a "hosts" list naming the servers the plugin talks to.');
+  }
+  if (hosts && hosts.length > 0 && !permissions.includes('network')) {
+    errors.push('"hosts" needs the "network" permission.');
   }
 
   if (errors.length > 0) {
@@ -513,6 +610,7 @@ export function validatePluginManifest(raw: unknown): PluginValidationResult {
       category,
       permissions,
       ...(entry && Object.keys(entry).length > 0 ? { entry } : {}),
+      ...(hosts && hosts.length > 0 ? { hosts } : {}),
       ...(homepage ? { homepage } : {}),
       ...(repository ? { repository } : {}),
       fairPlaySafe,
@@ -560,6 +658,9 @@ export function computeDefaultPluginEntry(
   if (permissions.includes('custom-page')) {
     entry.page = 'index.html';
   }
+  if (permissions.includes('background')) {
+    entry.background = 'background.js';
+  }
   return Object.keys(entry).length > 0 ? entry : undefined;
 }
 
@@ -579,8 +680,8 @@ export function buildPluginSubmissionIssueUrl(
   return `https://github.com/${repoSlug}/issues/new?${params.toString()}`;
 }
 
-const MAX_LCC_FILES = 24;
-const MAX_LCC_FILE_CHARS = 512 * 1024;
+const MAX_LCC_FILES = PLUGIN_FILE_LIMITS.maxFiles;
+const MAX_LCC_FILE_CHARS = PLUGIN_FILE_LIMITS.maxFileBytes;
 const SHA256_HEX_REGEX = /^[a-f0-9]{64}$/i;
 
 export function createLccPackage(

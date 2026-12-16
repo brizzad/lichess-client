@@ -86,6 +86,142 @@ export interface ThemePiecesConfig {
   images: Partial<Record<PieceKey, string>>;
 }
 
+export type SoundEventKey =
+  | 'move'
+  | 'capture'
+  | 'check'
+  | 'castle'
+  | 'promote'
+  | 'checkmate'
+  | 'brilliant'
+  | 'blunder'
+  | 'notify'
+  | 'confirmation';
+
+export const ALL_SOUND_KEYS: SoundEventKey[] = [
+  'move',
+  'capture',
+  'check',
+  'castle',
+  'promote',
+  'checkmate',
+  'brilliant',
+  'blunder',
+  'notify',
+  'confirmation',
+];
+
+export const SOUND_KEY_META: Record<SoundEventKey, { label: string; description: string }> = {
+  move: { label: 'Move', description: 'Standard quiet move' },
+  capture: { label: 'Capture', description: 'Piece or pawn capture' },
+  check: { label: 'Check', description: 'Move that gives check' },
+  castle: { label: 'Castle', description: 'Kingside or queenside castling' },
+  promote: { label: 'Promotion', description: 'Pawn promotion' },
+  checkmate: { label: 'Checkmate', description: 'Checkmate / game end' },
+  brilliant: { label: 'Brilliant / Great', description: 'Brilliant (!!) or Great (!) move' },
+  blunder: { label: 'Blunder / Error', description: 'Blunder (??) or wrong puzzle move' },
+  notify: { label: 'Notify / Alert', description: 'General alert or low-time cue' },
+  confirmation: { label: 'Confirmation', description: 'Puzzle solved or UI confirmation' },
+};
+
+export type SoundSynthId =
+  | 'thud_move'
+  | 'thud_capture'
+  | 'thud_check'
+  | 'thud_castle'
+  | 'thud_promote'
+  | 'thud_checkmate'
+  | 'thud_brilliant'
+  | 'thud_blunder'
+  | 'retro_move'
+  | 'retro_capture'
+  | 'retro_check'
+  | 'retro_castle'
+  | 'retro_promote'
+  | 'retro_checkmate'
+  | 'retro_brilliant'
+  | 'retro_blunder'
+  | 'anime_move'
+  | 'anime_capture'
+  | 'anime_check'
+  | 'anime_castle'
+  | 'anime_promote'
+  | 'anime_checkmate'
+  | 'anime_brilliant'
+  | 'anime_blunder'
+  | 'crystal_move'
+  | 'crystal_capture'
+  | 'crystal_check'
+  | 'crystal_castle'
+  | 'crystal_promote'
+  | 'crystal_checkmate'
+  | 'crystal_brilliant'
+  | 'crystal_blunder';
+
+export const SOUND_SYNTH_META: Record<SoundSynthId, { label: string; family: 'thuds' | 'retro' | 'anime' | 'crystal' }> = {
+  thud_move: { label: 'Heavy Wood Thud (Move)', family: 'thuds' },
+  thud_capture: { label: 'Heavy Wood Slam (Capture)', family: 'thuds' },
+  thud_check: { label: 'Sharp Knock (Check)', family: 'thuds' },
+  thud_castle: { label: 'Double Wood Thud (Castle)', family: 'thuds' },
+  thud_promote: { label: 'Resonant Thud (Promote)', family: 'thuds' },
+  thud_checkmate: { label: 'Deep Table Slam (Checkmate)', family: 'thuds' },
+  thud_brilliant: { label: 'Warm Bell Thud (Brilliant)', family: 'thuds' },
+  thud_blunder: { label: 'Hollow Clunk (Blunder)', family: 'thuds' },
+  retro_move: { label: '8-Bit Blip (Move)', family: 'retro' },
+  retro_capture: { label: '8-Bit Zap (Capture)', family: 'retro' },
+  retro_check: { label: '8-Bit Alert (Check)', family: 'retro' },
+  retro_castle: { label: '8-Bit Warp (Castle)', family: 'retro' },
+  retro_promote: { label: '8-Bit Level Up (Promote)', family: 'retro' },
+  retro_checkmate: { label: '8-Bit Victory Fanfare', family: 'retro' },
+  retro_brilliant: { label: '8-Bit 1-UP Coin (Brilliant)', family: 'retro' },
+  retro_blunder: { label: '8-Bit Hit / Game Over (Blunder)', family: 'retro' },
+  anime_move: { label: 'Katana Swoosh (Move)', family: 'anime' },
+  anime_capture: { label: 'Anime Impact Punch (Capture)', family: 'anime' },
+  anime_check: { label: 'Nani?! Rising Ping (Check)', family: 'anime' },
+  anime_castle: { label: 'Power-Up Surge (Castle)', family: 'anime' },
+  anime_promote: { label: 'Sparkle Ascension (Promote)', family: 'anime' },
+  anime_checkmate: { label: 'Dramatic Bass Drop (Checkmate)', family: 'anime' },
+  anime_brilliant: { label: 'Sparkle Fanfare (Brilliant)', family: 'anime' },
+  anime_blunder: { label: 'Vine Boom Bass (Blunder)', family: 'anime' },
+  crystal_move: { label: 'Soft Crystal Tap (Move)', family: 'crystal' },
+  crystal_capture: { label: 'Crystal Clink (Capture)', family: 'crystal' },
+  crystal_check: { label: 'Amethyst Shimmer (Check)', family: 'crystal' },
+  crystal_castle: { label: 'Twin Chime (Castle)', family: 'crystal' },
+  crystal_promote: { label: 'Harmonic Bloom (Promote)', family: 'crystal' },
+  crystal_checkmate: { label: 'Crystal Finale (Checkmate)', family: 'crystal' },
+  crystal_brilliant: { label: 'Pure Bell Chord (Brilliant)', family: 'crystal' },
+  crystal_blunder: { label: 'Dissonant Glass (Blunder)', family: 'crystal' },
+};
+
+export function isValidSoundSynthId(val: unknown): val is SoundSynthId {
+  return typeof val === 'string' && Object.prototype.hasOwnProperty.call(SOUND_SYNTH_META, val);
+}
+
+export interface SoundClipSource {
+  /** Safe https:// or data:audio/* URL */
+  url?: string;
+  /** Built-in procedural Web Audio synth ID */
+  synth?: SoundSynthId;
+  /** Volume multiplier 0.05..1.5 (default 1.0) */
+  gain?: number;
+}
+
+export interface ThemeSoundsConfig {
+  /** Optional preset label (e.g. 'thuds', 'retro-8bit', 'anime-meme', 'crystal') */
+  preset?: string;
+  /** Master volume multiplier for this sound pack (0.05..1.5) */
+  volume?: number;
+  /** Per-event sound overrides (omit a key to inherit from lower packs) */
+  clips: Partial<Record<SoundEventKey, SoundClipSource>>;
+}
+
+export interface CompiledSoundBundle {
+  packIds: string[];
+  packNames: string[];
+  clips: Partial<Record<SoundEventKey, SoundClipSource>>;
+  sources: Partial<Record<SoundEventKey, { packId: string; packName: string }>>;
+}
+
 export interface LichessTheme {
   format?: 'lctheme';
   id: string;
@@ -103,6 +239,7 @@ export interface LichessTheme {
   backgroundOpacity?: number;
   board?: ThemeBoardStyle;
   pieces?: ThemePiecesConfig;
+  sounds?: ThemeSoundsConfig;
   customCss?: string;
 }
 
@@ -143,6 +280,24 @@ export function isSafeThemeColor(val: unknown): val is string {
 
 function safeCssCommentText(raw: string): string {
   return String(raw).replace(/\/\*|\*\//g, '').replace(/[\r\n]+/g, ' ').trim();
+}
+
+function escapeCssUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/[\r\n\0]/g, '');
+  let normalized = trimmed;
+  if (/^https:\/\//i.test(trimmed)) {
+    try {
+      normalized = new URL(trimmed).href;
+    } catch {
+      return '';
+    }
+  }
+  return normalized
+    .replace(/\\/g, '%5C')
+    .replace(/"/g, '%22')
+    .replace(/'/g, '%27')
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29');
 }
 
 export function isSafeThemeImageUrl(val: unknown): val is string {
@@ -191,6 +346,75 @@ export function isSafeFontFamily(val: unknown): val is string {
   return /^[a-zA-Z0-9\s,'"-]+$/.test(trimmed);
 }
 
+export function isSafeThemeAudioUrl(val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed || trimmed.length > 600_000) return false;
+  if (/^data:audio\/(mpeg|mp3|wav|x-wav|ogg|webm|aac|flac|mp4)(;charset=[^;,]+)?(;base64)?,[a-zA-Z0-9+/=_%.-]+$/i.test(trimmed)) {
+    return true;
+  }
+  try {
+    const u = new URL(trimmed);
+    return u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function themeHasSoundMod(theme: LichessTheme | null | undefined): boolean {
+  if (!theme?.sounds?.clips) return false;
+  return ALL_SOUND_KEYS.some((k) => {
+    const c = theme.sounds?.clips?.[k];
+    return Boolean(c && (c.synth || c.url));
+  });
+}
+
+export function themeHasVisualMod(theme: LichessTheme | null | undefined): boolean {
+  if (!theme || theme.id === DEFAULT_THEME_ID) return false;
+  if (theme.palette && Object.keys(theme.palette).length > 0) return true;
+  if (theme.board && Object.keys(theme.board).length > 0) return true;
+  if (theme.pieces && Object.keys(theme.pieces.images ?? {}).length > 0) return true;
+  if (theme.backgroundImageUrl) return true;
+  if (theme.fontFamily) return true;
+  if (typeof theme.borderRadiusPx === 'number') return true;
+  if (theme.mode === 'light' || theme.mode === 'dark') return true;
+  if (theme.customCss && theme.customCss.trim().length > 0) return true;
+  return false;
+}
+
+/**
+ * Detaches a theme's sound modification layer into a standalone Sound Pack
+ * so users can independently stack and reorder sounds from different themes.
+ */
+export function detachSoundPackFromTheme(theme: LichessTheme): LichessTheme | null {
+  if (!themeHasSoundMod(theme) || !theme.sounds) return null;
+  const baseId = theme.id.replace(/-sounds$/, '');
+  const detachedId = `${baseId}-sounds`.slice(0, 49).replace(/-+$/, '');
+  const clonedClips: Partial<Record<SoundEventKey, SoundClipSource>> = {};
+  for (const key of ALL_SOUND_KEYS) {
+    const c = theme.sounds.clips[key];
+    if (c && (c.url || c.synth)) {
+      clonedClips[key] = { ...c };
+    }
+  }
+  return {
+    format: 'lctheme',
+    id: detachedId,
+    name: theme.name.endsWith('(Sounds)') ? theme.name : `${theme.name} (Sounds)`,
+    author: theme.author || 'Community',
+    version: theme.version || '1.0.0',
+    description: `Detached sound pack extracted from "${theme.name}". Stack and reorder independently of visuals.`,
+    builtin: false,
+    tags: ['sound-pack', 'detached'],
+    palette: {},
+    sounds: {
+      preset: theme.sounds.preset,
+      volume: theme.sounds.volume,
+      clips: clonedClips,
+    },
+  };
+}
+
 /**
  * Sanitizes user-authored theme CSS so a theme cannot exfiltrate data,
  * execute script, load insecure remote stylesheets, or hide protected
@@ -206,20 +430,49 @@ export function sanitizeThemeCss(rawCss: string): { css: string; warnings: strin
     warnings.push('Custom CSS exceeded 60KB limit and was truncated.');
   }
 
+  // Prevent </style> breakout and decode CSS backslash escapes so obfuscated
+  // @\69 mport, \75 rl(...), or image-set(...) cannot bypass sanitization.
+  css = css.replace(/<\/style/gi, '/* blocked */');
+  css = css.replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_m, hex: string) => {
+    const code = parseInt(hex, 16);
+    if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff) return '';
+    try {
+      return String.fromCodePoint(code);
+    } catch {
+      return '';
+    }
+  });
+  css = css.replace(/\\([^\r\n])/g, '$1');
+
   // Strip dangerous at-rules first
   if (/@import\b/i.test(css)) {
     css = css.replace(/@import[^;]*;?/gi, '/* blocked external rule */');
     warnings.push('@import rules were removed for security.');
   }
 
-  // Filter url(...) references to https:// or safe data:image/* BEFORE stripping script keywords
-  css = css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (_match, _q, target: string) => {
+  // Block image-set() / -webkit-image-set() which can load unvalidated remote URLs
+  if (/(?:-webkit-)?image-set\s*\(/i.test(css)) {
+    css = css.replace(/(?:-webkit-)?image-set\s*\([^)]*\)/gi, 'none');
+    warnings.push('image-set() rules were removed for security.');
+  }
+
+  // Filter url(...) references (double-quoted, single-quoted, or unquoted) to https:// or safe data:image/*
+  const rewriteUrl = (_match: string, target: string) => {
     const clean: string = target.trim();
     if (isSafeThemeImageUrl(clean)) {
-      return `url("${clean.replace(/"/g, '%22')}")`;
+      const escaped = escapeCssUrl(clean);
+      if (escaped) return `url("${escaped}")`;
     }
-    warnings.push(`Blocked unsafe CSS url(${target.trim().slice(0, 40)}). Only https:// and data:image/* are allowed.`);
+    warnings.push(`Blocked unsafe CSS url(${clean.slice(0, 40)}). Only https:// and data:image/* are allowed.`);
     return 'none';
+  };
+  css = css.replace(/url\(\s*"([^"]*)"\s*\)/gi, rewriteUrl);
+  css = css.replace(/url\(\s*'([^']*)'\s*\)/gi, rewriteUrl);
+  css = css.replace(/url\(\s*([^)'"\s]+)\s*\)/gi, rewriteUrl);
+  // Catch any remaining malformed url( calls (e.g., nested quotes or unclosed parens)
+  css = css.replace(/url\s*\((?!\s*"(?:https:\/\/|data:image\/))/gi, () => {
+    warnings.push('Blocked malformed CSS url() expression.');
+    return 'none /* blocked-url */ (';
   });
 
   // Strip legacy CSS script vectors
@@ -357,6 +610,57 @@ export function validateLichessTheme(
     pieces = { scope, images };
   }
 
+  let sounds: ThemeSoundsConfig | undefined;
+  if (obj.sounds && typeof obj.sounds === 'object') {
+    const s = obj.sounds as Record<string, unknown>;
+    const clips: Partial<Record<SoundEventKey, SoundClipSource>> = {};
+    const rawClips = (s.clips && typeof s.clips === 'object' ? s.clips : {}) as Record<string, unknown>;
+    for (const sk of ALL_SOUND_KEYS) {
+      const entry = rawClips[sk];
+      if (!entry) continue;
+      if (typeof entry === 'string') {
+        if (isValidSoundSynthId(entry)) {
+          clips[sk] = { synth: entry };
+        } else if (isSafeThemeAudioUrl(entry)) {
+          clips[sk] = { url: entry.trim() };
+        } else {
+          warnings.push(`Ignored unsafe sound clip for ${sk}.`);
+        }
+      } else if (typeof entry === 'object') {
+        const eo = entry as Record<string, unknown>;
+        const clip: SoundClipSource = {};
+        if (eo.url !== undefined && eo.url !== '') {
+          if (isSafeThemeAudioUrl(eo.url)) {
+            clip.url = eo.url.trim();
+          } else {
+            warnings.push(`Ignored unsafe audio URL for sound "${sk}".`);
+          }
+        }
+        if (eo.synth !== undefined && eo.synth !== '') {
+          if (isValidSoundSynthId(eo.synth)) {
+            clip.synth = eo.synth;
+          } else {
+            warnings.push(`Ignored unknown synth preset for sound "${sk}".`);
+          }
+        }
+        if (typeof eo.gain === 'number' && Number.isFinite(eo.gain)) {
+          clip.gain = Math.max(0.05, Math.min(1.5, eo.gain));
+        }
+        if (clip.url || clip.synth) {
+          clips[sk] = clip;
+        }
+      }
+    }
+    if (Object.keys(clips).length > 0) {
+      const preset = typeof s.preset === 'string' && s.preset.trim() ? s.preset.trim().slice(0, 40) : undefined;
+      const volume =
+        typeof s.volume === 'number' && Number.isFinite(s.volume)
+          ? Math.max(0.05, Math.min(1.5, s.volume))
+          : undefined;
+      sounds = { preset, volume, clips };
+    }
+  }
+
   let customCss: string | undefined;
   if (typeof obj.customCss === 'string' && obj.customCss.trim()) {
     const sanitized = sanitizeThemeCss(obj.customCss);
@@ -393,6 +697,7 @@ export function validateLichessTheme(
       backgroundOpacity,
       board,
       pieces,
+      sounds,
       customCss,
     },
   };
@@ -417,7 +722,8 @@ export function buildPieceOverrideCss(
     const img = pieces.images[key];
     if (!img || !isSafeThemeImageUrl(img)) continue;
     const { color, role } = PIECE_KEY_META[key];
-    const safeUrl = img.replace(/"/g, '%22');
+    const safeUrl = escapeCssUrl(img);
+    if (!safeUrl) continue;
     const selectors: string[] = [];
 
     if (scope === 'both') {
@@ -448,10 +754,12 @@ export function buildBoardOverrideCss(board: ThemeBoardStyle | undefined): strin
   const rules: string[] = [];
 
   if (board.boardImageUrl && isSafeThemeImageUrl(board.boardImageUrl)) {
-    const safeUrl = board.boardImageUrl.replace(/"/g, '%22');
-    rules.push(
-      `cg-board { background-image: url("${safeUrl}") !important; background-size: cover !important; }`
-    );
+    const safeUrl = escapeCssUrl(board.boardImageUrl);
+    if (safeUrl) {
+      rules.push(
+        `cg-board { background-image: url("${safeUrl}") !important; background-size: cover !important; }`
+      );
+    }
   } else if (board.lightSquare && board.darkSquare && isSafeThemeColor(board.lightSquare) && isSafeThemeColor(board.darkSquare)) {
     const light = board.lightSquare.trim();
     const dark = board.darkSquare.trim();
@@ -533,13 +841,52 @@ export function buildFeatureProtectionCss(): string {
 }
 
 /**
+ * Merges an ordered stack of Sound Packs (index 0 = TOP / highest priority).
+ * Lower packs supply any sound events that higher packs leave undefined.
+ */
+export function mergeSoundStack(soundPacksTopFirst: LichessTheme[]): CompiledSoundBundle {
+  const effectivePacks = soundPacksTopFirst.filter((t) => themeHasSoundMod(t));
+  if (effectivePacks.length === 0) {
+    return { packIds: [], packNames: [], clips: {}, sources: {} };
+  }
+
+  const bottomToTop = [...effectivePacks].reverse();
+  const clips: Partial<Record<SoundEventKey, SoundClipSource>> = {};
+  const sources: Partial<Record<SoundEventKey, { packId: string; packName: string }>> = {};
+
+  for (const pack of bottomToTop) {
+    const sc = pack.sounds;
+    if (!sc?.clips) continue;
+    const packVol = typeof sc.volume === 'number' ? sc.volume : 1;
+    for (const key of ALL_SOUND_KEYS) {
+      const clip = sc.clips[key];
+      if (!clip || (!clip.url && !clip.synth)) continue;
+      const effectiveGain = Math.max(0.05, Math.min(1.5, (clip.gain ?? 1) * packVol));
+      clips[key] = {
+        ...(clip.url ? { url: clip.url } : {}),
+        ...(clip.synth ? { synth: clip.synth } : {}),
+        gain: effectiveGain,
+      };
+      sources[key] = { packId: pack.id, packName: pack.name };
+    }
+  }
+
+  return {
+    packIds: effectivePacks.map((t) => t.id),
+    packNames: effectivePacks.map((t) => t.name),
+    clips,
+    sources,
+  };
+}
+
+/**
  * Merges an ordered stack of Theme Packs (index 0 = TOP / highest priority,
  * just like Minecraft Resource Packs!).
  * Lower packs supply any palette keys, board properties, piece images, or
  * custom CSS that higher packs leave undefined.
  */
 export function mergeThemeStack(activePacksTopFirst: LichessTheme[]): LichessTheme | null {
-  const effectivePacks = activePacksTopFirst.filter((t) => t.id !== DEFAULT_THEME_ID);
+  const effectivePacks = activePacksTopFirst.filter((t) => t.id !== DEFAULT_THEME_ID && themeHasVisualMod(t));
   if (effectivePacks.length === 0) return null;
 
   // Apply from bottom (lowest priority) to top (highest priority)
@@ -675,9 +1022,8 @@ export function compileThemeCss(
 
   const bgImageRule =
     theme.backgroundImageUrl && isSafeThemeImageUrl(theme.backgroundImageUrl)
-      ? `body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none; background-image: url("${theme.backgroundImageUrl.replace(
-          /"/g,
-          '%22'
+      ? `body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none; background-image: url("${escapeCssUrl(
+          theme.backgroundImageUrl
         )}"); background-size: cover; background-position: center; opacity: ${
           theme.backgroundOpacity ?? 0.25
         }; }`
@@ -1005,6 +1351,20 @@ export const AMETHYST_MIST_THEME: LichessTheme = {
     scope: 'both',
     images: buildAmethystPieceSet(),
   },
+  sounds: {
+    preset: 'crystal',
+    volume: 0.9,
+    clips: {
+      move: { synth: 'crystal_move' },
+      capture: { synth: 'crystal_capture' },
+      check: { synth: 'crystal_check' },
+      castle: { synth: 'crystal_castle' },
+      promote: { synth: 'crystal_promote' },
+      checkmate: { synth: 'crystal_checkmate' },
+      brilliant: { synth: 'crystal_brilliant' },
+      blunder: { synth: 'crystal_blunder' },
+    },
+  },
   customCss: `
 /* Soft violet scrollbar & focus glow */
 *:focus-visible { outline: 2px solid rgba(111, 60, 232, 0.55); outline-offset: 1px; }
@@ -1054,8 +1414,92 @@ export const OBSIDIAN_VIOLET_THEME: LichessTheme = {
   },
 };
 
+export const HEAVY_THUDS_SOUND_PACK: LichessTheme = {
+  format: 'lctheme',
+  id: 'sound-heavy-thuds',
+  name: 'Heavy Wood Thuds',
+  author: 'Outpost',
+  version: '1.0.0',
+  description:
+    'Deep, tactile tournament wooden board thuds and resonant slams. Sound-only pack — stack on top of any visual theme!',
+  builtin: true,
+  tags: ['sound-pack', 'thuds', 'wood'],
+  palette: {},
+  sounds: {
+    preset: 'thuds',
+    volume: 1.0,
+    clips: {
+      move: { synth: 'thud_move' },
+      capture: { synth: 'thud_capture' },
+      check: { synth: 'thud_check' },
+      castle: { synth: 'thud_castle' },
+      promote: { synth: 'thud_promote' },
+      checkmate: { synth: 'thud_checkmate' },
+      brilliant: { synth: 'thud_brilliant' },
+      blunder: { synth: 'thud_blunder' },
+    },
+  },
+};
+
+export const RETRO_8BIT_SOUND_PACK: LichessTheme = {
+  format: 'lctheme',
+  id: 'sound-retro-8bit',
+  name: 'Retro 8-Bit Arcade',
+  author: 'Outpost',
+  version: '1.0.0',
+  description:
+    'Classic NES-inspired chiptune blips, 8-bit capture zaps, 1-UP brilliant coins, and victory checkmate fanfare!',
+  builtin: true,
+  tags: ['sound-pack', 'retro', '8-bit', 'arcade'],
+  palette: {},
+  sounds: {
+    preset: 'retro-8bit',
+    volume: 0.9,
+    clips: {
+      move: { synth: 'retro_move' },
+      capture: { synth: 'retro_capture' },
+      check: { synth: 'retro_check' },
+      castle: { synth: 'retro_castle' },
+      promote: { synth: 'retro_promote' },
+      checkmate: { synth: 'retro_checkmate' },
+      brilliant: { synth: 'retro_brilliant' },
+      blunder: { synth: 'retro_blunder' },
+    },
+  },
+};
+
+export const ANIME_MEME_SOUND_PACK: LichessTheme = {
+  format: 'lctheme',
+  id: 'sound-anime-meme',
+  name: 'Anime / Meme SFX',
+  author: 'Outpost',
+  version: '1.0.0',
+  description:
+    'Katana move swooshes, dramatic anime impacts, rising "Nani?!" check pings, sparkle fanfares, and Vine-boom bass drops on blunders!',
+  builtin: true,
+  tags: ['sound-pack', 'anime', 'meme'],
+  palette: {},
+  sounds: {
+    preset: 'anime-meme',
+    volume: 1.0,
+    clips: {
+      move: { synth: 'anime_move' },
+      capture: { synth: 'anime_capture' },
+      check: { synth: 'anime_check' },
+      castle: { synth: 'anime_castle' },
+      promote: { synth: 'anime_promote' },
+      checkmate: { synth: 'anime_checkmate' },
+      brilliant: { synth: 'anime_brilliant' },
+      blunder: { synth: 'anime_blunder' },
+    },
+  },
+};
+
 export const BUILTIN_THEMES: LichessTheme[] = [
   LICHESS_DEFAULT_THEME,
   AMETHYST_MIST_THEME,
   OBSIDIAN_VIOLET_THEME,
+  HEAVY_THUDS_SOUND_PACK,
+  RETRO_8BIT_SOUND_PACK,
+  ANIME_MEME_SOUND_PACK,
 ];

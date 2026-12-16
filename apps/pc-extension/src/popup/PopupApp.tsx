@@ -226,7 +226,7 @@ export const PopupApp: React.FC = () => {
           <h3 style={{ margin: 0, color: '#e3e3e3', fontWeight: 400, fontSize: 17, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
             <IconKnight size={18} />
             <span>
-              lichess<span style={{ color: '#949494' }}>.client</span>
+              outpost
             </span>
           </h3>
           <span
@@ -283,7 +283,7 @@ export const PopupApp: React.FC = () => {
         <h3 style={{ margin: 0, color: '#e3e3e3', fontWeight: 400, fontSize: 17, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
           <IconKnight size={18} />
           <span>
-            lichess<span style={{ color: '#949494' }}>.client</span>
+            outpost
           </span>
         </h3>
         <span

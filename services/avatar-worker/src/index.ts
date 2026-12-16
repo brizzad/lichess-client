@@ -10,17 +10,28 @@
  *  - Only raster images (WebP, PNG, JPEG) verified by magic bytes are accepted (SVG rejected).
  */
 
+import { handleVoiceRoute } from './voice.js';
+
 export interface Env {
   AVATARS_KV: KVNamespace;
   AVATARS_R2?: R2Bucket;
   LICHESS_API_BASE?: string;
   /** Optional maintainer CLI secret for headless admin requests */
   ADMIN_SECRET?: string;
+  /** Plugin directory used to check that likes and downloads name a real plugin. */
+  PLUGIN_REGISTRY_URL?: string;
+  /** Voice chat rooms, one per game (Durable Object). */
+  VOICE_ROOMS?: DurableObjectNamespace;
+  /** Signs voice chat join tickets. Set with `wrangler secret put VOICE_TICKET_SECRET`. */
+  VOICE_TICKET_SECRET?: string;
+  /** Cloudflare Realtime TURN key, so voice audio is relayed and players' IPs stay hidden. */
+  TURN_KEY_ID?: string;
+  TURN_KEY_API_TOKEN?: string;
 }
 
 export const OWNER_USERNAME = 'brizzad';
 export type StaffRole = 'owner' | 'moderator' | 'helper' | 'user';
-export type ReportCategory = 'pfp' | 'theme' | 'plugin' | 'badge' | 'other';
+export type ReportCategory = 'pfp' | 'theme' | 'plugin' | 'badge' | 'voice' | 'other';
 export type ReportQueue = 'user' | 'helper';
 export type ReportStatus = 'open' | 'resolved' | 'dismissed';
 
@@ -62,7 +73,7 @@ const FORBIDDEN_CHESS_TITLES = new Set([
   'BOT',
 ]);
 
-const VALID_REPORT_CATEGORIES = new Set<ReportCategory>(['pfp', 'theme', 'plugin', 'badge', 'other']);
+const VALID_REPORT_CATEGORIES = new Set<ReportCategory>(['pfp', 'theme', 'plugin', 'badge', 'voice', 'other']);
 const VALID_REPORT_STATUSES = new Set<ReportStatus>(['open', 'resolved', 'dismissed']);
 const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/;
 
@@ -127,8 +138,9 @@ export interface LivePluginRevocation {
 }
 
 const MAX_AVATAR_BYTES = 128 * 1024;
-const MAX_BATCH_USERS = 100;
+const MAX_BATCH_USERS = 40;
 const MAX_REPORTS_STORED = 300;
+const MAX_REPORTS_PAGE = 30;
 const MAX_AUDIT_ENTRIES = 150;
 const USERNAME_RE = /^[a-z0-9][a-z0-9_-]{1,29}$/;
 
@@ -151,6 +163,7 @@ const rateLimitBuckets = new Map<string, number[]>();
 export function _resetWorkerCachesForTests(): void {
   userProfileCache.clear();
   rateLimitBuckets.clear();
+  registryIdCache = null;
 }
 
 function getCachedUserProfile(username: string): { hit: true; record: UserProfileRecord | null } | { hit: false } {
@@ -240,21 +253,66 @@ function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, 
   });
 }
 
-function constantTimeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
+async function constantTimeEqual(a: string, b: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  const [ha, hb] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(a)),
+    crypto.subtle.digest('SHA-256', enc.encode(b)),
+  ]);
+  const ba = new Uint8Array(ha);
+  const bb = new Uint8Array(hb);
   let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  for (let i = 0; i < ba.length; i++) {
+    diff |= ba[i] ^ bb[i];
   }
-  return diff === 0;
+  return diff === 0 && a.length === b.length;
 }
 
-function isAuthorizedAdminSecret(authHeader: string | null, secret?: string): boolean {
+async function isAuthorizedAdminSecret(authHeader: string | null, secret?: string): Promise<boolean> {
   if (!secret || secret.length < 16 || !authHeader || !authHeader.startsWith('Bearer ')) {
     return false;
   }
   const provided = authHeader.slice('Bearer '.length).trim();
   return constantTimeEqual(provided, secret);
+}
+
+async function readBoundedArrayBuffer(
+  request: Request,
+  maxBytes: number
+): Promise<{ ok: true; buffer: ArrayBuffer } | { ok: false; status: number; error: string }> {
+  const cl = Number(request.headers.get('Content-Length') || 0);
+  if (Number.isFinite(cl) && cl > maxBytes) {
+    return { ok: false, status: 413, error: `Avatar exceeds ${Math.round(maxBytes / 1024)} KB limit.` };
+  }
+  if (!request.body) {
+    const buf = await request.arrayBuffer();
+    if (buf.byteLength > maxBytes) {
+      return { ok: false, status: 413, error: `Avatar exceeds ${Math.round(maxBytes / 1024)} KB limit.` };
+    }
+    return { ok: true, buffer: buf };
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch { /* ignore */ }
+        return { ok: false, status: 413, error: `Avatar exceeds ${Math.round(maxBytes / 1024)} KB limit.` };
+      }
+      chunks.push(value);
+    }
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, buffer: out.buffer };
 }
 
 export function normalizeUsername(raw: string): string | null {
@@ -408,7 +466,8 @@ async function deleteAvatarAssets(env: Env, username: string): Promise<void> {
 }
 
 async function getRoleRecord(env: Env, username: string): Promise<StaffRoleRecord | null> {
-  const profile = await readUserProfile(env, username);
+  // Bypass isolate cache for authorization checks so role revocations apply immediately.
+  const profile = await readUserProfile(env, username, false);
   const rec = profile?.roleRec ?? (await env.AVATARS_KV.get<StaffRoleRecord>(roleKey(username), 'json'));
   if (username === OWNER_USERNAME) {
     return {
@@ -571,8 +630,15 @@ async function resolveCaller(
   env: Env
 ): Promise<{ id: string; username: string; role: StaffRole } | null> {
   const auth = request.headers.get('Authorization');
-  if (isAuthorizedAdminSecret(auth, env.ADMIN_SECRET)) {
+  if (await isAuthorizedAdminSecret(auth, env.ADMIN_SECRET)) {
     return { id: OWNER_USERNAME, username: OWNER_USERNAME, role: 'owner' };
+  }
+  const ip =
+    request.headers.get('CF-Connecting-IP') ||
+    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim();
+  if (ip) {
+    const authRl = checkRateLimit(`auth-ip:${ip}`, 60, 60_000);
+    if (!authRl.allowed) return null;
   }
   const account = await verifyLichessToken(auth, env.LICHESS_API_BASE);
   if (!account) return null;
@@ -646,6 +712,17 @@ async function storeAvatarBytes(
 }
 
 export async function handleRequest(request: Request, env: Env): Promise<Response> {
+  try {
+    return await handleRequestInner(request, env);
+  } catch (err) {
+    if (err instanceof URIError) {
+      return jsonResponse({ error: 'Malformed URL encoding.' }, 400);
+    }
+    return jsonResponse({ error: 'Internal server error.' }, 500);
+  }
+}
+
+async function handleRequestInner(request: Request, env: Env): Promise<Response> {
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
@@ -924,7 +1001,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 
     const perKeyReports: ModerationReport[] = [];
     if (typeof env.AVATARS_KV.list === 'function') {
-      const listed = await env.AVATARS_KV.list({ prefix: REPORT_KEY_PREFIX, limit: MAX_REPORTS_STORED });
+      const listed = await env.AVATARS_KV.list({ prefix: REPORT_KEY_PREFIX, limit: MAX_REPORTS_PAGE });
       const fetched = await Promise.all(
         listed.keys.map((k) => env.AVATARS_KV.get<ModerationReport>(k.name, 'json'))
       );
@@ -1064,8 +1141,9 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       });
       return jsonResponse({ ok: true, username, removed: true });
     }
-    const buf = await request.arrayBuffer();
-    const stored = await storeAvatarBytes(env, url.origin, username, buf);
+    const bodyRes = await readBoundedArrayBuffer(request, MAX_AVATAR_BYTES);
+    if (!bodyRes.ok) return jsonResponse({ error: bodyRes.error }, bodyRes.status);
+    const stored = await storeAvatarBytes(env, url.origin, username, bodyRes.buffer);
     if (!stored.ok) return jsonResponse({ error: stored.error }, stored.status);
     await appendAuditLog(env, {
       actor: caller.id,
@@ -1158,18 +1236,33 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     if (!canModerateTarget(caller.role, targetRole)) {
       return jsonResponse({ error: 'You cannot edit badges for the Owner or another Moderator.' }, 403);
     }
+    const existingProfile = await readUserProfile(env, username, false);
+    const existingManual = Array.isArray(existingProfile?.manualBadges)
+      ? existingProfile.manualBadges
+      : ((await env.AVATARS_KV.get<string[]>(badgesKey(username), 'json')) ?? []);
+    const preservedOwnerBadges = perms.manageAllBadges
+      ? []
+      : existingManual.filter((b) => !MOD_ASSIGNABLE_BADGES.has(b));
+
     if (request.method === 'DELETE') {
-      await Promise.all([
-        env.AVATARS_KV.delete(badgesKey(username)),
-        patchUserProfile(env, username, { manualBadges: null }),
-      ]);
+      if (preservedOwnerBadges.length > 0) {
+        await Promise.all([
+          env.AVATARS_KV.put(badgesKey(username), JSON.stringify(preservedOwnerBadges)),
+          patchUserProfile(env, username, { manualBadges: preservedOwnerBadges }),
+        ]);
+      } else {
+        await Promise.all([
+          env.AVATARS_KV.delete(badgesKey(username)),
+          patchUserProfile(env, username, { manualBadges: null }),
+        ]);
+      }
       await appendAuditLog(env, {
         actor: caller.id,
         actorRole: caller.role,
         action: 'badges:clear',
         target: username,
       });
-      return jsonResponse({ ok: true, username, badges: [] });
+      return jsonResponse({ ok: true, username, badges: preservedOwnerBadges });
     }
     let body: { badges?: unknown };
     try {
@@ -1180,15 +1273,16 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     const allowedSet = perms.manageAllBadges ? ALLOWED_BADGES : MOD_ASSIGNABLE_BADGES;
     const validated = validateBadgeList(body.badges, allowedSet);
     if (!validated.ok) return jsonResponse({ error: validated.error }, 400);
-    if (validated.badges.length === 0) {
+    const mergedBadges = Array.from(new Set([...preservedOwnerBadges, ...validated.badges]));
+    if (mergedBadges.length === 0) {
       await Promise.all([
         env.AVATARS_KV.delete(badgesKey(username)),
         patchUserProfile(env, username, { manualBadges: null }),
       ]);
     } else {
       await Promise.all([
-        env.AVATARS_KV.put(badgesKey(username), JSON.stringify(validated.badges)),
-        patchUserProfile(env, username, { manualBadges: validated.badges }),
+        env.AVATARS_KV.put(badgesKey(username), JSON.stringify(mergedBadges)),
+        patchUserProfile(env, username, { manualBadges: mergedBadges }),
       ]);
     }
     await appendAuditLog(env, {
@@ -1196,9 +1290,9 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       actorRole: caller.role,
       action: 'badges:set',
       target: username,
-      detail: validated.badges.join(', ') || '(none)',
+      detail: mergedBadges.join(', ') || '(none)',
     });
-    return jsonResponse({ ok: true, username, badges: validated.badges });
+    return jsonResponse({ ok: true, username, badges: mergedBadges });
   }
 
   // POST /v1/staff/plugins/revoke — immediately take down any plugin for all clients (Owner & Moderator)
@@ -1395,9 +1489,10 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       headers: {
         ...CORS_HEADERS,
         'Content-Type': meta.contentType,
-        'Cache-Control': url.searchParams.has('v')
-          ? 'public, max-age=31536000, immutable'
-          : 'public, max-age=300',
+        'Cache-Control':
+          url.searchParams.get('v') === meta.hash
+            ? 'public, max-age=31536000, immutable'
+            : 'public, max-age=300',
         ETag: etag,
         'X-Content-Type-Options': 'nosniff',
       },
@@ -1406,6 +1501,15 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 
   // Upload own avatar: PUT /v1/avatar
   if (request.method === 'PUT' && path === '/v1/avatar') {
+    const ip =
+      request.headers.get('CF-Connecting-IP') ||
+      request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim();
+    if (ip) {
+      const authRl = checkRateLimit(`auth-ip:${ip}`, 60, 60_000);
+      if (!authRl.allowed) {
+        return rateLimitedResponse(authRl.retryAfterSec, 'Too many requests. Please try again shortly.');
+      }
+    }
     const account = await verifyLichessToken(request.headers.get('Authorization'), env.LICHESS_API_BASE);
     if (!account) {
       return jsonResponse({ error: 'Valid Lichess OAuth Bearer token required.' }, 401);
@@ -1423,8 +1527,9 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       return jsonResponse({ error: 'This account is banned from uploading profile pictures.' }, 403);
     }
 
-    const buf = await request.arrayBuffer();
-    const stored = await storeAvatarBytes(env, url.origin, account.id, buf);
+    const bodyRes = await readBoundedArrayBuffer(request, MAX_AVATAR_BYTES);
+    if (!bodyRes.ok) return jsonResponse({ error: bodyRes.error }, bodyRes.status);
+    const stored = await storeAvatarBytes(env, url.origin, account.id, bodyRes.buffer);
     if (!stored.ok) return jsonResponse({ error: stored.error }, stored.status);
 
     return jsonResponse({
@@ -1438,6 +1543,15 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 
   // Delete own avatar: DELETE /v1/avatar
   if (request.method === 'DELETE' && path === '/v1/avatar') {
+    const ip =
+      request.headers.get('CF-Connecting-IP') ||
+      request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim();
+    if (ip) {
+      const authRl = checkRateLimit(`auth-ip:${ip}`, 60, 60_000);
+      if (!authRl.allowed) {
+        return rateLimitedResponse(authRl.retryAfterSec, 'Too many requests. Please try again shortly.');
+      }
+    }
     const account = await verifyLichessToken(request.headers.get('Authorization'), env.LICHESS_API_BASE);
     if (!account) {
       return jsonResponse({ error: 'Valid Lichess OAuth Bearer token required.' }, 401);
@@ -1454,7 +1568,157 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     return jsonResponse({ ok: true, username: account.id, removed: true });
   }
 
+  const community = await handleCommunityRoute(request, env, path);
+  if (community) return community;
+
+  const voice = await handleVoiceRoute(request, env, path, {
+    jsonResponse,
+    checkRateLimit,
+    getClientIp,
+    isBanned: async (e, userId) => Boolean(await e.AVATARS_KV.get(banKey(userId))),
+  });
+  if (voice) return voice;
+
   return jsonResponse({ error: 'Not Found' }, 404);
+}
+
+/* ------------------------------------------------------------------ */
+/* Plugin downloads and likes                                          */
+/* ------------------------------------------------------------------ */
+
+const DEFAULT_PLUGIN_REGISTRY_URL =
+  'https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/registry.json';
+const PLUGIN_STATS_KEY = 'plugin-stats:v1';
+const REGISTRY_CACHE_TTL_MS = 5 * 60_000;
+const MAX_LIKES_PER_USER = 1_000;
+const INSTALL_ID_RE = /^[a-f0-9]{32}$/;
+
+interface PluginStatsRecord {
+  downloads: number;
+  likes: number;
+}
+
+let registryIdCache: { ids: Set<string>; expiresAt: number } | null = null;
+
+/** Ids in the public plugin directory, so counts can't be created for made-up plugins. */
+async function getRegistryPluginIds(env: Env): Promise<Set<string> | null> {
+  if (registryIdCache && registryIdCache.expiresAt > Date.now()) return registryIdCache.ids;
+  try {
+    const resp = await fetch(env.PLUGIN_REGISTRY_URL || DEFAULT_PLUGIN_REGISTRY_URL, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!resp.ok) return registryIdCache?.ids ?? null;
+    const data = (await resp.json()) as { plugins?: Array<{ manifest?: { id?: unknown } }> };
+    const ids = new Set<string>();
+    for (const p of Array.isArray(data.plugins) ? data.plugins : []) {
+      const id = p?.manifest?.id;
+      if (typeof id === 'string' && PLUGIN_ID_RE.test(id)) ids.add(id);
+    }
+    registryIdCache = { ids, expiresAt: Date.now() + REGISTRY_CACHE_TTL_MS };
+    return ids;
+  } catch {
+    return registryIdCache?.ids ?? null;
+  }
+}
+
+async function readPluginStats(env: Env): Promise<Record<string, PluginStatsRecord>> {
+  const raw = await env.AVATARS_KV.get<Record<string, PluginStatsRecord>>(PLUGIN_STATS_KEY, 'json');
+  return raw && typeof raw === 'object' ? raw : {};
+}
+
+/**
+ * Read-modify-write of the shared totals. KV has no atomic increment, so two updates in the same
+ * instant can lose one count; the per-user and per-device keys stay exact and can rebuild totals.
+ */
+async function bumpPluginStat(env: Env, id: string, field: keyof PluginStatsRecord, delta: number): Promise<PluginStatsRecord> {
+  const all = await readPluginStats(env);
+  const current = all[id] ?? { downloads: 0, likes: 0 };
+  const next = { ...current, [field]: Math.max(0, (current[field] ?? 0) + delta) };
+  all[id] = next;
+  await env.AVATARS_KV.put(PLUGIN_STATS_KEY, JSON.stringify(all));
+  return next;
+}
+
+function likesKey(userId: string): string {
+  return `plugin-likes:${userId}`;
+}
+
+async function readUserLikes(env: Env, userId: string): Promise<string[]> {
+  const raw = await env.AVATARS_KV.get<string[]>(likesKey(userId), 'json');
+  return Array.isArray(raw) ? raw.filter((id) => typeof id === 'string' && PLUGIN_ID_RE.test(id)) : [];
+}
+
+async function handleCommunityRoute(request: Request, env: Env, path: string): Promise<Response | null> {
+  // Public totals for the whole directory: GET /v1/plugins/stats
+  if (request.method === 'GET' && path === '/v1/plugins/stats') {
+    return jsonResponse({ stats: await readPluginStats(env) }, 200, { 'Cache-Control': 'public, max-age=60' });
+  }
+
+  // Anonymous download count: POST /v1/plugins/:id/install { installId }
+  const installMatch = /^\/v1\/plugins\/([^/]+)\/install$/.exec(path);
+  if (request.method === 'POST' && installMatch) {
+    const id = decodeURIComponent(installMatch[1]).toLowerCase();
+    if (!PLUGIN_ID_RE.test(id)) return jsonResponse({ error: 'Invalid plugin id.' }, 400);
+    const rl = checkRateLimit(`install-ip:${getClientIp(request)}`, 30, 60_000);
+    if (!rl.allowed) return rateLimitedResponse(rl.retryAfterSec, 'Too many requests.');
+    let installId = '';
+    try {
+      const body = (await request.json()) as { installId?: unknown };
+      installId = typeof body.installId === 'string' ? body.installId : '';
+    } catch {
+      installId = '';
+    }
+    if (!INSTALL_ID_RE.test(installId)) return jsonResponse({ error: 'Invalid install id.' }, 400);
+    const ids = await getRegistryPluginIds(env);
+    if (!ids) return jsonResponse({ error: 'Plugin directory unavailable. Try again later.' }, 503);
+    if (!ids.has(id)) return jsonResponse({ error: 'Not a directory plugin.' }, 404);
+    // Only a hash of the random install id is kept, and only to count each device once.
+    const deviceKey = `plugin-dl:${id}:${await sha256Hex(new TextEncoder().encode(installId))}`;
+    if (await env.AVATARS_KV.get(deviceKey)) return jsonResponse({ ok: true, counted: false });
+    await env.AVATARS_KV.put(deviceKey, '1');
+    const stats = await bumpPluginStat(env, id, 'downloads', 1);
+    return jsonResponse({ ok: true, counted: true, stats });
+  }
+
+  // The caller's likes: GET /v1/plugins/likes/me
+  if (request.method === 'GET' && path === '/v1/plugins/likes/me') {
+    const caller = await resolveCaller(request, env);
+    if (!caller) return jsonResponse({ error: 'Valid Lichess OAuth Bearer token required.' }, 401);
+    return jsonResponse({ liked: await readUserLikes(env, caller.id) });
+  }
+
+  // Like / unlike: PUT or DELETE /v1/plugins/:id/like
+  const likeMatch = /^\/v1\/plugins\/([^/]+)\/like$/.exec(path);
+  if ((request.method === 'PUT' || request.method === 'DELETE') && likeMatch) {
+    const id = decodeURIComponent(likeMatch[1]).toLowerCase();
+    if (!PLUGIN_ID_RE.test(id)) return jsonResponse({ error: 'Invalid plugin id.' }, 400);
+    const caller = await resolveCaller(request, env);
+    if (!caller) return jsonResponse({ error: 'Valid Lichess OAuth Bearer token required.' }, 401);
+    const rl = checkRateLimit(`like:${caller.id}`, 30, 60_000);
+    if (!rl.allowed) return rateLimitedResponse(rl.retryAfterSec, 'Too many likes. Slow down a little.');
+    if (caller.role !== 'owner' && (await env.AVATARS_KV.get(banKey(caller.id)))) {
+      return jsonResponse({ error: 'This account is banned from community features.' }, 403);
+    }
+    const liked = await readUserLikes(env, caller.id);
+    const has = liked.includes(id);
+    if (request.method === 'PUT') {
+      if (has) return jsonResponse({ ok: true, liked: true, changed: false });
+      const ids = await getRegistryPluginIds(env);
+      if (!ids) return jsonResponse({ error: 'Plugin directory unavailable. Try again later.' }, 503);
+      if (!ids.has(id)) return jsonResponse({ error: 'Not a directory plugin.' }, 404);
+      if (liked.length >= MAX_LIKES_PER_USER) return jsonResponse({ error: 'Like limit reached.' }, 400);
+      await env.AVATARS_KV.put(likesKey(caller.id), JSON.stringify([...liked, id]));
+      const stats = await bumpPluginStat(env, id, 'likes', 1);
+      return jsonResponse({ ok: true, liked: true, changed: true, stats });
+    }
+    if (!has) return jsonResponse({ ok: true, liked: false, changed: false });
+    await env.AVATARS_KV.put(likesKey(caller.id), JSON.stringify(liked.filter((x) => x !== id)));
+    const stats = await bumpPluginStat(env, id, 'likes', -1);
+    return jsonResponse({ ok: true, liked: false, changed: true, stats });
+  }
+
+  return null;
 }
 
 export default {

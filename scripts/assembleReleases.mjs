@@ -84,8 +84,10 @@ cp -f "\${SRC_APPIMAGE}" "\${TARGET_APPIMAGE}"
 chmod +x "\${TARGET_APPIMAGE}"
 
 # Detect whether FUSE2 is available; fall back cleanly to --appimage-extract-and-run if not
+EXEC_ARGS=("\${TARGET_APPIMAGE}")
 EXEC_CMD="\\"\${TARGET_APPIMAGE}\\""
 if ! ldconfig -p 2>/dev/null | grep -q 'libfuse\\.so\\.2' && [[ ! -e /usr/lib/libfuse.so.2 && ! -e /lib/x86_64-linux-gnu/libfuse.so.2 ]]; then
+  EXEC_ARGS+=("--appimage-extract-and-run")
   EXEC_CMD="\\"\${TARGET_APPIMAGE}\\" --appimage-extract-and-run"
 fi
 
@@ -112,13 +114,16 @@ Terminal=false
 Type=Application
 Categories=Game;BoardGame;
 StartupWMClass=Outpost
+MimeType=x-scheme-handler/outpost;
 EOF
 
 chmod +x "\${DESKTOP_FILE}"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "\${APPS_DIR}" >/dev/null 2>&1 || true
+# Let Pawnshop's one-click install links (outpost://install/...) open Outpost.
+command -v xdg-mime >/dev/null 2>&1 && xdg-mime default outpost.desktop x-scheme-handler/outpost >/dev/null 2>&1 || true
 
 echo "Outpost installed! Launching now..."
-nohup bash -c "\${EXEC_CMD}" >/dev/null 2>&1 &
+nohup "\${EXEC_ARGS[@]}" >/dev/null 2>&1 &
 disown || true
 `;
 fs.writeFileSync(linuxInstallerPath, linuxInstaller, { mode: 0o755 });

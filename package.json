@@ -25,6 +25,7 @@
     "package:releases": "npm --workspace @lichessreview/desktop run package:all && node apps/pc-extension/scripts/packageRelease.mjs && npm run package:android && node scripts/assembleReleases.mjs",
     "build": "npm run build:core && npm run build:sdk && npm run build:daemon && npm run build:ext",
     "check:versions": "node scripts/checkReleaseReadiness.mjs",
+    "outpost": "node scripts/outpost-dev.mjs",
     "bump:version": "node scripts/bumpVersion.mjs",
     "test": "npm run test:core && npm run test:moderation",
     "test:moderation": "npm run build:core && node --test moderation/test/"

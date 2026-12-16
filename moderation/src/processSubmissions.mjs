@@ -16,6 +16,7 @@ import { createGitHub } from './github.mjs';
 import { createRegistryStore, compareSemver } from './registry.mjs';
 import { pathToFileURL } from 'node:url';
 import { getManifestValidator, loadConfig, makeCaseId, reviewPluginDir, REPO_ROOT, loadPluginFiles } from './reviewPlugin.mjs';
+import { BINARY_EXTENSIONS, extOf, isTextPath } from './staticAnalysis.mjs';
 import {
   approvalComment,
   deferredGiveUpComment,
@@ -79,7 +80,7 @@ export function parseSubmission(issue) {
 
   if (!/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/.test(pluginId)) problems.push('"Plugin ID" must be 3–50 lowercase letters, numbers or hyphens.');
   const m = repository.match(/^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/);
-  if (!m) problems.push('"Repository URL" must be a public GitHub repository like https://github.com/you/your-plugin.');
+  if (!m || m[2] === '.' || m[2] === '..') problems.push('"Repository URL" must be a public GitHub repository like https://github.com/you/your-plugin.');
   if (pluginPath && (!/^[A-Za-z0-9._/-]+$/.test(pluginPath) || pluginPath.split('/').some((s) => s === '..' || s === '.' || s === ''))) {
     problems.push('"Plugin folder in repository" must be a plain relative folder path.');
   }
@@ -109,19 +110,24 @@ async function fetchSubmission(gh, sub, config, caseId) {
     if (e.mode === '120000') problems.push(`"${rel}" is a symbolic link, which is not allowed.`);
     if (e.type === 'commit') problems.push(`"${rel}" is a git submodule, which is not allowed.`);
     if (e.size > config.limits.maxFileBytes) problems.push(`"${rel}" is larger than ${Math.round(config.limits.maxFileBytes / 1024)} KB.`);
-    if (!/^[A-Za-z0-9._/ -]+$/.test(rel)) problems.push(`"${rel}" has an unsupported file name.`);
+    if (!/^[A-Za-z0-9._/-]+$/.test(rel)) problems.push(`"${rel}" has an unsupported file name.`);
   }
   if (problems.length) return { problems };
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `lcm-${caseId}-`));
-  for (const e of visible) {
-    const rel = e.path.slice(prefix.length);
-    const target = path.join(dir, rel);
-    if (!target.startsWith(dir + path.sep)) throw new Error(`Unsafe path ${rel}`);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, await gh.downloadRaw(sub.owner, sub.name, sha, e.path, config.limits.maxFileBytes));
+  try {
+    for (const e of visible) {
+      const rel = e.path.slice(prefix.length);
+      const target = path.join(dir, rel);
+      if (!target.startsWith(dir + path.sep)) throw new Error(`Unsafe path ${rel}`);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, await gh.downloadRaw(sub.owner, sub.name, sha, e.path, config.limits.maxFileBytes));
+    }
+    return { problems: [], dir, sha };
+  } catch (err) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    throw err;
   }
-  return { problems: [], dir, sha };
 }
 
 function issueUrl(gh, number) {
@@ -147,8 +153,13 @@ export async function runReviewPhase({ env = process.env, log = console.log } = 
     // 1. Maintainer actions first (cheap, no AI).
     for (const issue of await gh.listOpenIssues(LABELS.submission)) {
       const labels = issue.labels.map((l) => l.name);
-      if (labels.includes(LABELS.forceApprove)) await handleForceApprove({ gh, store, config, issue, outbox, log });
-      else if (labels.includes(LABELS.takedown)) await handleManualTakedown({ gh, store, config, issue, outbox, log });
+      try {
+        if (labels.includes(LABELS.forceApprove)) await handleForceApprove({ gh, store, config, issue, outbox, log });
+        else if (labels.includes(LABELS.takedown)) await handleManualTakedown({ gh, store, config, issue, outbox, log });
+      } catch (err) {
+        if (err instanceof FatalModelError) throw err;
+        log(`[moderation] Error handling maintainer action on #${issue.number}: ${err?.message || err}`);
+      }
     }
 
     // 2. New submissions and maintainer-requested rechecks.
@@ -161,14 +172,33 @@ export async function runReviewPhase({ env = process.env, log = console.log } = 
       if (!recheck && labels.some((l) => DECIDED.includes(l))) continue;
       if (recheck && !(await gh.hasWriteAccess(await gh.whoAddedLabel(issue.number, LABELS.recheck)))) continue;
       processed++;
-      await handleSubmission({ gh, store, config, issue, outbox, getClient, log, recheck });
+      try {
+        await handleSubmission({ gh, store, config, issue, outbox, getClient, log, recheck });
+      } catch (err) {
+        if (err instanceof FatalModelError) throw err;
+        log(`[moderation] Error handling submission #${issue.number}: ${err?.message || err}`);
+      }
     }
 
-    // 3. User reports about published plugins.
+    // 3. User reports about published plugins (bounded + deduplicated per run).
+    let reportsProcessed = 0;
+    const maxReportsPerRun = config.review.maxReportsPerRun ?? config.review.maxSubmissionsPerRun ?? 10;
+    const reportedPluginsThisRun = new Set();
     for (const issue of await gh.listOpenIssues(LABELS.report)) {
+      if (reportsProcessed >= maxReportsPerRun) break;
       const labels = issue.labels.map((l) => l.name);
       if (labels.some((l) => DECIDED.includes(l))) continue;
-      await handleReport({ gh, store, config, issue, outbox, getClient, log });
+      const parsedReport = parseReport(issue.body);
+      const reportKey = parsedReport.pluginId?.toLowerCase();
+      if (reportKey && reportedPluginsThisRun.has(reportKey)) continue;
+      if (reportKey) reportedPluginsThisRun.add(reportKey);
+      reportsProcessed++;
+      try {
+        await handleReport({ gh, store, config, issue, outbox, getClient, log });
+      } catch (err) {
+        if (err instanceof FatalModelError) throw err;
+        log(`[moderation] Error handling report #${issue.number}: ${err?.message || err}`);
+      }
     }
 
     // 4. Re-audit published plugins when the rules version changes.
@@ -285,10 +315,51 @@ async function handleForceApprove({ gh, store, config, issue, outbox, log }) {
   }
   try {
     const files = loadPluginFiles(fetched.dir, config.limits).filter((f) => !f.isSymlink);
+    const disallowed = files.find((f) => !isTextPath(f.path) && !BINARY_EXTENSIONS.has(extOf(f.path)));
+    if (disallowed) {
+      outbox.actions.push({
+        issue: issue.number,
+        removeLabels: [LABELS.forceApprove],
+        comment: `Could not force-approve: disallowed file type "${disallowed.path}".`,
+      });
+      return;
+    }
     const manifest = JSON.parse(fs.readFileSync(path.join(fetched.dir, 'manifest.json'), 'utf-8'));
     // Same manifest normalisation the clients use.
     const validated = (await getManifestValidator())(manifest);
-    if (!validated.valid) throw new Error(`manifest invalid: ${validated.errors.join('; ')}`);
+    if (!validated.valid || !validated.manifest) {
+      outbox.actions.push({
+        issue: issue.number,
+        removeLabels: [LABELS.forceApprove],
+        comment: `Could not force-approve: invalid manifest (${(validated.errors || []).join('; ')}).`,
+      });
+      return;
+    }
+    if (validated.manifest.id === 'game-review') {
+      outbox.actions.push({
+        issue: issue.number,
+        removeLabels: [LABELS.forceApprove],
+        comment: 'Could not force-approve: "game-review" is a reserved built-in plugin ID.',
+      });
+      return;
+    }
+    if (record.pluginId && validated.manifest.id !== record.pluginId) {
+      outbox.actions.push({
+        issue: issue.number,
+        removeLabels: [LABELS.forceApprove],
+        comment: `Could not force-approve: manifest ID "${validated.manifest.id}" does not match logged plugin ID "${record.pluginId}".`,
+      });
+      return;
+    }
+    const existing = store.findEntry(validated.manifest.id);
+    if (existing && existing.submittedBy && existing.submittedBy !== issue.user.login) {
+      outbox.actions.push({
+        issue: issue.number,
+        removeLabels: [LABELS.forceApprove],
+        comment: `Could not force-approve: plugin "${validated.manifest.id}" is already owned by @${existing.submittedBy}.`,
+      });
+      return;
+    }
     const result = {
       caseId,
       decision: 'approve',

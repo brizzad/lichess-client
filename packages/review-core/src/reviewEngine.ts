@@ -47,8 +47,16 @@ interface ParsedPly {
 }
 
 export function parseGamePlies(game: LichessGame): { fens: string[]; plies: ParsedPly[] } {
-  const chess =
-    game.initialFen && game.initialFen !== 'startpos' ? new Chess(game.initialFen) : new Chess();
+  let chess: Chess;
+  if (game.initialFen && game.initialFen !== 'startpos') {
+    try {
+      chess = new Chess(game.initialFen);
+    } catch {
+      chess = new Chess();
+    }
+  } else {
+    chess = new Chess();
+  }
   const fens: string[] = [chess.fen()];
   const plies: ParsedPly[] = [];
 
@@ -60,7 +68,12 @@ export function parseGamePlies(game: LichessGame): { fens: string[]; plies: Pars
   for (let i = 0; i < tokens.length; i++) {
     const fenBefore = chess.fen();
     const moveNumber = chess.moveNumber();
-    const m = chess.move(tokens[i]);
+    let m: ReturnType<Chess['move']> | null = null;
+    try {
+      m = chess.move(tokens[i]);
+    } catch {
+      break;
+    }
     if (!m) break;
     const fenAfter = chess.fen();
     fens.push(fenAfter);
@@ -97,7 +110,12 @@ function moverEvalPawns(line: { scoreCp?: number; mate?: number } | undefined, c
 }
 
 function buildTerminalEval(fen: string): PositionEval | null {
-  const chess = new Chess(fen);
+  let chess: Chess;
+  try {
+    chess = new Chess(fen);
+  } catch {
+    return null;
+  }
   if (chess.isCheckmate()) {
     const winnerMate = chess.turn() === 'w' ? -1 : 1;
     return {

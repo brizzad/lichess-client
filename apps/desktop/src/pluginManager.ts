@@ -4,6 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   BUILTIN_GAME_REVIEW_MANIFEST,
+  BUILTIN_SPOTIFY_MANIFEST,
+  PLUGIN_FILE_LIMITS,
+  isReservedPluginId,
+  SPOTIFY_PLUGIN_ID,
   DEFAULT_AVATAR_SERVICE_URL,
   GAME_REVIEW_PLUGIN_ID,
   PLUGIN_REGISTRY_URL,
@@ -66,8 +70,8 @@ export interface ActiveLichessInjection {
 }
 
 const REVOCATIONS_CACHE_FILE = 'plugin-revocations.json';
-const MAX_PLUGIN_FILE_BYTES = 512 * 1024;
-const MAX_PLUGIN_FILES = 24;
+const MAX_PLUGIN_FILE_BYTES = PLUGIN_FILE_LIMITS.maxFileBytes;
+const MAX_PLUGIN_FILES = PLUGIN_FILE_LIMITS.maxFiles;
 
 export class PluginManager {
   private readonly statePath: string;
@@ -108,7 +112,7 @@ export class PluginManager {
               Boolean(r) &&
               typeof r.id === 'string' &&
               isValidPluginId(r.id) &&
-              r.id !== GAME_REVIEW_PLUGIN_ID
+              !isReservedPluginId(r.id)
           )
         : [];
       const revokedMap =
@@ -145,11 +149,24 @@ export class PluginManager {
     }
   }
 
+  /** Folder holding every installed plugin, one sub-folder per plugin id. */
+  getPluginsRootDir(): string {
+    return this.pluginsRootDir;
+  }
+
   listPlugins(): InstalledPlugin[] {
     const plugins: InstalledPlugin[] = [
       {
         manifest: BUILTIN_GAME_REVIEW_MANIFEST,
         enabled: this.state.enabledMap[GAME_REVIEW_PLUGIN_ID] !== false,
+        builtin: true,
+        installedAt: 'builtin',
+        source: 'builtin',
+      },
+      {
+        manifest: BUILTIN_SPOTIFY_MANIFEST,
+        // Off until switched on: it needs the player's own Spotify setup.
+        enabled: this.state.enabledMap[SPOTIFY_PLUGIN_ID] === true,
         builtin: true,
         installedAt: 'builtin',
         source: 'builtin',
@@ -179,6 +196,7 @@ export class PluginManager {
     if (id === GAME_REVIEW_PLUGIN_ID) {
       return this.state.enabledMap[GAME_REVIEW_PLUGIN_ID] !== false;
     }
+    if (id === SPOTIFY_PLUGIN_ID) return this.state.enabledMap[SPOTIFY_PLUGIN_ID] === true;
     if (this.state.revokedMap?.[id]) return false;
     if (!this.state.installed.some((r) => r.id === id)) return false;
     return this.state.enabledMap[id] !== false;
@@ -204,7 +222,7 @@ export class PluginManager {
   }
 
   getPluginDir(id: string): string | null {
-    if (!isValidPluginId(id) || id === GAME_REVIEW_PLUGIN_ID) return null;
+    if (!isValidPluginId(id) || isReservedPluginId(id)) return null;
     const dir = path.join(this.pluginsRootDir, id);
     if (!fs.existsSync(dir)) return null;
     return dir;
@@ -336,7 +354,19 @@ export class PluginManager {
     return newlyRevoked;
   }
 
-  private copyDirSafely(srcDir: string, destDir: string, countRef = { count: 0 }): void {
+  private copyDirSafely(
+    srcDir: string,
+    destDir: string,
+    countRef = { count: 0, dirs: 0 },
+    depth = 0
+  ): void {
+    if (depth > 16) {
+      throw new Error('Plugin directory nesting exceeds maximum allowed depth.');
+    }
+    countRef.dirs += 1;
+    if (countRef.dirs > MAX_PLUGIN_FILES) {
+      throw new Error(`Plugin exceeds maximum allowed directory count (${MAX_PLUGIN_FILES}).`);
+    }
     fs.mkdirSync(destDir, { recursive: true });
     const entries = fs.readdirSync(srcDir, { withFileTypes: true });
     for (const entry of entries) {
@@ -349,7 +379,7 @@ export class PluginManager {
       const destPath = path.join(destDir, entry.name);
 
       if (entry.isDirectory()) {
-        this.copyDirSafely(srcPath, destPath, countRef);
+        this.copyDirSafely(srcPath, destPath, countRef, depth + 1);
       } else if (entry.isFile()) {
         countRef.count += 1;
         if (countRef.count > MAX_PLUGIN_FILES) {
@@ -357,7 +387,7 @@ export class PluginManager {
         }
         const stat = fs.statSync(srcPath);
         if (stat.size > MAX_PLUGIN_FILE_BYTES) {
-          throw new Error(`File "${entry.name}" exceeds 512 KB plugin asset limit.`);
+          throw new Error(`File "${entry.name}" is larger than the ${MAX_PLUGIN_FILE_BYTES / (1024 * 1024)} MB plugin file limit.`);
         }
         fs.copyFileSync(srcPath, destPath);
       }
@@ -387,8 +417,8 @@ export class PluginManager {
     }
 
     const manifest = validation.manifest;
-    if (manifest.id === GAME_REVIEW_PLUGIN_ID) {
-      throw new Error(`Plugin ID "${GAME_REVIEW_PLUGIN_ID}" is reserved for the built-in Game Review plugin.`);
+    if (isReservedPluginId(manifest.id)) {
+      throw new Error(`Plugin ID "${manifest.id}" is reserved for a built-in plugin.`);
     }
 
     const destDir = path.join(this.pluginsRootDir, manifest.id);
@@ -479,8 +509,8 @@ export class PluginManager {
       throw new Error(`Invalid registry plugin manifest: ${validation.errors.join('; ')}`);
     }
     const manifest = validation.manifest;
-    if (manifest.id === GAME_REVIEW_PLUGIN_ID) {
-      throw new Error('Game Review is already installed as a built-in plugin.');
+    if (isReservedPluginId(manifest.id)) {
+      throw new Error(`"${manifest.id}" is already installed as a built-in plugin.`);
     }
 
     // 1. Prefer bundled local catalog example when available
@@ -528,8 +558,7 @@ export class PluginManager {
     }
 
     const base = entry.rawBaseUrl.endsWith('/') ? entry.rawBaseUrl : `${entry.rawBaseUrl}/`;
-    const tmpDir = path.join(this.pluginsRootDir, `.tmp-${manifest.id}-${Date.now()}`);
-    fs.mkdirSync(tmpDir, { recursive: true });
+    const tmpDir = fs.mkdtempSync(path.join(this.pluginsRootDir, `.tmp-${manifest.id}-`));
 
     try {
       for (const rel of files) {
@@ -540,13 +569,37 @@ export class PluginManager {
         if (!isTrustedRegistryRawUrl(fileUrl)) {
           throw new Error(`Unsafe plugin download URL: ${fileUrl}`);
         }
-        const resp = await fetch(fileUrl, { signal: AbortSignal.timeout(12_000) });
+        const resp = await fetch(fileUrl, { redirect: 'error', signal: AbortSignal.timeout(12_000) });
         if (!resp.ok) {
           throw new Error(`Failed to download ${rel} (HTTP ${resp.status}).`);
         }
-        const buf = Buffer.from(await resp.arrayBuffer());
-        if (buf.byteLength > MAX_PLUGIN_FILE_BYTES) {
+        const contentLen = Number(resp.headers.get('content-length') || 0);
+        if (Number.isFinite(contentLen) && contentLen > MAX_PLUGIN_FILE_BYTES) {
           throw new Error(`File "${rel}" exceeds 512 KB plugin asset limit.`);
+        }
+        let buf: Buffer;
+        if (resp.body) {
+          const reader = resp.body.getReader();
+          const chunks: Uint8Array[] = [];
+          let total = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+              total += value.byteLength;
+              if (total > MAX_PLUGIN_FILE_BYTES) {
+                try { await reader.cancel(); } catch { /* ignore */ }
+                throw new Error(`File "${rel}" exceeds 512 KB plugin asset limit.`);
+              }
+              chunks.push(value);
+            }
+          }
+          buf = Buffer.concat(chunks.map((c) => Buffer.from(c)));
+        } else {
+          buf = Buffer.from(await resp.arrayBuffer());
+          if (buf.byteLength > MAX_PLUGIN_FILE_BYTES) {
+            throw new Error(`File "${rel}" exceeds 512 KB plugin asset limit.`);
+          }
         }
         const actualHash = crypto.createHash('sha256').update(buf).digest('hex');
         if (actualHash !== pinned[rel].toLowerCase()) {
@@ -600,8 +653,8 @@ export class PluginManager {
       throw new Error(`Invalid plugin metadata:\n- ${validation.errors.join('\n- ')}`);
     }
     const manifest = validation.manifest;
-    if (manifest.id === GAME_REVIEW_PLUGIN_ID) {
-      throw new Error(`Plugin ID "${GAME_REVIEW_PLUGIN_ID}" is reserved.`);
+    if (isReservedPluginId(manifest.id)) {
+      throw new Error(`Plugin ID "${manifest.id}" is reserved.`);
     }
 
     const tmpDir = path.join(this.pluginsRootDir, `.scaffold-${manifest.id}-${Date.now()}`);
@@ -667,6 +720,30 @@ console.log('[Outpost Plugin] Loaded ${manifest.id}');
         fs.writeFileSync(jsTarget, scriptContent, 'utf-8');
       }
 
+      if (manifest.entry?.background) {
+        const bgTarget = path.join(tmpDir, manifest.entry.background);
+        fs.mkdirSync(path.dirname(bgTarget), { recursive: true });
+        fs.writeFileSync(
+          bgTarget,
+          `// ${safeCommentName} (${manifest.id}): background script.
+// Runs in a hidden page for as long as Outpost is open (desktop app), even when you are not on Lichess.
+// Plugins page -> Inspect background opens its developer tools. console.log also prints in the terminal.
+// Docs: https://github.com/brizzad/lichess-client/blob/main/plugins/PLUGIN_SDK.md#full-plugins
+
+// Messages from this plugin's Lichess script or its page:
+Outpost.messages.on((message, from) => {
+  console.log('message from', from, message);
+});
+
+// Data shared by every part of the plugin:
+Outpost.data.onChange((key, value) => {
+  console.log('data changed', key, value);
+});
+`,
+          'utf-8'
+        );
+      }
+
       if (manifest.entry?.page) {
         const htmlTarget = path.join(tmpDir, manifest.entry.page);
         fs.mkdirSync(path.dirname(htmlTarget), { recursive: true });
@@ -710,8 +787,8 @@ console.log('[Outpost Plugin] Loaded ${manifest.id}');
   }
 
   uninstallPlugin(id: string): void {
-    if (id === GAME_REVIEW_PLUGIN_ID) {
-      throw new Error('Game Review is a built-in plugin. You can toggle it off instead of uninstalling it.');
+    if (isReservedPluginId(id)) {
+      throw new Error('Built-in plugins can be turned off, not uninstalled.');
     }
     if (!isValidPluginId(id)) {
       throw new Error('Invalid plugin ID.');
@@ -749,8 +826,8 @@ console.log('[Outpost Plugin] Loaded ${manifest.id}');
     if (totalFileCount > MAX_PLUGIN_FILES) {
       throw new Error(`Plugin archive contains too many files (max ${MAX_PLUGIN_FILES} including manifest.json).`);
     }
-    if (manifest.id === GAME_REVIEW_PLUGIN_ID) {
-      throw new Error(`Plugin ID "${GAME_REVIEW_PLUGIN_ID}" is reserved for the built-in Game Review plugin.`);
+    if (isReservedPluginId(manifest.id)) {
+      throw new Error(`Plugin ID "${manifest.id}" is reserved for a built-in plugin.`);
     }
 
     if (integrity) {
@@ -841,7 +918,14 @@ console.log('[Outpost Plugin] Loaded ${manifest.id}');
       if (entry.script) {
         const jsFile = this.resolvePluginAssetFile(plugin.manifest.id, entry.script);
         if (jsFile) {
-          script = fs.readFileSync(jsFile, 'utf-8');
+          // Libraries run first, in the same scope, so the script can use what they define.
+          const parts: string[] = [];
+          for (const lib of entry.libraries ?? []) {
+            const libFile = this.resolvePluginAssetFile(plugin.manifest.id, lib);
+            if (libFile) parts.push(`// ${lib}\n${fs.readFileSync(libFile, 'utf-8')}`);
+          }
+          parts.push(fs.readFileSync(jsFile, 'utf-8'));
+          script = parts.join('\n;\n');
         }
       }
       if (css || script) {

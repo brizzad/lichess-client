@@ -731,7 +731,7 @@ export const StaffModerationPanel: React.FC<{
                     )}
                     {profile.permissions.viewUserReports && (
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {(r.category === 'pfp' || r.category === 'badge') && (
+                        {(r.category === 'pfp' || r.category === 'badge' || r.category === 'voice') && (
                           <>
                             <button
                               type="button"

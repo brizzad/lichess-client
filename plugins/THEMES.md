@@ -63,6 +63,7 @@ my-theme.zip
         └── wK.svg ... bP.svg  # Any subset of the 12 pieces (.svg, .png, .webp, .jpg, .gif)
 ```
 
+- **Command-line tools** (from a clone of the Outpost repo): `npm run outpost -- new-theme my-theme` starts a pack folder, `npm run outpost -- check-theme my-theme` imports it exactly like Theme Manager and lists problems, and `npm run outpost -- pack-theme my-theme` zips it for import.
 - **Piece keys:** `wK`, `wQ`, `wR`, `wB`, `wN`, `wP` (White) and `bK`, `bQ`, `bR`, `bB`, `bN`, `bP` (Black).
 - **Mix and match:** Unzip any pack, delete any file you don't want (for example, delete `assets/palette.json` to keep only its board & pieces), re-zip the folder, and import it via **Theme Manager → + Import `.zip` Pack**. Single top-level wrapper folders inside the `.zip` are handled automatically.
 

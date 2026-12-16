@@ -20,7 +20,8 @@ export function lineToWhiteWinPct(line: EngineLine | undefined): number {
     if (line.mate < 0) return 0;
     return 50;
   }
-  const cp = Math.max(-1000, Math.min(1000, line.scoreCp ?? 0));
+  const rawCp = typeof line.scoreCp === 'number' && Number.isFinite(line.scoreCp) ? line.scoreCp : 0;
+  const cp = Math.max(-1000, Math.min(1000, rawCp));
   const raw = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
   return Math.max(0, Math.min(100, raw));
 }

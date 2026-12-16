@@ -1,18 +1,30 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import {
   GAME_REVIEW_PLUGIN_ID,
+  SPOTIFY_PLUGIN_ID,
   buildEasyPluginApiRuntimeScript,
   buildLichessAvatarInjectorScript,
   buildPluginInjectionScript,
+  buildPluginPageRuntimeScript,
+  DEFAULT_AVATAR_SERVICE_URL,
+  isSafeAvatarServiceUrl,
   isSafeHttpsUrl,
+  isValidPluginId,
+  OUTPOST_PROTOCOL,
+  PLUGIN_SCRIPT_PARAMS,
+  parseInstallLink,
   type AvatarSettings,
   type PluginSubmissionInput,
 } from '@lichessreview/review-core';
 import { LccAuthManager } from './lccAuth';
 import { PluginManager } from './pluginManager';
 import { checkForUpdatesManual, initAutoUpdater } from './updater';
+import { VoiceController } from './voiceController';
+import { SpotifyController } from './spotifyController';
+import { PLUGIN_SDK_PATH, PluginHostService, buildBackgroundPageHtml, injectPluginSdkTag } from './pluginHostService';
 
 const APP_NAME = 'Outpost';
 const REVIEW_SCHEME = 'lichessclient';
@@ -51,12 +63,47 @@ const MIME_TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.json': 'application/json; charset=utf-8',
   '.ico': 'image/x-icon',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.wav': 'audio/wav',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
 };
+
+/**
+ * Plugin pages and background pages are the plugin's own app: they may use WebAssembly, eval,
+ * workers, web fonts, images, media and embedded https frames (e.g. a stream player). Requests to
+ * servers go through Outpost.net, which enforces the manifest's "hosts".
+ */
+const PLUGIN_PAGE_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:",
+  "style-src 'self' 'unsafe-inline' https:",
+  "img-src 'self' data: blob: https:",
+  "media-src 'self' data: blob: https:",
+  "font-src 'self' data: https:",
+  "connect-src 'self' data: blob:",
+  "worker-src 'self' blob:",
+  'frame-src https:',
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
 
 let mainWindow: BrowserWindow | null = null;
 let lastLichessUrl = LICHESS_URL;
 let pluginManager: PluginManager | null = null;
 let lccAuth: LccAuthManager | null = null;
+let voiceController: VoiceController | null = null;
+let spotifyController: SpotifyController | null = null;
+let pluginHost: PluginHostService | null = null;
 interface SavedActiveTheme {
   themeId: string;
   mode: 'dark' | 'light';
@@ -213,31 +260,69 @@ function createReviewProtocolHandler(): (request: GlobalRequest) => Response {
         if (!pluginId) {
           return new Response('Not Found', { status: 404 });
         }
+        if (relPath === PLUGIN_SDK_PATH) {
+          return new Response(buildPluginPageRuntimeScript(pluginId), {
+            status: 200,
+            headers: { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
+          });
+        }
+        if (relPath === '__outpost__/background.html') {
+          const plugin = getPluginManager()
+            .listPlugins()
+            .find((p) => p.manifest.id === pluginId && p.enabled && !p.revoked && !p.builtin);
+          if (!plugin?.manifest.entry?.background || !plugin.manifest.permissions.includes('background')) {
+            return new Response('Not Found', { status: 404 });
+          }
+          return new Response(buildBackgroundPageHtml(plugin), {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'Content-Security-Policy': PLUGIN_PAGE_CSP,
+            },
+          });
+        }
         const fullPath = getPluginManager().resolvePluginAssetFile(pluginId, relPath);
         if (!fullPath) {
           return new Response('Not Found', { status: 404 });
         }
         const ext = path.extname(fullPath).toLowerCase();
         const mime = MIME_TYPES[ext] ?? 'application/octet-stream';
-        const data = fs.readFileSync(fullPath);
+        const raw = fs.readFileSync(fullPath);
+        const data = ext === '.html' ? injectPluginSdkTag(raw.toString('utf-8'), pluginId) : raw;
         return new Response(data, {
           status: 200,
           headers: {
             'Content-Type': mime,
             'Cache-Control': 'no-cache',
             'X-Content-Type-Options': 'nosniff',
-            'Content-Security-Policy':
-              "default-src 'self' 'unsafe-inline' data:; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'",
+            'Content-Security-Policy': PLUGIN_PAGE_CSP,
           },
         });
       }
 
       // Built-in app pages via lichessclient://app/<path>
+      if (url.hostname !== REVIEW_HOST) {
+        return new Response('Not Found', { status: 404 });
+      }
       let reqPath = decodeURIComponent(url.pathname);
       if (reqPath === '/' || !reqPath) {
         reqPath = '/review.html';
       }
-      const normalized = path.normalize(reqPath).replace(/^(\.\.[/\\])+/, '');
+      if (reqPath === '/voice.html') {
+        // Blank page for the hidden voice chat window; all its code is in preload-voice.ts.
+        return new Response('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Outpost voice chat</title></head><body></body></html>', {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Frame-Options': 'DENY',
+            'Content-Security-Policy':
+              "default-src 'none'; script-src 'none'; connect-src wss: ws://127.0.0.1:* ws://localhost:*; media-src blob: mediastream:; frame-ancestors 'none'",
+          },
+        });
+      }
+      const normalized = path.posix.normalize(reqPath.replace(/\\/g, '/')).replace(/^(\.\.\/)+/, '');
       const fullPath = path.join(assetsDir, normalized);
 
       // Strict path containment check
@@ -255,10 +340,16 @@ function createReviewProtocolHandler(): (request: GlobalRequest) => Response {
       const headers: Record<string, string> = {
         'Content-Type': mime,
         'Cache-Control': ext === '.wasm' || ext === '.mp3' ? 'public, max-age=86400' : 'no-cache',
+        'X-Content-Type-Options': 'nosniff',
       };
-      if (normalized === '/plugins.html' || normalized === 'plugins.html') {
+      if (path.basename(fullPath) === 'plugins.html') {
         headers['X-Frame-Options'] = 'DENY';
-        headers['Content-Security-Policy'] = "frame-ancestors 'none'";
+        headers['Content-Security-Policy'] =
+          "default-src 'self' https: data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+      } else if (path.basename(fullPath) === 'review.html') {
+        headers['X-Frame-Options'] = 'DENY';
+        headers['Content-Security-Policy'] =
+          "default-src 'self' https: data: blob:; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
       }
 
       return new Response(data, {
@@ -290,7 +381,8 @@ function rememberLichessUrl(): void {
 
 function openPluginsManager(
   tab?: 'installed' | 'directory' | 'submit' | 'themes' | 'settings',
-  notice?: string
+  notice?: string,
+  installPluginId?: string
 ): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createMainWindow();
@@ -302,6 +394,7 @@ function openPluginsManager(
   const params = new URLSearchParams();
   if (tab) params.set('tab', tab);
   if (notice) params.set('notice', notice);
+  if (installPluginId && isValidPluginId(installPluginId)) params.set('install', installPluginId);
   const qs = params.toString();
   const targetUrl = `${REVIEW_SCHEME}://${REVIEW_HOST}/plugins.html${qs ? `?${qs}` : ''}`;
 
@@ -367,6 +460,27 @@ function backToLichess(): void {
   mainWindow.focus();
 }
 
+const validatedScripts = new Map<string, { ok: boolean; error?: string }>();
+
+/**
+ * Lichess pages forbid eval, so plugin code is embedded as code. That is only safe for source that
+ * parses ON ITS OWN as a function body: such source can't close the gate wrapper early.
+ */
+function isCompleteFunctionBody(source: string): { ok: boolean; error?: string } {
+  const cached = validatedScripts.get(source);
+  if (cached) return cached;
+  let result: { ok: boolean; error?: string };
+  try {
+    vm.compileFunction(source, [...PLUGIN_SCRIPT_PARAMS]);
+    result = { ok: true };
+  } catch (err) {
+    result = { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  if (validatedScripts.size > 200) validatedScripts.clear();
+  validatedScripts.set(source, result);
+  return result;
+}
+
 async function syncLichessPluginInjections(): Promise<void> {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const seq = navigationSeq;
@@ -408,7 +522,7 @@ async function syncLichessPluginInjections(): Promise<void> {
     }
   }
 
-  // Ensure the optional Easy Scripting API runtime (LC / LichessPlugin) is available if any script plugin is active
+  // Ensure the optional Easy Scripting API runtime (Outpost / LC / LichessPlugin) is available if any script plugin is active
   if (active.some((a) => Boolean(a.script))) {
     try {
       await mainWindow.webContents.executeJavaScript(buildEasyPluginApiRuntimeScript());
@@ -435,11 +549,17 @@ async function syncLichessPluginInjections(): Promise<void> {
     }
     if (item.script) {
       // Fair-play gate + per-plugin API (permissions enforced) — see buildPluginInjectionScript.
+      const validated = isCompleteFunctionBody(item.script);
+      if (!validated.ok) {
+        console.warn(`[plugin ${item.id}] content script has a syntax error, not running it: ${validated.error}`);
+        continue;
+      }
       const wrapped = buildPluginInjectionScript({
         id: item.id,
         script: item.script,
         permissions: item.permissions,
         allowDuringLiveGames: isLichess && item.allowDuringLiveGames,
+        sourceValidated: true,
       });
       try {
         await mainWindow.webContents.executeJavaScript(wrapped);
@@ -453,8 +573,63 @@ async function syncLichessPluginInjections(): Promise<void> {
   }
 }
 
+/**
+ * Developer convenience: when a file in a *local* plugin's folder changes (you edited it after
+ * "Open Folder"), reload the page that plugin runs on. Directory plugins are never watched, and
+ * Lichess is never reloaded while you're playing a game.
+ */
+function watchLocalPluginEdits(): void {
+  const root = getPluginManager().getPluginsRootDir();
+  const pending = new Set<string>();
+  let timer: NodeJS.Timeout | null = null;
+
+  const flush = async () => {
+    timer = null;
+    const ids = [...pending];
+    pending.clear();
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const changed = getPluginManager()
+      .listPlugins()
+      .filter((p) => p.source === 'local' && p.enabled && ids.includes(p.manifest.id));
+    if (!changed.length) return;
+    notifyPluginsChanged();
+    for (const p of changed) pluginHost?.reloadBackground(p.manifest.id);
+    const wc = mainWindow.webContents;
+    const url = wc.getURL();
+    const onPluginPage = changed.some((p) => url.startsWith(`${REVIEW_SCHEME}://${PLUGIN_HOST}/${p.manifest.id}/`));
+    const onReview = url.startsWith(`${REVIEW_SCHEME}://${REVIEW_HOST}/review.html`);
+    const affectsReview = changed.some((p) => p.manifest.permissions.includes('review-hook'));
+    const affectsLichess = changed.some((p) => p.manifest.entry?.css || p.manifest.entry?.script);
+    if (isLichessUrl(url) && affectsLichess) {
+      const playing = await wc
+        .executeJavaScript("Boolean(document.querySelector('.ricons .resign, .ricons .abort, .ricons .draw-yes'))", true)
+        .catch(() => true);
+      if (playing) return;
+      console.log(`[plugins] ${changed.map((p) => p.manifest.id).join(', ')} changed on disk, reloading Lichess`);
+      wc.reload();
+    } else if (onPluginPage || (onReview && affectsReview)) {
+      wc.reload();
+    }
+  };
+
+  try {
+    fs.watch(root, { recursive: true }, (_event, filename) => {
+      const rel = typeof filename === 'string' ? filename : filename ? String(filename) : '';
+      const id = rel.split(/[\\/]/)[0];
+      if (!id || id.startsWith('.') || !isValidPluginId(id)) return;
+      pending.add(id);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => void flush(), 400);
+    });
+  } catch (err) {
+    console.warn('[plugins] could not watch local plugin folders for edits', err);
+  }
+}
+
 function notifyPluginsChanged(): void {
   buildAppMenu();
+  spotifyController?.refresh();
+  pluginHost?.syncBackgrounds();
   const plugins = getPluginManager().listPlugins();
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('plugins:state-changed', plugins);
@@ -720,13 +895,14 @@ function createMainWindow(): void {
   });
 
   mainWindow.loadURL(LICHESS_URL);
+  pluginHost?.syncBackgrounds();
 
   const trackLichessUrl = (_event: Electron.Event, url: string) => {
     if (isLichessUrl(url)) {
       lastLichessUrl = url;
     }
   };
-  mainWindow.webContents.on('will-navigate', (event, url) => {
+  const handleNavOrRedirect = (event: Electron.Event, url: string) => {
     if (isLichessUrl(url) || url.startsWith(`${REVIEW_SCHEME}://`)) {
       return;
     }
@@ -734,7 +910,9 @@ function createMainWindow(): void {
     if (url.startsWith('https://')) {
       void shell.openExternal(url);
     }
-  });
+  };
+  mainWindow.webContents.on('will-navigate', handleNavOrRedirect);
+  mainWindow.webContents.on('will-redirect', handleNavOrRedirect);
   mainWindow.webContents.on('did-navigate', (event, url) => {
     navigationSeq++;
     trackLichessUrl(event, url);
@@ -747,6 +925,7 @@ function createMainWindow(): void {
     void syncLichessPluginInjections();
     void syncActiveThemeToMainWindow();
     void syncAvatarsToMainWindow();
+    spotifyController?.refresh();
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -760,7 +939,12 @@ function createMainWindow(): void {
     return { action: 'deny' };
   });
 
+  mainWindow.on('focus', () => spotifyController?.refresh());
   mainWindow.on('closed', () => {
+    voiceController?.onMainWindowGone();
+    spotifyController?.dispose();
+    // Background pages are hidden windows: stop them so the app can quit (or idle on macOS).
+    pluginHost?.stopAll();
     navigationSeq++;
     insertedCssKeys.clear();
     loadedScriptIds.clear();
@@ -837,6 +1021,7 @@ ipcMain.on('open-review', (event, rawGameId: unknown) => {
 
 ipcMain.on('back-to-lichess', (event) => {
   if (!isAppOrigin(event) && !isPluginOrigin(event)) return;
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
   backToLichess();
 });
 
@@ -919,7 +1104,7 @@ ipcMain.handle('plugins:import-lcc', async (event) => {
 
 ipcMain.handle('plugins:export-lcc', async (event, id: unknown) => {
   assertPluginsPageOrigin(event);
-  if (typeof id !== 'string') {
+  if (typeof id !== 'string' || !isValidPluginId(id)) {
     return { ok: false, error: 'Invalid plugin ID.' };
   }
   const account = getLccAuth().getAccount();
@@ -1055,6 +1240,7 @@ ipcMain.handle('plugins:uninstall', (event, id: unknown) => {
   }
   try {
     getPluginManager().uninstallPlugin(id);
+    pluginHost?.deleteData(id);
     notifyPluginsChanged();
     return {
       ok: true,
@@ -1067,6 +1253,27 @@ ipcMain.handle('plugins:uninstall', (event, id: unknown) => {
       plugins: getPluginManager().listPlugins(),
     };
   }
+});
+
+ipcMain.handle('avatars:batch', async (event, rawUsers: unknown) => {
+  if (!isLichessOrigin(event)) throw new Error('Forbidden');
+  const users = (Array.isArray(rawUsers) ? rawUsers : [])
+    .filter((u): u is string => typeof u === 'string' && /^[a-z0-9_-]{2,30}$/i.test(u))
+    .slice(0, 50);
+  const base = getLccAuth().getAvatarSettings().serviceUrl?.trim().replace(/\/+$/, '') || DEFAULT_AVATAR_SERVICE_URL;
+  if (users.length === 0 || !isSafeAvatarServiceUrl(base)) return { avatars: {}, badges: {} };
+  const res = await fetch(`${base}/v1/avatars/batch?users=${encodeURIComponent(users.join(','))}`, {
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const text = await res.text();
+  if (text.length > 512 * 1024) throw new Error('Response too large');
+  return JSON.parse(text);
+});
+
+ipcMain.handle('plugins:inspect-background', (event, id: unknown) => {
+  assertPluginsPageOrigin(event);
+  return typeof id === 'string' && isValidPluginId(id) ? Boolean(pluginHost?.inspectBackground(id)) : false;
 });
 
 ipcMain.handle('plugins:open-folder', async (event, id: unknown) => {
@@ -1096,6 +1303,19 @@ ipcMain.handle('plugins:open-external', async (event, rawUrl: unknown) => {
 // =========================================================================
 // Staff Roles, Moderation, and In-App Reporting IPC (plugins.html only)
 // =========================================================================
+
+ipcMain.handle('community:my-likes', async (event) => {
+  assertPluginsPageOrigin(event);
+  return getLccAuth().callStaffJson<{ liked: string[] }>('GET', '/v1/plugins/likes/me');
+});
+
+ipcMain.handle('community:set-like', async (event, id: unknown, liked: unknown) => {
+  assertPluginsPageOrigin(event);
+  if (typeof id !== 'string' || !isValidPluginId(id) || typeof liked !== 'boolean') {
+    return { ok: false, status: 400, error: 'Invalid like arguments.' };
+  }
+  return getLccAuth().callStaffJson(liked ? 'PUT' : 'DELETE', `/v1/plugins/${encodeURIComponent(id)}/like`);
+});
 
 ipcMain.handle('staff:me', async (event) => {
   assertPluginsPageOrigin(event);
@@ -1275,11 +1495,100 @@ async function checkPluginRevocations(): Promise<void> {
   }
 }
 
+/**
+ * One-click installs from Pawnshop: outpost://install/<plugin-id>. The link only opens the plugin
+ * directory with that plugin selected; the user still confirms, and only reviewed directory
+ * plugins can be installed.
+ */
+function handleOutpostLink(rawUrl: string): boolean {
+  const pluginId = parseInstallLink(rawUrl);
+  if (!pluginId) return false;
+  if (!app.isReady()) {
+    pendingInstallPluginId = pluginId;
+    return true;
+  }
+  openPluginsManager('directory', undefined, pluginId);
+  return true;
+}
+
+function findOutpostLinkInArgs(argv: string[]): string | undefined {
+  return argv.find((arg) => arg.toLowerCase().startsWith(`${OUTPOST_PROTOCOL}://`));
+}
+
+let pendingInstallPluginId: string | null = null;
+
+if (process.defaultApp && process.argv.length >= 2) {
+  // Running from source (`electron .`): register with the script path so the OS can relaunch us.
+  app.setAsDefaultProtocolClient(OUTPOST_PROTOCOL, process.execPath, [path.resolve(process.argv[1])]);
+} else {
+  app.setAsDefaultProtocolClient(OUTPOST_PROTOCOL);
+}
+
+if (!app.requestSingleInstanceLock()) {
+  // Another Outpost window is open: it receives this launch (and any link) through second-instance.
+  app.quit();
+} else {
+  app.on('second-instance', (_event, argv) => {
+    const link = findOutpostLinkInArgs(argv);
+    if (link && handleOutpostLink(link)) return;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+  const startupLink = findOutpostLinkInArgs(process.argv);
+  if (startupLink) handleOutpostLink(startupLink);
+}
+
+// macOS delivers links through open-url instead of the command line.
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  handleOutpostLink(url);
+});
+
 app.whenReady().then(() => {
   registerReviewProtocol();
   getPluginManager();
+  voiceController = new VoiceController({
+    getMainWindow: () => mainWindow,
+    callService: (method, apiPath, body) => getLccAuth().callStaffJson(method, apiPath, body),
+    getServiceUrl: () => getLccAuth().getTrustedServiceUrl(),
+    isSignedIn: () => Boolean(getLccAuth().getAccount()),
+    isLichessSender: (event) => isLichessOrigin(event),
+    isPluginsSender: (event) => isPluginsPageOrigin(event),
+    registerAppProtocol: (target) => target.protocol.handle(REVIEW_SCHEME, createReviewProtocolHandler()),
+    preloadPath: path.join(__dirname, 'preload-voice.js'),
+    pageUrl: `${REVIEW_SCHEME}://${REVIEW_HOST}/voice.html`,
+  });
+  voiceController.register();
+  spotifyController = new SpotifyController({
+    getMainWindow: () => mainWindow,
+    isEnabled: () => getPluginManager().isPluginEnabled(SPOTIFY_PLUGIN_ID),
+    isLichessSender: (event) => isLichessOrigin(event),
+    isPluginsSender: (event) => isPluginsPageOrigin(event),
+  });
+  spotifyController.register();
+  pluginHost = new PluginHostService({
+    scheme: REVIEW_SCHEME,
+    pluginHost: PLUGIN_HOST,
+    appHost: REVIEW_HOST,
+    lichessOrigin: LICHESS_URL,
+    partition: MAIN_PARTITION,
+    preloadPath: path.join(__dirname, 'preload-lichess.js'),
+    userDataDir: app.getPath('userData'),
+    getPluginManager,
+    getMainWindow: () => mainWindow,
+    mimeTypes: MIME_TYPES,
+  });
+  pluginHost.register();
+  watchLocalPluginEdits();
   buildAppMenu();
   createMainWindow();
+  if (pendingInstallPluginId) {
+    openPluginsManager('directory', undefined, pendingInstallPluginId);
+    pendingInstallPluginId = null;
+  }
+  pluginHost.syncBackgrounds();
   initAutoUpdater(() => mainWindow);
   void checkPluginRevocations();
   setInterval(() => void checkPluginRevocations(), REVOCATION_CHECK_INTERVAL_MS);

@@ -68,7 +68,8 @@ class MainActivity : AppCompatActivity() {
             "https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/registry.json"
         private const val APP_ASSETS_HOST = "appassets.androidplatform.net"
         private val PLUGIN_ID_REGEX = Regex("^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$")
-        private const val MAX_PLUGIN_TEXT = 512 * 1024
+        private const val MAX_PLUGIN_TEXT = 2 * 1024 * 1024
+        private const val AVATAR_SERVICE_URL = "https://lichess-client-avatars.brizzad.workers.dev"
         private const val TRUSTED_APK_DOWNLOAD_PREFIX =
             "https://github.com/brizzad/lichess-client/releases/download/"
         private val NON_GAME_SEGMENTS = setOf(
@@ -255,7 +256,7 @@ class MainActivity : AppCompatActivity() {
             val clean = JSONArray()
             try {
                 val arr = JSONArray(payloadJson)
-                for (i in 0 until arr.length()) {
+                for (i in 0 until minOf(arr.length(), 64)) {
                     val o = arr.optJSONObject(i) ?: continue
                     val id = o.optString("id", "")
                     if (!PLUGIN_ID_REGEX.matches(id)) continue
@@ -275,6 +276,15 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     item.put("permissions", perms)
+                    val hosts = JSONArray()
+                    val rawHosts = o.optJSONArray("hosts")
+                    if (rawHosts != null) {
+                        for (j in 0 until minOf(rawHosts.length(), 32)) {
+                            val h = rawHosts.optString(j, "")
+                            if (PluginHost.isValidHostPattern(h)) hosts.put(h.trim().lowercase())
+                        }
+                    }
+                    item.put("hosts", hosts)
                     clean.put(item)
                 }
             } catch (e: Exception) {
@@ -285,26 +295,163 @@ class MainActivity : AppCompatActivity() {
                 .putString("active_injections_json", clean.toString())
                 .apply()
             runOnUiThread {
-                applyAndroidPluginInjections(lichessWebView)
+                if (!isFinishing && !isDestroyed && ::lichessWebView.isInitialized) {
+                    applyAndroidPluginInjections(lichessWebView)
+                }
+            }
+        }
+
+        /**
+         * Shares a file made by an app page (for example a Game Review GIF) through the Android
+         * share sheet. Only images, only from app pages, and at most 25 MB.
+         */
+        @JavascriptInterface
+        fun shareFile(base64Data: String, mimeType: String, fileName: String) {
+            if (!isAppAssetsUrl(reviewPageUrl)) return
+            if (mimeType != "image/gif" && mimeType != "image/png") return
+            if (base64Data.length > 34_000_000) return
+            val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80).ifEmpty { "outpost" }
+            val bytes = try {
+                android.util.Base64.decode(base64Data, android.util.Base64.DEFAULT)
+            } catch (_: IllegalArgumentException) {
+                return
+            }
+            val dir = File(cacheDir, "shared").apply { mkdirs() }
+            dir.listFiles()?.forEach { it.delete() }
+            val file = File(dir, safeName)
+            file.writeBytes(bytes)
+            val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            runOnUiThread {
+                startActivity(Intent.createChooser(send, "Share"))
             }
         }
 
         @JavascriptInterface
         fun syncActiveThemeCss(lichessCss: String, clientGuiCss: String) {
             if (!isAppAssetsUrl(reviewPageUrl)) return
+            val safeLichessCss = lichessCss.take(MAX_PLUGIN_TEXT)
+            val safeClientCss = clientGuiCss.take(MAX_PLUGIN_TEXT)
             getSharedPreferences("lichess_client_themes", MODE_PRIVATE)
                 .edit()
-                .putString("lichess_css", lichessCss)
-                .putString("client_css", clientGuiCss)
+                .putString("lichess_css", safeLichessCss)
+                .putString("client_css", safeClientCss)
                 .apply()
             runOnUiThread {
-                applyAndroidThemeCss(lichessWebView, false)
-                applyAndroidThemeCss(reviewWebView, true)
+                if (!isFinishing && !isDestroyed) {
+                    if (::lichessWebView.isInitialized) applyAndroidThemeCss(lichessWebView, false)
+                    if (::reviewWebView.isInitialized) applyAndroidThemeCss(reviewWebView, true)
+                }
             }
         }
     }
 
     private var cachedAvatarRuntimeJs: String? = null
+
+    /** The Lichess page URL, readable from JavaScript-interface threads (WebView.url is UI-thread only). */
+    @Volatile private var lichessPageUrl: String? = null
+    private val pluginHost by lazy { PluginHost(applicationContext) }
+
+    /**
+     * Outpost.net / .data / .notify / .openUrl for plugin scripts on lichess.org. Every call is
+     * checked in PluginHost against the plugin's synced manifest (permissions, hosts).
+     */
+    inner class AndroidPluginHostBridge {
+        @JavascriptInterface
+        fun capabilities(): String = PluginHost.CAPABILITIES_JSON
+
+        @JavascriptInterface
+        fun call(reqId: String, pluginId: String, method: String, argsJson: String) {
+            if (!isLichessUrl(lichessPageUrl) || reqId.length > 64 || argsJson.length > 8 * 1024 * 1024) return
+            thread(name = "outpost-plugin-host") {
+                var ok = true
+                val json = try {
+                    val args = JSONObject(argsJson)
+                    val result = if (method == "avatars.batch") {
+                        pluginHost.avatarBatch(AVATAR_SERVICE_URL, args)
+                    } else {
+                        val plugin = findActivePlugin(pluginId)
+                            ?: throw Exception("Plugin \"$pluginId\" is not installed and enabled.")
+                        pluginHost.handle(
+                            plugin, method, args,
+                            showToast = { msg -> runOnUiThread { Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show() } },
+                            openUrl = { url ->
+                                runOnUiThread {
+                                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { }
+                                }
+                            }
+                        )
+                    }
+                    PluginHost.toJson(result)
+                } catch (e: Exception) {
+                    ok = false
+                    JSONObject.quote(e.message ?: "Request failed")
+                }
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && ::lichessWebView.isInitialized) {
+                        lichessWebView.evaluateJavascript(
+                            "window.__outpostAndroidHost && window.__outpostAndroidHost.resolve(${jsString(reqId)}, $ok, ${jsString(json)})",
+                            null
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** An enabled, non-revoked plugin with a Lichess script, from the copy Kotlin keeps. */
+    private fun findActivePlugin(pluginId: String): JSONObject? {
+        if (!PLUGIN_ID_REGEX.matches(pluginId)) return null
+        val prefs = getSharedPreferences("lichess_client_plugins", MODE_PRIVATE)
+        val items = try { JSONArray(prefs.getString("active_injections_json", "[]") ?: "[]") } catch (e: Exception) { return null }
+        val revoked = try {
+            JSONObject(prefs.getString("revoked_json", "{}") ?: "{}").optJSONArray("revoked")
+        } catch (e: Exception) {
+            null
+        }
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            if (item.optString("id") != pluginId) continue
+            if (item.optString("script", "").isEmpty() || isRevoked(item, revoked)) return null
+            return item
+        }
+        return null
+    }
+
+    // Plugin scripts are embedded as code (lichess.org forbids eval), which is only safe for source
+    // that parses ON ITS OWN as a function body: it then can't close the gate wrapper early. A blank
+    // WebView (no security policy) does the parsing; results are cached by SHA-256.
+    private var scriptValidator: WebView? = null
+    private val validScriptHashes = HashSet<String>()
+    private val invalidScriptHashes = HashSet<String>()
+    private var validationInFlight = false
+
+    private fun validatePluginScripts(scripts: List<String>, done: () -> Unit) {
+        if (validationInFlight || scripts.isEmpty()) return
+        validationInFlight = true
+        val wv = scriptValidator ?: WebView(this).also {
+            it.settings.javaScriptEnabled = true
+            it.loadUrl("about:blank")
+            scriptValidator = it
+        }
+        var remaining = scripts.size
+        for (script in scripts) {
+            val hash = sha256Hex(script)
+            val js = "(function(){try{new Function('Outpost','LC','LichessPlugin','window','document',${jsString(script)});return 'ok';}catch(e){return 'bad';}})()"
+            wv.evaluateJavascript(js) { result ->
+                if (result == "\"ok\"") validScriptHashes.add(hash) else invalidScriptHashes.add(hash)
+                remaining--
+                if (remaining == 0) {
+                    validationInFlight = false
+                    done()
+                }
+            }
+        }
+    }
 
     private fun applyAndroidAvatarInjection(webView: WebView?) {
         val wv = webView ?: return
@@ -315,14 +462,29 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
             return
         }
+        // lichess.org's security policy blocks the page from calling the avatar service, so the
+        // app looks avatars up (AndroidPluginHostBridge "avatars.batch"); the runtime provides the transport.
+        pluginRuntimeJs()?.let { wv.evaluateJavascript(it, null) }
+        wv.evaluateJavascript(
+            "window.__outpostAvatarBatch = function(users) { var h = window.__outpostGetPluginHost && window.__outpostGetPluginHost(); return h ? h.call('', 'avatars.batch', { users: users }) : Promise.reject(new Error('no host')); };",
+            null
+        )
         wv.evaluateJavascript(script, null)
+    }
+
+    private var cachedPluginRuntimeJs: String? = null
+
+    private fun pluginRuntimeJs(): String? = cachedPluginRuntimeJs ?: try {
+        assets.open("review/plugin-runtime.js").bufferedReader().use { it.readText() }.also { cachedPluginRuntimeJs = it }
+    } catch (e: Exception) {
+        null
     }
 
     private fun applyAndroidThemeCss(webView: WebView?, isClientGui: Boolean) {
         val wv = webView ?: return
         val prefs = getSharedPreferences("lichess_client_themes", MODE_PRIVATE)
         val css = prefs.getString(if (isClientGui) "client_css" else "lichess_css", "") ?: ""
-        val quoted = JSONObject.quote(css)
+        val quoted = jsString(css)
         val js = """
             (function() {
               try {
@@ -424,7 +586,7 @@ class MainActivity : AppCompatActivity() {
                 window.LichessClientSDK = LC.sdk;
                 window.OutpostSDK = LC.sdk;
                 try {
-                  new Function('LC', 'LichessPlugin', 'window', 'document', ${jsString(script)})(LC, LC, window, document);
+                  __OUTPOST_PLUGIN_BODY__
                 } catch (e) {
                   console.warn('[Outpost] plugin failed', $safeId, e);
                 } finally {
@@ -433,7 +595,11 @@ class MainActivity : AppCompatActivity() {
                 }
               });
             })();
-        """.trimIndent()
+        """.trimIndent().replace(
+            "__OUTPOST_PLUGIN_BODY__",
+            // Only called for source that passed validatePluginScripts (a complete function body).
+            "(function(Outpost, LC, LichessPlugin, window, document) {\n" + script + "\n}).call(window, LC, LC, LC, window, document);"
+        )
     }
 
     private fun applyAndroidPluginInjections(webView: WebView?) {
@@ -455,11 +621,8 @@ class MainActivity : AppCompatActivity() {
             null
         }
         // The fair-play gate runtime ships inside the APK; without it no script runs at all.
-        val runtime = try {
-            assets.open("review/plugin-runtime.js").bufferedReader().use { it.readText() }
-        } catch (e: Exception) {
-            null
-        }
+        val runtime = pluginRuntimeJs()
+        val needValidation = ArrayList<String>()
 
         val cssItems = JSONArray()
         val scripts = StringBuilder()
@@ -471,6 +634,12 @@ class MainActivity : AppCompatActivity() {
             cssItems.put(JSONObject().put("id", id).put("css", css))
             val script = item.optString("script", "")
             if (script.isEmpty() || runtime == null) continue
+            val scriptHash = sha256Hex(script)
+            if (invalidScriptHashes.contains(scriptHash)) continue
+            if (!validScriptHashes.contains(scriptHash)) {
+                needValidation.add(script)
+                continue
+            }
             val allowLive = isLiveGameAllowed(item, registry)
             val perms = JSONArray()
             val rawPerms = item.optJSONArray("permissions") ?: JSONArray()
@@ -506,6 +675,19 @@ class MainActivity : AppCompatActivity() {
                   var sid = styles[j].id.slice('lc-mobile-css-'.length);
                   if (!activeIds[sid]) styles[j].remove();
                 }
+                var loaded = window.__lichessClientPluginsLoaded;
+                if (loaded && typeof loaded === 'object') {
+                  var loadedIds = Object.keys(loaded);
+                  for (var k = 0; k < loadedIds.length; k++) {
+                    var lid = loadedIds[k];
+                    if (!activeIds[lid]) {
+                      if (typeof window.__lichessClientCleanupEasyApi === 'function') {
+                        try { window.__lichessClientCleanupEasyApi(lid); } catch (e) {}
+                      }
+                      delete loaded[lid];
+                    }
+                  }
+                }
               } catch (e) {}
             })();
         """.trimIndent()
@@ -514,58 +696,69 @@ class MainActivity : AppCompatActivity() {
             wv.evaluateJavascript(runtime, null)
             wv.evaluateJavascript(scripts.toString(), null)
         }
+        if (needValidation.isNotEmpty()) {
+            // Run again once the new scripts are checked (each script is checked once).
+            validatePluginScripts(needValidation) {
+                if (!isFinishing && !isDestroyed && ::lichessWebView.isInitialized) applyAndroidPluginInjections(lichessWebView)
+            }
+        }
     }
 
     /** Downloads the plugin directory so live-game approval is decided from a copy the page can't touch. */
     private fun refreshPluginRegistry() {
+        val appCtx = applicationContext
         thread(isDaemon = true) {
+            var conn: HttpURLConnection? = null
             try {
-                val conn = (URL(PLUGIN_REGISTRY_URL).openConnection() as HttpURLConnection).apply {
+                conn = (URL(PLUGIN_REGISTRY_URL).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 8000
                     readTimeout = 8000
                     useCaches = false
                 }
-                if (conn.responseCode != 200) {
-                    conn.disconnect()
-                    return@thread
-                }
+                if (conn.responseCode != 200) return@thread
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
-                conn.disconnect()
                 val parsed = JSONObject(body)
-                getSharedPreferences("lichess_client_plugins", MODE_PRIVATE)
+                appCtx.getSharedPreferences("lichess_client_plugins", MODE_PRIVATE)
                     .edit()
                     .putString("registry_json", parsed.toString())
                     .apply()
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // offline: keep the last saved copy (no copy = nothing runs during live games)
+            } finally {
+                conn?.disconnect()
             }
         }
     }
 
     /** Downloads the moderation takedown list so revoked plugins stop running even if the Plugins screen is never opened. */
     private fun refreshPluginRevocations() {
+        val appCtx = applicationContext
         thread(isDaemon = true) {
+            var conn: HttpURLConnection? = null
             try {
-                val conn = (URL(PLUGIN_REVOCATIONS_URL).openConnection() as HttpURLConnection).apply {
+                conn = (URL(PLUGIN_REVOCATIONS_URL).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 8000
                     readTimeout = 8000
                     useCaches = false
                 }
-                if (conn.responseCode != 200) {
-                    conn.disconnect()
-                    return@thread
-                }
+                if (conn.responseCode != 200) return@thread
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
-                conn.disconnect()
                 val parsed = JSONObject(body)
-                getSharedPreferences("lichess_client_plugins", MODE_PRIVATE)
+                appCtx.getSharedPreferences("lichess_client_plugins", MODE_PRIVATE)
                     .edit()
                     .putString("revoked_json", parsed.toString())
                     .apply()
-            } catch (e: Exception) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && ::lichessWebView.isInitialized) {
+                        applyAndroidPluginInjections(lichessWebView)
+                    }
+                }
+            } catch (_: Exception) {
                 // offline: keep the last saved list
+            } finally {
+                conn?.disconnect()
             }
         }
     }
@@ -615,10 +808,12 @@ class MainActivity : AppCompatActivity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             settings.mediaPlaybackRequiresUserGesture = false
             CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             addJavascriptInterface(LichessBridge(), "LichessReviewBridge")
+            addJavascriptInterface(AndroidPluginHostBridge(), "OutpostPluginHostAndroid")
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
@@ -642,8 +837,14 @@ class MainActivity : AppCompatActivity() {
                     return true
                 }
 
+                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    lichessPageUrl = url
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    lichessPageUrl = url
                     if (isLichessUrl(url)) {
                         view?.evaluateJavascript(INJECT_LICHESS_BUTTON_JS, null)
                         applyAndroidPluginInjections(view)
@@ -713,7 +914,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         overlayTitleView = TextView(this).apply {
-            text = "lichess.review"
+            text = "outpost.review"
             setTextColor(Color.parseColor("#e3e3e3"))
             textSize = 15.5f
             gravity = Gravity.CENTER_VERTICAL
@@ -759,6 +960,8 @@ class MainActivity : AppCompatActivity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             settings.mediaPlaybackRequiresUserGesture = false
             addJavascriptInterface(AndroidPluginsBridge(), "LichessClientPluginsAndroid")
             webChromeClient = object : WebChromeClient() {
@@ -858,6 +1061,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIncomingIntent(intent)
     }
 
@@ -869,6 +1073,14 @@ class MainActivity : AppCompatActivity() {
             else -> null
         } ?: return
 
+        // One-click install link: only opens the directory with the plugin selected. The user
+        // confirms there, and only reviewed directory plugins can be installed.
+        if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme.equals("outpost", ignoreCase = true)) {
+            val pluginId = parseInstallLinkPluginId(intent.data)
+            if (pluginId != null) openBuiltInClient(pluginId)
+            return
+        }
+
         val gameId = extractGameIdFromText(raw)
         if (gameId != null) {
             openBuiltInReview(gameId)
@@ -879,12 +1091,16 @@ class MainActivity : AppCompatActivity() {
         val match = Regex("https?://lichess\\.org/[^\\s]+").find(text)?.value ?: text.trim()
         return try {
             val uri = Uri.parse(if (match.startsWith("http")) match else "https://lichess.org/$match")
-            for (seg in uri.pathSegments) {
-                if (seg.startsWith("@")) return null
-                if (NON_GAME_SEGMENTS.contains(seg.lowercase())) continue
-                if (GAME_ID_REGEX.matches(seg)) return seg.substring(0, 8)
+            val segs = uri.pathSegments
+            if (segs.isEmpty()) return null
+            val first = segs[0]
+            if (first.startsWith("@")) return null
+            if (first.equals("game", ignoreCase = true) && segs.size >= 3 && segs[1].equals("export", ignoreCase = true)) {
+                val idSeg = segs[2]
+                return if (GAME_ID_REGEX.matches(idSeg)) idSeg.substring(0, 8) else null
             }
-            null
+            if (NON_GAME_SEGMENTS.contains(first.lowercase())) return null
+            if (GAME_ID_REGEX.matches(first)) first.substring(0, 8) else null
         } catch (_: Exception) {
             null
         }
@@ -892,15 +1108,26 @@ class MainActivity : AppCompatActivity() {
 
     private fun openBuiltInReview(gameId: String) {
         if (!Regex("^[a-zA-Z0-9]{8}$").matches(gameId)) return
-        overlayTitleView.text = "lichess.review"
+        overlayTitleView.text = "outpost.review"
         reviewContainer.visibility = View.VISIBLE
         reviewWebView.loadUrl("$REVIEW_ORIGIN?gameId=$gameId&embed=android")
     }
 
-    private fun openBuiltInClient() {
-        overlayTitleView.text = "lichess.client"
+    private fun openBuiltInClient(installPluginId: String? = null) {
+        overlayTitleView.text = "outpost"
         reviewContainer.visibility = View.VISIBLE
-        reviewWebView.loadUrl(CLIENT_ORIGIN)
+        if (installPluginId != null && PLUGIN_ID_REGEX.matches(installPluginId)) {
+            reviewWebView.loadUrl("$CLIENT_ORIGIN?section=plugins&tab=directory&install=$installPluginId")
+        } else {
+            reviewWebView.loadUrl(CLIENT_ORIGIN)
+        }
+    }
+
+    private fun parseInstallLinkPluginId(uri: Uri?): String? {
+        if (uri == null || !uri.host.equals("install", ignoreCase = true)) return null
+        val raw = uri.pathSegments.firstOrNull() ?: uri.getQueryParameter("id") ?: return null
+        val id = raw.trim().lowercase()
+        return if (PLUGIN_ID_REGEX.matches(id)) id else null
     }
 
     private fun closeBuiltInReview() {
@@ -935,27 +1162,79 @@ class MainActivity : AppCompatActivity() {
         return false
     }
 
+    private fun isTrustedApkDownloadUrl(rawUrl: String): Boolean {
+        if (rawUrl.contains("..")) return false
+        return try {
+            val normalized = java.net.URI(rawUrl).normalize()
+            normalized.scheme.equals("https", ignoreCase = true) &&
+                normalized.host.equals("github.com", ignoreCase = true) &&
+                (normalized.path ?: "").startsWith("/brizzad/lichess-client/releases/download/")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun verifyDownloadedApkMatchesApp(apkFile: File): Boolean {
+        return try {
+            val pm = applicationContext.packageManager
+            val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(apkFile.absolutePath, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(apkFile.absolutePath, android.content.pm.PackageManager.GET_SIGNATURES)
+            } ?: return false
+            if (archiveInfo.packageName != packageName) return false
+
+            val installedInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, android.content.pm.PackageManager.GET_SIGNATURES)
+            }
+
+            val archiveSigs: Array<android.content.pm.Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                archiveInfo.signingInfo?.apkContentsSigners
+            } else {
+                @Suppress("DEPRECATION")
+                archiveInfo.signatures
+            }
+            val installedSigs: Array<android.content.pm.Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                installedInfo.signingInfo?.apkContentsSigners
+            } else {
+                @Suppress("DEPRECATION")
+                installedInfo.signatures
+            }
+            if (archiveSigs.isNullOrEmpty() || installedSigs.isNullOrEmpty()) return false
+            val installedSet = installedSigs.map { it.toCharsString() }.toSet()
+            archiveSigs.any { installedSet.contains(it.toCharsString()) }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun checkForAppUpdate() {
         val currentVersion = getCurrentVersionName()
         thread(isDaemon = true) {
+            var conn: HttpURLConnection? = null
             try {
-                val conn = (URL(GITHUB_LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+                conn = (URL(GITHUB_LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 8000
                     readTimeout = 8000
                     setRequestProperty("Accept", "application/vnd.github+json")
                     setRequestProperty("User-Agent", "Outpost-Android/$currentVersion")
                 }
-                if (conn.responseCode != 200) {
-                    conn.disconnect()
-                    return@thread
-                }
+                if (conn.responseCode != 200) return@thread
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
-                conn.disconnect()
 
                 val json = JSONObject(body)
                 val tagName = json.optString("tag_name", "").trim()
-                if (tagName.isEmpty() || !isNewerSemver(tagName, currentVersion)) return@thread
+                val cleanVersion = tagName.removePrefix("v")
+                if (!Regex("^[0-9]+\\.[0-9]+\\.[0-9]+$").matches(cleanVersion) || !isNewerSemver(cleanVersion, currentVersion)) {
+                    return@thread
+                }
 
                 val assets = json.optJSONArray("assets") ?: return@thread
                 var apkUrl: String? = null
@@ -963,14 +1242,13 @@ class MainActivity : AppCompatActivity() {
                     val asset = assets.optJSONObject(i) ?: continue
                     val name = asset.optString("name", "")
                     val url = asset.optString("browser_download_url", "")
-                    if (name.endsWith(".apk", ignoreCase = true) && url.startsWith(TRUSTED_APK_DOWNLOAD_PREFIX)) {
+                    if (name.endsWith(".apk", ignoreCase = true) && isTrustedApkDownloadUrl(url)) {
                         apkUrl = url
                         break
                     }
                 }
                 if (apkUrl == null) return@thread
 
-                val cleanVersion = tagName.removePrefix("v")
                 val finalApkUrl = apkUrl
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
@@ -985,11 +1263,16 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (_: Exception) {
                 // Silent failure when offline or before first GitHub release is published
+            } finally {
+                conn?.disconnect()
             }
         }
     }
 
     private fun downloadAndInstallApk(apkUrl: String, version: String) {
+        if (!Regex("^[0-9]+\\.[0-9]+\\.[0-9]+$").matches(version) || !isTrustedApkDownloadUrl(apkUrl)) {
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
             Toast.makeText(
                 this,
@@ -1009,40 +1292,51 @@ class MainActivity : AppCompatActivity() {
             return
         }
         Toast.makeText(this, "Downloading Outpost v$version...", Toast.LENGTH_SHORT).show()
+        val appCtx = applicationContext
         thread(isDaemon = true) {
+            var conn: HttpURLConnection? = null
+            var tmpFile: File? = null
             try {
-                val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+                val updatesDir = File(appCtx.cacheDir, "updates").apply { mkdirs() }
                 // Prune older cached APKs/temp files so cacheDir doesn't grow unbounded
                 updatesDir.listFiles()?.forEach { f ->
                     if (f.name.endsWith(".apk") || f.name.endsWith(".tmp")) {
                         f.delete()
                     }
                 }
-                val tmpFile = File(updatesDir, "Outpost-$version.apk.tmp")
+                val tmp = File(updatesDir, "Outpost-$version.apk.tmp")
                 val apkFile = File(updatesDir, "Outpost-$version.apk")
-                val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                if (tmp.canonicalFile.parentFile != updatesDir.canonicalFile ||
+                    apkFile.canonicalFile.parentFile != updatesDir.canonicalFile
+                ) {
+                    throw SecurityException("Invalid update file path")
+                }
+                tmpFile = tmp
+                conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = true
                     connectTimeout = 15000
                     readTimeout = 30000
                     setRequestProperty("User-Agent", "Outpost-Android")
                 }
                 if (conn.responseCode != 200) {
-                    conn.disconnect()
                     throw Exception("HTTP ${conn.responseCode}")
                 }
                 conn.inputStream.use { input ->
-                    tmpFile.outputStream().use { output ->
+                    tmp.outputStream().use { output ->
                         input.copyTo(output)
                     }
                 }
-                conn.disconnect()
-                if (!tmpFile.renameTo(apkFile)) {
-                    tmpFile.copyTo(apkFile, overwrite = true)
-                    tmpFile.delete()
+                if (!verifyDownloadedApkMatchesApp(tmp)) {
+                    tmp.delete()
+                    throw SecurityException("Downloaded APK package or signing certificate does not match.")
+                }
+                if (!tmp.renameTo(apkFile)) {
+                    tmp.copyTo(apkFile, overwrite = true)
+                    tmp.delete()
                 }
 
                 val contentUri = FileProvider.getUriForFile(
-                    this,
+                    appCtx,
                     "$packageName.fileprovider",
                     apkFile
                 )
@@ -1052,10 +1346,15 @@ class MainActivity : AppCompatActivity() {
                 }
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
-                        startActivity(installIntent)
+                        try {
+                            startActivity(installIntent)
+                        } catch (_: Exception) {
+                            Toast.makeText(this, "Could not launch update installer.", Toast.LENGTH_LONG).show()
+                        }
                     }
                 }
             } catch (_: Exception) {
+                tmpFile?.delete()
                 // Fallback: open the release APK URL in the system browser
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
@@ -1066,18 +1365,41 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
+            } finally {
+                conn?.disconnect()
             }
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        if (::lichessWebView.isInitialized) lichessWebView.onPause()
+        if (::reviewWebView.isInitialized) reviewWebView.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::lichessWebView.isInitialized) lichessWebView.onResume()
+        if (::reviewWebView.isInitialized) reviewWebView.onResume()
+    }
+
     override fun onDestroy() {
+        fileChooserCallback?.onReceiveValue(null)
+        fileChooserCallback = null
         if (::reviewWebView.isInitialized) {
+            (reviewWebView.parent as? ViewGroup)?.removeView(reviewWebView)
+            reviewWebView.removeJavascriptInterface("LichessClientPluginsAndroid")
             reviewWebView.loadUrl("about:blank")
             reviewWebView.destroy()
         }
         if (::lichessWebView.isInitialized) {
+            (lichessWebView.parent as? ViewGroup)?.removeView(lichessWebView)
+            lichessWebView.removeJavascriptInterface("LichessReviewBridge")
+            lichessWebView.removeJavascriptInterface("OutpostPluginHostAndroid")
             lichessWebView.destroy()
         }
+        scriptValidator?.destroy()
+        scriptValidator = null
         super.onDestroy()
     }
 }

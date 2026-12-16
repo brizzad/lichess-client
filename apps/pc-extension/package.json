@@ -13,6 +13,7 @@
     "@lichessreview/review-core": "0.1.0",
     "chess.js": "^1.0.0-beta.8",
     "chessground": "^9.1.1",
+    "gifenc": "^1.0.3",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "stockfish": "^19.0.1"

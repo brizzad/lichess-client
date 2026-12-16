@@ -71,6 +71,33 @@ function sendJson(
   res.end(payload);
 }
 
+function parseBoundedInt(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+  fieldName: string
+): number {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new BadRequestError(`"${fieldName}" must be a finite number.`);
+  }
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
+function isAllowedLoopbackHostHeader(hostHeader: string | undefined, port: number): boolean {
+  if (!hostHeader) return true;
+  const h = hostHeader.trim().toLowerCase();
+  return (
+    h === `127.0.0.1:${port}` ||
+    h === `localhost:${port}` ||
+    h === `[::1]:${port}` ||
+    h === '127.0.0.1' ||
+    h === 'localhost' ||
+    h === '[::1]'
+  );
+}
+
 function readJsonBody<T>(req: http.IncomingMessage): Promise<T> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -82,7 +109,7 @@ function readJsonBody<T>(req: http.IncomingMessage): Promise<T> {
       totalBytes += c.length;
       if (totalBytes > MAX_BODY_BYTES) {
         settled = true;
-        req.destroy();
+        req.pause();
         reject(new PayloadTooLargeError());
         return;
       }
@@ -111,7 +138,14 @@ export function createDaemonServer(options: DaemonOptions = {}) {
   const port = options.port ?? Number(process.env.PORT ?? 7331);
   const pool = new StockfishPool({ binary: options.binary });
 
+  const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+
   const server = http.createServer(async (req, res) => {
+    if (isLoopback && !isAllowedLoopbackHostHeader(req.headers.host, port)) {
+      sendJson(req, res, 403, { error: 'Host header not allowed.' });
+      return;
+    }
+
     const origin = req.headers.origin;
     if (origin && !getAllowedCorsOrigin(origin)) {
       sendJson(req, res, 403, { error: 'Origin not allowed.' });
@@ -124,14 +158,19 @@ export function createDaemonServer(options: DaemonOptions = {}) {
       return;
     }
 
-    const url = req.url ?? '/';
+    let pathname = '/';
+    try {
+      pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+    } catch {
+      sendJson(req, res, 400, { error: 'Malformed URL.' });
+      return;
+    }
 
     try {
-      if (req.method === 'GET' && url === '/health') {
+      if (req.method === 'GET' && pathname === '/health') {
         sendJson(req, res, 200, {
           ok: true,
           engine: 'stockfish-native',
-          binary: pool.binary,
           workers: pool.workerCount,
           threadsPerWorker: pool.threadsPerWorker,
           host,
@@ -140,7 +179,7 @@ export function createDaemonServer(options: DaemonOptions = {}) {
         return;
       }
 
-      if (req.method === 'POST' && url === '/evaluate') {
+      if (req.method === 'POST' && pathname === '/evaluate') {
         const body = await readJsonBody<{ fens?: string[]; depth?: number; multiPv?: number }>(req);
         if (!Array.isArray(body.fens) || body.fens.length === 0) {
           sendJson(req, res, 400, { error: 'Expected non-empty "fens" array.' });
@@ -150,6 +189,8 @@ export function createDaemonServer(options: DaemonOptions = {}) {
           sendJson(req, res, 400, { error: `Too many FENs (max ${MAX_FENS_PER_REQUEST}).` });
           return;
         }
+        const safeDepth = parseBoundedInt(body.depth, 18, 8, 26, 'depth');
+        const safeMultiPv = parseBoundedInt(body.multiPv, 2, 1, 3, 'multiPv');
         const safeFens = body.fens.map((f) => {
           try {
             return sanitizeFenForUci(f);
@@ -159,21 +200,35 @@ export function createDaemonServer(options: DaemonOptions = {}) {
         });
         const t0 = Date.now();
         const results = await pool.evaluatePositions(safeFens, {
-          depth: Math.min(26, Math.max(8, body.depth ?? 18)),
-          multiPv: Math.min(3, Math.max(1, body.multiPv ?? 2)),
+          depth: safeDepth,
+          multiPv: safeMultiPv,
         });
         sendJson(req, res, 200, { results, elapsedMs: Date.now() - t0 });
         return;
       }
 
-      if (req.method === 'POST' && url === '/review') {
+      if (req.method === 'POST' && pathname === '/review') {
         const body = await readJsonBody<{ game?: LichessGame; settings?: Partial<ReviewSettings> }>(req);
-        if (!body.game) {
+        if (!body.game || typeof body.game !== 'object') {
           sendJson(req, res, 400, { error: 'Expected "game" object.' });
           return;
         }
+        const moveCount =
+          typeof body.game.moves === 'string'
+            ? body.game.moves.trim().split(/\s+/).filter(Boolean).length
+            : 0;
+        if (moveCount > MAX_FENS_PER_REQUEST) {
+          sendJson(req, res, 400, { error: `Game exceeds max ply limit (${MAX_FENS_PER_REQUEST}).` });
+          return;
+        }
+        const safeSettings: Partial<ReviewSettings> | undefined = body.settings
+          ? {
+              ...body.settings,
+              depth: parseBoundedInt(body.settings.depth, 18, 8, 26, 'settings.depth'),
+            }
+          : undefined;
         const t0 = Date.now();
-        const report = await analyzeGame(body.game, pool, body.settings);
+        const report = await analyzeGame(body.game, pool, safeSettings);
         sendJson(req, res, 200, { report, elapsedMs: Date.now() - t0 });
         return;
       }
@@ -181,6 +236,7 @@ export function createDaemonServer(options: DaemonOptions = {}) {
       sendJson(req, res, 404, { error: 'Not found' });
     } catch (err) {
       if (err instanceof PayloadTooLargeError) {
+        res.setHeader('Connection', 'close');
         sendJson(req, res, 413, { error: err.message });
         return;
       }
@@ -201,10 +257,12 @@ export function createDaemonServer(options: DaemonOptions = {}) {
     server,
     pool,
     start: () =>
-      new Promise<void>((resolve) => {
+      new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
         server.listen(port, host, () => {
+          server.off('error', reject);
           console.log(
-            `[pc-daemon] Stockfish Turbo bridge listening on http://${host}:${port} (${pool.workerCount} workers x ${pool.threadsPerWorker} threads, binary=${pool.binary})`
+            `[pc-daemon] Stockfish Turbo bridge listening on http://${host}:${port} (${pool.workerCount} workers x ${pool.threadsPerWorker} threads)`
           );
           resolve();
         });

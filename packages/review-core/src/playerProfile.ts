@@ -283,7 +283,7 @@ export function computeGameSkillSnapshot(
         mo.motif === 'allowed_pin' ||
         mo.motif === 'allowed_skewer' ||
         mo.motif === 'allowed_discovered_attack' ||
-        mo.motif === 'back_rank_mate'
+        (mo.motif === 'mate_in_1' && (mo.mateIn ?? 0) < 0)
     )
   ).length;
 

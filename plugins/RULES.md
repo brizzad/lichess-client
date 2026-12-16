@@ -24,12 +24,14 @@ While a game is in progress (any time control, rated or casual, including tourna
 - Submit readable source code. Minified, obfuscated or encoded code is rejected.
 - No `eval`, `new Function`, string timers, dynamic `import()`, injected `<script>` tags, remote scripts or stylesheets, WebAssembly, or web workers.
 - A plugin must not download and run code. What was reviewed is exactly what users get, and every file is pinned by its SHA-256 hash.
+- Libraries are fine if they are the readable (non-minified) build and listed in `entry.libraries`.
 - Allowed file types: `.js .mjs .css .html .json .md .txt .svg`, images (`.png .jpg .jpeg .gif .webp`), fonts (`.woff .woff2 .ttf .otf`) and sounds (`.mp3 .ogg .wav`). At most 24 files, 512 KB each.
 
 ## Rule 3: User safety
 
 - Never read cookies, session data or login tokens.
 - Don't send user data off lichess.org unless that is clearly the plugin's purpose and the user is told. Requests to other servers are always checked by a maintainer.
+- Talk to other servers only through `Outpost.net`, and list every server in `"hosts"` (with the `network` permission). Plugins that use the network or a background script are always checked by a maintainer.
 - No malware, tracking, crypto mining or phishing.
 
 ## Rule 4: Honest submissions

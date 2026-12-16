@@ -2,7 +2,10 @@ import {
   BUILTIN_THEMES,
   DEFAULT_THEME_ID,
   compileThemeStack,
+  mergeSoundStack,
+  themeHasSoundMod,
   validateLichessTheme,
+  type CompiledSoundBundle,
   type CompiledThemeBundle,
   type LichessTheme,
   type PieceScope,
@@ -13,6 +16,10 @@ export type PieceScopeSetting = 'theme' | PieceScope;
 export interface StoredThemeState {
   /** Ordered stack of active theme pack IDs: index 0 = TOP (highest priority). */
   activeThemeIds: string[];
+  /** Ordered stack of active Sound Pack IDs: index 0 = TOP (highest priority). */
+  activeSoundPackIds: string[];
+  /** Visual theme IDs whose sound layer was detached so they no longer auto-attach sounds. */
+  detachedSoundThemeIds: string[];
   /** Catalog/official theme IDs the user has added to their Theme Manager library. */
   installedCatalogIds: string[];
   pieceScopeOverride: PieceScopeSetting;
@@ -20,8 +27,10 @@ export interface StoredThemeState {
 }
 
 export const THEME_STATE_STORAGE_KEY = 'lichessclient.themes.v1';
+export const ACTIVE_SOUND_STORAGE_KEY = 'lichessclient.activeSounds.v1';
 export const THEME_STYLE_ELEMENT_ID = 'lichessclient-theme-style';
 export const CHROME_THEME_CSS_KEY = 'activeThemeCompiled';
+export const CHROME_SOUND_BUNDLE_KEY = 'activeSoundBundle';
 
 interface DesktopThemesBridge {
   syncActiveTheme?: (payload: {
@@ -60,6 +69,8 @@ export function loadThemeState(): StoredThemeState {
     if (!raw) {
       return {
         activeThemeIds: [],
+        activeSoundPackIds: [],
+        detachedSoundThemeIds: [],
         installedCatalogIds: [],
         pieceScopeOverride: 'theme',
         customThemes: [],
@@ -93,13 +104,23 @@ export function loadThemeState(): StoredThemeState {
       activeThemeIds = [parsed.activeThemeId];
     }
 
+    const activeSoundPackIds = Array.isArray(parsed.activeSoundPackIds)
+      ? parsed.activeSoundPackIds.filter(
+          (id): id is string => typeof id === 'string' && id.trim().length > 0 && id !== DEFAULT_THEME_ID
+        )
+      : [];
+
+    const detachedSoundThemeIds = Array.isArray(parsed.detachedSoundThemeIds)
+      ? parsed.detachedSoundThemeIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      : [];
+
     const installedCatalogIds = Array.isArray(parsed.installedCatalogIds)
       ? parsed.installedCatalogIds.filter((id): id is string => typeof id === 'string')
       : [];
 
-    // Ensure any active catalog theme is also listed in installedCatalogIds
+    // Ensure any active catalog theme or sound pack is also listed in installedCatalogIds
     const builtinIds = new Set(BUILTIN_THEMES.map((t) => t.id));
-    for (const id of activeThemeIds) {
+    for (const id of [...activeThemeIds, ...activeSoundPackIds]) {
       if (builtinIds.has(id) && !installedCatalogIds.includes(id)) {
         installedCatalogIds.push(id);
       }
@@ -107,6 +128,8 @@ export function loadThemeState(): StoredThemeState {
 
     return {
       activeThemeIds,
+      activeSoundPackIds,
+      detachedSoundThemeIds,
       installedCatalogIds,
       pieceScopeOverride,
       customThemes,
@@ -114,6 +137,8 @@ export function loadThemeState(): StoredThemeState {
   } catch {
     return {
       activeThemeIds: [],
+      activeSoundPackIds: [],
+      detachedSoundThemeIds: [],
       installedCatalogIds: [],
       pieceScopeOverride: 'theme',
       customThemes: [],
@@ -156,6 +181,48 @@ export function resolveActiveThemeStack(state: StoredThemeState): LichessTheme[]
   return stack;
 }
 
+/**
+ * Ordered active Sound Pack stack (index 0 = top / highest priority).
+ * Explicit sound packs in `activeSoundPackIds` come first; then any active visual
+ * theme with sound modifications whose sound layer has NOT been detached.
+ */
+export function resolveActiveSoundStack(state: StoredThemeState): LichessTheme[] {
+  const byId = new Map(getAllKnownThemes(state).map((t) => [t.id, t]));
+  const detached = new Set(state.detachedSoundThemeIds ?? []);
+  const seen = new Set<string>();
+  const stack: LichessTheme[] = [];
+
+  for (const id of state.activeSoundPackIds ?? []) {
+    if (seen.has(id)) continue;
+    const found = byId.get(id);
+    if (found && themeHasSoundMod(found)) {
+      stack.push(found);
+      seen.add(id);
+    }
+  }
+  for (const id of state.activeThemeIds ?? []) {
+    if (seen.has(id) || detached.has(id)) continue;
+    const found = byId.get(id);
+    if (found && themeHasSoundMod(found)) {
+      stack.push(found);
+      seen.add(id);
+    }
+  }
+  return stack;
+}
+
+export function loadCompiledSoundBundle(): CompiledSoundBundle {
+  if (typeof window === 'undefined') {
+    return { packIds: [], packNames: [], clips: {}, sources: {} };
+  }
+  try {
+    const state = loadThemeState();
+    return mergeSoundStack(resolveActiveSoundStack(state));
+  } catch {
+    return { packIds: [], packNames: [], clips: {}, sources: {} };
+  }
+}
+
 export function applyCompiledCssToDocument(css: string): void {
   if (typeof document === 'undefined') return;
   if (isThemeSafeMode() || !css.trim()) {
@@ -181,6 +248,14 @@ export function saveAndSyncThemeState(state: StoredThemeState): CompiledThemeBun
   const stack = resolveActiveThemeStack(state);
   const scopeOverride = state.pieceScopeOverride === 'theme' ? undefined : state.pieceScopeOverride;
   const compiled = compileThemeStack(stack, { pieceScopeOverride: scopeOverride });
+  const soundBundle = mergeSoundStack(resolveActiveSoundStack(state));
+
+  try {
+    window.localStorage.setItem(ACTIVE_SOUND_STORAGE_KEY, JSON.stringify(soundBundle));
+    window.dispatchEvent(new CustomEvent('lichessclient-sounds-updated', { detail: soundBundle }));
+  } catch {
+    // ignore storage/event errors
+  }
 
   // 1. Apply immediately to current Outpost GUI document
   applyCompiledCssToDocument(compiled.clientGuiCss);
@@ -195,6 +270,7 @@ export function saveAndSyncThemeState(state: StoredThemeState): CompiledThemeBun
           lichessCss: compiled.lichessCss,
           clientGuiCss: compiled.clientGuiCss,
         },
+        [CHROME_SOUND_BUNDLE_KEY]: soundBundle,
       });
     } catch {
       // ignore extension storage errors

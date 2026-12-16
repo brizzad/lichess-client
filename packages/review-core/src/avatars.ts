@@ -455,11 +455,15 @@ export function buildLichessAvatarInjectorScript(config: AvatarInjectorConfig): 
 
     var reqGen = configGen;
     var endpoint = currentCfg.serviceUrl + '/v1/avatars/batch?users=' + encodeURIComponent(users.join(','));
-    fetch(endpoint, { method: 'GET', mode: 'cors', credentials: 'omit' })
-      .then(function(r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.json();
-      })
+    // lichess.org's security policy blocks requests to other servers from the page, so the
+    // desktop app looks avatars up for it (window.__outpostAvatarBatch, exposed by its preload).
+    var lookup = typeof window.__outpostAvatarBatch === 'function'
+      ? window.__outpostAvatarBatch(users)
+      : fetch(endpoint, { method: 'GET', mode: 'cors', credentials: 'omit' }).then(function(r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        });
+    Promise.resolve(lookup)
       .then(function(data) {
         if (reqGen !== configGen) return;
         var avatarMap = (data && data.avatars && typeof data.avatars === 'object') ? data.avatars : {};

@@ -231,6 +231,15 @@ export interface PluginContext {
   audio: {
     playTone: (kind?: 'chime' | 'bell' | 'alert' | 'soft') => void;
     speak: (text: string) => void;
+    /** Override a chess sound event ('move' | 'capture' | 'check' | 'castle' | 'promote' | 'checkmate' | 'brilliant' | 'blunder' | 'notify' | 'confirmation') with an https:// / data:audio/* URL or built-in synth preset. */
+    setSound: (
+      event: string,
+      clipOrUrl: string | { url?: string; synth?: string; gain?: number }
+    ) => () => void;
+    /** Override multiple chess sound events at once (auto-cleaned on plugin disable). */
+    setSoundPack: (
+      clips: Record<string, string | { url?: string; synth?: string; gain?: number }>
+    ) => () => void;
   };
   clipboard: {
     copy: (text: string) => Promise<boolean>;

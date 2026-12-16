@@ -25,12 +25,15 @@ export function initAutoUpdater(windowGetter: () => BrowserWindow | null): void 
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.allowPrerelease = false;
 
-  const customFeedUrl = process.env.LICHESS_CLIENT_UPDATE_URL?.trim();
-  if (customFeedUrl && isSafeHttpsUrl(customFeedUrl)) {
-    autoUpdater.setFeedURL({
-      provider: 'generic',
-      url: customFeedUrl,
-    });
+  // Only allow overriding the update feed URL in unpacked development builds
+  if (!app.isPackaged) {
+    const customFeedUrl = process.env.LICHESS_CLIENT_UPDATE_URL?.trim();
+    if (customFeedUrl && isSafeHttpsUrl(customFeedUrl)) {
+      autoUpdater.setFeedURL({
+        provider: 'generic',
+        url: customFeedUrl,
+      });
+    }
   }
 
   autoUpdater.on('update-available', (info: UpdateInfo) => {
@@ -147,6 +150,10 @@ export function checkForUpdatesManual(): void {
 
   if (manualCheckInFlight) return;
   manualCheckInFlight = true;
+  const resetTimer = setTimeout(() => {
+    manualCheckInFlight = false;
+  }, 30_000);
+  resetTimer.unref?.();
   void autoUpdater
     .checkForUpdates()
     .then((res) => {
@@ -168,6 +175,6 @@ export function checkForUpdatesManual(): void {
       }
     })
     .catch(() => {
-      // Handled by the 'error' listener above
+      manualCheckInFlight = false;
     });
 }

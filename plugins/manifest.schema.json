@@ -1,0 +1,159 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/brizzad/lichess-client/main/plugins/manifest.schema.json",
+  "title": "Outpost plugin manifest",
+  "description": "manifest.json for an Outpost plugin. Mirrors validatePluginManifest in packages/review-core/src/plugins.ts.",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "version",
+    "author",
+    "description",
+    "category",
+    "permissions"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$",
+      "description": "3-50 lowercase letters, numbers or hyphens. Never change it after publishing."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 60
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$",
+      "description": "Semver. Bump it for every update you submit."
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "Use \"@your_lichess_name\" to link your creator page to your Lichess profile."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 280
+    },
+    "category": {
+      "enum": [
+        "analysis",
+        "theme",
+        "utility",
+        "training",
+        "sound",
+        "other"
+      ]
+    },
+    "permissions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "oneOf": [
+          {
+            "const": "lichess-dom",
+            "description": "Inject entry.css / entry.script on lichess.org. Scripts pause during live games."
+          },
+          {
+            "const": "live-game-qol",
+            "description": "Run during live games (onGameStart, onMove, onLowTime). Directory plugins with a maintainer check only."
+          },
+          {
+            "const": "game-finished-hook",
+            "description": "React to finished games (onGameFinished, addPostGameButton, fetchGame)."
+          },
+          {
+            "const": "review-hook",
+            "description": "Change the built-in Game Review (coach notes, arrows, panels)."
+          },
+          {
+            "const": "custom-page",
+            "description": "Provide an in-app page (entry.page)."
+          },
+          {
+            "const": "storage",
+            "description": "Save settings and data on the user's device."
+          },
+          {
+            "const": "menu",
+            "description": "Appear in the Outpost Plugins menu."
+          },
+          {
+            "const": "network",
+            "description": "Outpost.net.fetch / Outpost.net.socket to the servers listed in \"hosts\"."
+          },
+          {
+            "const": "background",
+            "description": "Run entry.background all the time while Outpost is open (desktop)."
+          },
+          {
+            "const": "notifications",
+            "description": "Outpost.notify: system notifications."
+          }
+        ]
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "css": {
+          "type": "string",
+          "description": "CSS file injected on lichess.org (needs lichess-dom)."
+        },
+        "script": {
+          "type": "string",
+          "description": "JS file run on lichess.org (needs lichess-dom)."
+        },
+        "page": {
+          "type": "string",
+          "description": "HTML page opened inside Outpost (needs custom-page)."
+        },
+        "background": {
+          "type": "string",
+          "description": "Script run in a hidden page while Outpost is open (needs background; desktop)."
+        },
+        "libraries": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string"
+          },
+          "description": "Files run before script and background, in order (e.g. a bundled library)."
+        }
+      }
+    },
+    "hosts": {
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "description": "Servers Outpost.net may reach (needs network). Host names only: \"api.example.com\", \"*.example.com\", \"localhost:4455\". Public servers use https/wss; plain http/ws only works for localhost and IP addresses.",
+      "items": {
+        "type": "string",
+        "pattern": "^(\\*\\.)?[A-Za-z0-9.-]+(:[0-9]{1,5})?$"
+      }
+    },
+    "homepage": {
+      "type": "string",
+      "pattern": "^https://"
+    },
+    "repository": {
+      "type": "string",
+      "pattern": "^https://",
+      "description": "Public repository with readable source. Needed to submit to the directory."
+    },
+    "fairPlaySafe": {
+      "type": "boolean",
+      "default": true,
+      "description": "Confirms the plugin gives no one an unfair advantage (see plugins/RULES.md). Leave it true."
+    }
+  }
+}

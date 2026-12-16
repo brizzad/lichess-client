@@ -55,7 +55,7 @@ describe('Optional Easy Scripting API', () => {
     expect(EASY_HIDE_TARGETS.ratings).toBeTruthy();
     expect(EASY_SCRIPT_RECIPES.length).toBeGreaterThanOrEqual(4);
     for (const recipe of EASY_SCRIPT_RECIPES) {
-      expect(recipe.code).toContain('LC.');
+      expect(recipe.code).toContain('Outpost.');
     }
   });
 
@@ -151,6 +151,20 @@ describe('Optional Easy Scripting API', () => {
     expect(page.win.OutpostSDK).toBeUndefined();
   });
 
+  it('gives plugin scripts the Easy API as Outpost, LC and LichessPlugin', () => {
+    const page = makeFakePage('/', []);
+    page.win.sameApi = null;
+    page.run(
+      buildPluginInjectionScript({
+        id: 'names-id',
+        script: 'window.sameApi = Outpost === LC && LC === LichessPlugin && typeof Outpost.toast === "function";',
+        permissions: [],
+        allowDuringLiveGames: false,
+      })
+    );
+    expect(page.win.sameApi).toBe(true);
+  });
+
   it('wraps plugin scripts so the SDK is bound to the real plugin id and restored afterwards', () => {
     const page = makeFakePage('/', []);
     page.win.LichessClientSDK = 'previous';
@@ -180,6 +194,10 @@ describe('Optional Easy Scripting API', () => {
     ]);
     expect(inferPermissionsFromScript("LC.fetchGame('abcd1234')")).toEqual(['game-finished-hook']);
     expect(inferPermissionsFromScript("LC.hide('chat')")).toEqual([]);
+    expect(inferPermissionsFromScript('Outpost.onMove(f); Outpost.modifyReview({});').sort()).toEqual([
+      'live-game-qol',
+      'review-hook',
+    ]);
   });
 
   it('supports defineSettings, auto-cleaned timers, richer getGameInfo, and fetchGame fair-play guard', async () => {

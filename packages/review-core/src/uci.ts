@@ -22,7 +22,7 @@ export function sanitizeFenForUci(fen: string): string {
  */
 export function parseUciInfoLine(line: string, fen: string): EngineLine | null {
   const trimmed = line.trim();
-  if (!trimmed) return null;
+  if (!trimmed || !trimmed.startsWith('info ') || trimmed.startsWith('info string')) return null;
   const tokens = trimmed.split(/\s+/);
   let depth = 0;
   let multipv = 1;
@@ -33,9 +33,11 @@ export function parseUciInfoLine(line: string, fen: string): EngineLine | null {
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t === 'depth' && tokens[i + 1]) {
-      depth = parseInt(tokens[i + 1], 10);
+      const parsed = parseInt(tokens[i + 1], 10);
+      if (!Number.isNaN(parsed)) depth = parsed;
     } else if (t === 'multipv' && tokens[i + 1]) {
-      multipv = parseInt(tokens[i + 1], 10);
+      const parsed = parseInt(tokens[i + 1], 10);
+      if (!Number.isNaN(parsed)) multipv = parsed;
     } else if (t === 'score' && tokens[i + 1] && tokens[i + 2]) {
       const kind = tokens[i + 1];
       const val = parseInt(tokens[i + 2], 10);

@@ -137,6 +137,12 @@ export class LccAuthManager {
     return this.cachedAccount;
   }
 
+  /** The Outpost service URL, only when it may receive this account's token (official server or localhost). */
+  getTrustedServiceUrl(): string | null {
+    const serviceUrl = this.cachedAvatarSettings.serviceUrl || DEFAULT_AVATAR_SERVICE_URL;
+    return isTrustedTokenAvatarHost(serviceUrl) ? serviceUrl : null;
+  }
+
   getAvatarSettings(): AvatarSettings {
     return { ...this.cachedAvatarSettings };
   }
@@ -196,6 +202,7 @@ export class LccAuthManager {
             'Content-Type': decoded.mime,
           },
           body: Buffer.from(decoded.bytes),
+          redirect: 'error',
           signal: AbortSignal.timeout(12_000),
         });
         if (!this.cachedAccount || this.cachedAccount.lichessId !== accountId) {
@@ -212,9 +219,13 @@ export class LccAuthManager {
           if (!this.cachedAccount || this.cachedAccount.lichessId !== accountId) {
             return { ok: false, error: 'Signed out before avatar upload finished.' };
           }
+          const safeReturnedUrl =
+            typeof json.url === 'string' && isSafeAvatarServiceUrl(json.url)
+              ? json.url
+              : `${serviceUrl}/v1/avatars/${this.cachedAccount.lichessId}`;
           const updated: LccAccount = {
             ...this.cachedAccount,
-            avatarUrl: typeof json.url === 'string' ? json.url : `${serviceUrl}/v1/avatars/${this.cachedAccount.lichessId}`,
+            avatarUrl: safeReturnedUrl,
             avatarDataUrl: dataUrl,
             avatarUpdatedAt: json.updatedAt || now,
           };
@@ -348,14 +359,48 @@ export class LccAuthManager {
         else if (account) resolve(account);
       };
 
+      let callbackHandled = false;
+      const safeStateEqual = (a: string, b: string): boolean => {
+        const ab = Buffer.from(a, 'utf8');
+        const bb = Buffer.from(b, 'utf8');
+        return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
+      };
+
       const server = http.createServer(async (req, res) => {
         try {
-          const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+          if (req.method !== 'GET') {
+            res.writeHead(405, { Connection: 'close' });
+            res.end('Method Not Allowed');
+            return;
+          }
+          const addr = server.address();
+          const port = typeof addr === 'object' && addr ? addr.port : 0;
+          const expectedHost = `127.0.0.1:${port}`;
+          if (req.headers.host && req.headers.host.toLowerCase() !== expectedHost) {
+            res.writeHead(403, { Connection: 'close' });
+            res.end('Forbidden');
+            return;
+          }
+          const reqUrl = new URL(req.url || '/', `http://${expectedHost}`);
           if (reqUrl.pathname !== '/oauth/callback') {
             res.writeHead(404, { Connection: 'close' });
             res.end('Not Found');
             return;
           }
+
+          const returnedState = reqUrl.searchParams.get('state') || '';
+          if (!safeStateEqual(returnedState, state)) {
+            res.writeHead(400, { 'Content-Type': 'text/plain', Connection: 'close' });
+            res.end('Invalid OAuth callback state.');
+            return;
+          }
+
+          if (callbackHandled || settled) {
+            res.writeHead(204, { Connection: 'close' });
+            res.end();
+            return;
+          }
+          callbackHandled = true;
 
           const errorParam = reqUrl.searchParams.get('error');
           if (errorParam) {
@@ -366,16 +411,13 @@ export class LccAuthManager {
           }
 
           const code = reqUrl.searchParams.get('code');
-          const returnedState = reqUrl.searchParams.get('state');
-          if (!code || returnedState !== state) {
+          if (!code) {
             res.writeHead(400, { 'Content-Type': 'text/plain', Connection: 'close' });
-            res.end('Invalid OAuth callback state.');
-            finish(new Error('Invalid OAuth state returned from Lichess.'));
+            res.end('Missing OAuth authorization code.');
+            finish(new Error('Missing OAuth authorization code from Lichess.'));
             return;
           }
 
-          const addr = server.address();
-          const port = typeof addr === 'object' && addr ? addr.port : 0;
           const redirectUri = `http://127.0.0.1:${port}/oauth/callback`;
 
           const tokenResp = await fetch(LICHESS_OAUTH_TOKEN, {
@@ -449,7 +491,7 @@ export class LccAuthManager {
                 };
                 const key = acctJson.id.toLowerCase();
                 const existing = avJson?.avatars?.[key];
-                if (existing?.url) {
+                if (existing?.url && isSafeAvatarServiceUrl(existing.url)) {
                   verifiedAccount.avatarUrl = existing.url;
                   if (existing.updatedAt) verifiedAccount.avatarUpdatedAt = existing.updatedAt;
                 }
@@ -494,6 +536,9 @@ export class LccAuthManager {
         authUrl.searchParams.set('code_challenge_method', 'S256');
         authUrl.searchParams.set('code_challenge', challenge);
         authUrl.searchParams.set('state', state);
+        // Read-only scopes for the voice chat safety checks: kid mode (preference:read) and
+        // "only people I follow" (follow:read). Nothing is changed on the Lichess account.
+        authUrl.searchParams.set('scope', 'preference:read follow:read');
 
         authWin = new BrowserWindow({
           width: 520,
@@ -510,6 +555,23 @@ export class LccAuthManager {
           },
         });
         authWin.setMenuBarVisibility(false);
+        const allowAuthUrl = (targetUrl: string): boolean => {
+          try {
+            const parsed = new URL(targetUrl);
+            if (parsed.origin === 'https://lichess.org') return true;
+            if (parsed.origin === `http://127.0.0.1:${port}` && parsed.pathname === '/oauth/callback') return true;
+          } catch {
+            return false;
+          }
+          return false;
+        };
+        const guardAuthNav = (event: Electron.Event, targetUrl: string) => {
+          if (!allowAuthUrl(targetUrl)) {
+            event.preventDefault();
+          }
+        };
+        authWin.webContents.on('will-navigate', guardAuthNav);
+        authWin.webContents.on('will-redirect', guardAuthNav);
         authWin.webContents.setWindowOpenHandler(({ url }) => {
           if (url.startsWith('https://')) {
             void shell.openExternal(url);
@@ -547,7 +609,7 @@ export class LccAuthManager {
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     apiPath: string,
     body?: unknown
-  ): Promise<{ ok: boolean; status: number; data?: T; error?: string }> {
+  ): Promise<{ ok: boolean; status: number; data?: T; error?: string; code?: string }> {
     const serviceUrl = this.cachedAvatarSettings.serviceUrl || DEFAULT_AVATAR_SERVICE_URL;
     if (!isTrustedTokenAvatarHost(serviceUrl)) {
       return {
@@ -568,14 +630,16 @@ export class LccAuthManager {
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        redirect: 'error',
         signal: AbortSignal.timeout(12_000),
       });
-      const json = (await resp.json().catch(() => ({}))) as T & { error?: string };
+      const json = (await resp.json().catch(() => ({}))) as T & { error?: string; code?: unknown };
       if (!resp.ok) {
         return {
           ok: false,
           status: resp.status,
           error: typeof json?.error === 'string' ? json.error : `HTTP ${resp.status}`,
+          ...(typeof json?.code === 'string' ? { code: json.code } : {}),
         };
       }
       return { ok: true, status: resp.status, data: json };
@@ -608,6 +672,7 @@ export class LccAuthManager {
           'Content-Type': decoded.mime,
         },
         body: Buffer.from(decoded.bytes),
+        redirect: 'error',
         signal: AbortSignal.timeout(12_000),
       });
       const json = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };

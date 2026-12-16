@@ -1,4 +1,55 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import { initVoiceOverlay } from './voiceOverlay';
+import { initSpotifyWidget } from './spotifyWidget';
+
+/**
+ * Outpost.net / .data / .messages / ... for plugin scripts (lichess.org, Game Review) and plugin
+ * pages. The main process checks every call (pluginHostService.ts); this is only the transport.
+ */
+function exposePluginHost(): void {
+  const listeners = new Set<(event: unknown) => void>();
+  ipcRenderer.on('plugin-host:event', (_e, event: unknown) => {
+    for (const fn of Array.from(listeners)) {
+      try {
+        fn(event);
+      } catch {
+        /* a plugin's listener threw */
+      }
+    }
+  });
+  contextBridge.exposeInMainWorld('__outpostPluginHost', {
+    platform: 'desktop',
+    capabilities: ['net', 'socket', 'data', 'messages', 'notify', 'assets', 'background'],
+    call: (pluginId: string, method: string, args: unknown) =>
+      ipcRenderer.invoke('plugin-host:call', String(pluginId), String(method), args).catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(msg.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''));
+      }),
+    subscribe: (fn: (event: unknown) => void) => {
+      if (typeof fn !== 'function') return () => {};
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    assetBase: (pluginId: string) => `lichessclient://plugin/${encodeURIComponent(String(pluginId))}/`,
+  });
+}
+
+if (
+  window.location.origin === 'https://lichess.org' ||
+  (window.location.origin === 'lichessclient://app' && window.location.pathname === '/review.html') ||
+  (window.location.protocol === 'lichessclient:' && window.location.hostname === 'plugin')
+) {
+  exposePluginHost();
+}
+
+if (window.location.origin === 'https://lichess.org') {
+  // Other players' Outpost avatars and badges: looked up by the app (the page may not call the service).
+  contextBridge.exposeInMainWorld('__outpostAvatarBatch', (users: unknown) =>
+    ipcRenderer.invoke('avatars:batch', Array.isArray(users) ? users.slice(0, 50).map(String) : [])
+  );
+}
 
 const BUTTON_ID = 'lichessreview-desktop-btn';
 const DASHER_CLIENT_BTN_ID = 'lichessclient-dasher-btn';
@@ -77,11 +128,32 @@ if (window.location.origin === 'lichessclient://app') {
       getRegistry: (includeRemote = true) => ipcRenderer.invoke('plugins:get-registry', includeRemote),
       openExternal: (url: string) => ipcRenderer.invoke('plugins:open-external', url),
       openPluginPage: (pluginId: string) => ipcRenderer.send('open-plugin-page', pluginId),
+      inspectBackground: (pluginId: string) => ipcRenderer.invoke('plugins:inspect-background', pluginId),
       onPluginsChanged: (cb: (plugins: unknown[]) => void) => {
         const listener = (_event: Electron.IpcRendererEvent, plugins: unknown[]) => cb(plugins);
         ipcRenderer.on('plugins:state-changed', listener);
         return () => ipcRenderer.removeListener('plugins:state-changed', listener);
       },
+    });
+
+    contextBridge.exposeInMainWorld('outpostCommunity', {
+      getMyLikes: () => ipcRenderer.invoke('community:my-likes'),
+      setLike: (id: string, liked: boolean) => ipcRenderer.invoke('community:set-like', id, liked),
+    });
+
+    contextBridge.exposeInMainWorld('outpostSpotify', {
+      get: () => ipcRenderer.invoke('spotify:get'),
+      setClientId: (id: string) => ipcRenderer.invoke('spotify:set-client-id', id),
+      setCompactDuringGames: (on: boolean) => ipcRenderer.invoke('spotify:set-compact', on),
+      connect: () => ipcRenderer.invoke('spotify:connect'),
+      disconnect: () => ipcRenderer.invoke('spotify:disconnect'),
+    });
+
+    contextBridge.exposeInMainWorld('outpostVoice', {
+      getSettings: () => ipcRenderer.invoke('voice:get-settings'),
+      setMode: (mode: 'off' | 'following' | 'everyone') => ipcRenderer.invoke('voice:set-mode', mode),
+      check: () => ipcRenderer.invoke('voice:check'),
+      unblock: (id: string) => ipcRenderer.invoke('voice:unblock', id),
     });
 
     contextBridge.exposeInMainWorld('lichessClientStaff', {
@@ -302,6 +374,9 @@ if (window.location.hostname === 'lichess.org') {
       }
     }
   );
+
+  initVoiceOverlay();
+  initSpotifyWidget();
 
   window.addEventListener('DOMContentLoaded', () => {
     const observer = new MutationObserver(() => scheduleCheck());

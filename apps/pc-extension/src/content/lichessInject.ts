@@ -476,7 +476,12 @@ if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
     gameReviewPluginEnabled = res.gameReviewEnabled !== false;
     injectButtonIfReady();
   });
-  chrome.storage.onChanged?.addListener((changes, areaName) => {
+} else {
+  injectButtonIfReady();
+}
+
+if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+  chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName === 'sync' && 'gameReviewEnabled' in changes) {
       gameReviewPluginEnabled = changes.gameReviewEnabled.newValue !== false;
       injectButtonIfReady();
@@ -505,6 +510,4 @@ if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
       scanLichessAvatars();
     }
   });
-} else {
-  injectButtonIfReady();
 }

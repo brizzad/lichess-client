@@ -7,6 +7,8 @@ import {
   EASY_SCRIPTING_DOCS_URL,
   EASY_SCRIPT_RECIPES,
   GAME_REVIEW_PLUGIN_ID,
+  SPOTIFY_PLUGIN_ID,
+  isReservedPluginId,
   PLUGIN_DOCS_URL,
   PLUGIN_PERMISSION_META,
   PLUGIN_REGISTRY_URL,
@@ -18,13 +20,30 @@ import {
   computeDefaultPluginEntry,
   createDefaultBuiltinPlugins,
   createLccPackage,
+  escapeHtml,
   findRevocation,
   inferPermissionsFromScript,
   isLiveGameAllowed,
+  isSafeRelativePluginPath,
+  isTrustedRegistryRawUrl,
   parseRevocationList,
   slugifyPluginId,
   validateLccPackage,
   validatePluginManifest,
+  LANGUAGES,
+  buildCreatorProfiles,
+  creatorOf,
+  fetchCreatorIdentities,
+  fetchPluginStats,
+  formatCount,
+  isInstallCountingEnabled,
+  isLanguageCode,
+  recordPluginInstall,
+  setInstallCountingEnabled,
+  sortDirectoryEntries,
+  type CreatorIdentity,
+  type DirectorySort,
+  type PluginStatsMap,
   type AvatarSettings,
   type ExplanationStyle,
   type InstalledPlugin,
@@ -39,9 +58,14 @@ import {
 } from '@lichessreview/review-core';
 import { IconCheck, IconCopy, IconKnight, IconRefresh, IconSliders, IconStar } from '../components/Icons';
 import { ThemeBrowser, type ThemeViewMode } from './ThemeBrowser';
+import VoiceChatSettings from './VoiceChatSettings';
+import SpotifySettings from './SpotifySettings';
 import { ProfilePictureSection } from './ProfilePictureSection';
 import { ReportCenterPanel, StaffModerationPanel } from './StaffModerationPanel';
 import { applySavedThemeOnClientPage } from '../theme/themeRuntime';
+import { useI18n } from '../i18n/useI18n';
+import { saveReviewSettings } from '../review/reviewSettingsStore';
+import { LCC_BADGE_CATALOG } from '@lichessreview/review-core';
 
 interface DesktopBridge {
   backToLichess?: () => void;
@@ -78,16 +102,24 @@ interface DesktopPluginsBridge {
   ) => Promise<{ ok: boolean; plugin?: InstalledPlugin; error?: string; plugins: InstalledPlugin[] }>;
   uninstall: (id: string) => Promise<{ ok: boolean; error?: string; plugins: InstalledPlugin[] }>;
   openFolder: (id: string) => Promise<boolean>;
+  inspectBackground?: (id: string) => Promise<boolean>;
   getRegistry: (includeRemote?: boolean) => Promise<PluginRegistry>;
   openExternal: (url: string) => Promise<boolean>;
   openPluginPage: (pluginId: string) => void;
   onPluginsChanged?: (cb: (plugins: InstalledPlugin[]) => void) => () => void;
 }
 
+/** Desktop-only: likes need the Lichess sign-in, which lives in the desktop app. */
+interface CommunityBridge {
+  getMyLikes: () => Promise<{ ok: boolean; data?: { liked: string[] }; error?: string }>;
+  setLike: (id: string, liked: boolean) => Promise<{ ok: boolean; error?: string }>;
+}
+
 declare global {
   interface Window {
     lichessReviewDesktop?: DesktopBridge;
     lichessClientPlugins?: DesktopPluginsBridge;
+    outpostCommunity?: CommunityBridge;
   }
 }
 
@@ -150,17 +182,21 @@ function saveLocalStoredPlugins(items: LocalStoredPlugin[]): void {
   // copy of the plugin directory, whether a plugin may run during live games. Nothing this page
   // sends can switch the gate off.
   try {
-    const active: Array<{ id: string; version: string; css?: string; script?: string; permissions: string[] }> = items
+    const active: Array<{ id: string; version: string; css?: string; script?: string; permissions: string[]; hosts: string[] }> = items
       .filter((item) => item.plugin.enabled && !item.plugin.revoked)
       .map((item) => {
         const { manifest } = item.plugin;
         const entry = manifest.entry;
+        const main = entry?.script ? item.files[entry.script] : undefined;
+        // Libraries run first, in the same scope (as on desktop).
+        const libs = (entry?.libraries ?? []).map((lib) => item.files[lib]).filter((t): t is string => typeof t === 'string');
         return {
           id: manifest.id,
           version: manifest.version,
           css: entry?.css ? item.files[entry.css] : undefined,
-          script: entry?.script ? item.files[entry.script] : undefined,
+          script: main === undefined ? undefined : [...libs, main].join('\n;\n'),
           permissions: Array.from(manifest.permissions),
+          hosts: Array.from(manifest.hosts ?? []),
         };
       })
       .filter((x) => Boolean(x.css || x.script));
@@ -186,6 +222,7 @@ function readInitialSection(): ActiveSection {
   const params = new URLSearchParams(window.location.search);
   const s = params.get('section');
   const t = params.get('tab');
+  if (params.get('install')) return 'plugins';
   if (s === 'settings' || t === 'settings') return 'settings';
   if (s === 'themes' || t === 'themes' || t === 'theme-studio') return 'themes';
   return 'plugins';
@@ -194,8 +231,15 @@ function readInitialSection(): ActiveSection {
 function readInitialTab(): ActiveTab {
   const params = new URLSearchParams(window.location.search);
   const t = params.get('tab');
+  if (params.get('install')) return 'directory';
   if (t === 'directory' || t === 'submit' || t === 'installed') return t;
   return 'installed';
+}
+
+/** Plugin id from a one-click install link (outpost://install/<id>), passed in by the app. */
+function readInitialInstallRequest(): string | null {
+  const id = new URLSearchParams(window.location.search).get('install')?.trim().toLowerCase() ?? '';
+  return /^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/.test(id) ? id : null;
 }
 
 function readInitialNotice(): string | null {
@@ -268,6 +312,16 @@ export const PluginsApp: React.FC = () => {
     }
     return { enabled: true, showBadges: true, serviceUrl: DEFAULT_AVATAR_SERVICE_URL };
   });
+  const { t: tr, language, setLanguage } = useI18n();
+  const communityBridge = typeof window !== 'undefined' ? window.outpostCommunity : undefined;
+  const [stats, setStats] = useState<PluginStatsMap>({});
+  const [myLikes, setMyLikes] = useState<Set<string>>(new Set());
+  const [dirSort, setDirSort] = useState<DirectorySort>('featured');
+  const [dirView, setDirView] = useState<'plugins' | 'creators'>('plugins');
+  const [creatorFilter, setCreatorFilter] = useState<string | null>(null);
+  const [creatorIdentities, setCreatorIdentities] = useState<Record<string, CreatorIdentity>>({});
+  const [installRequest, setInstallRequest] = useState<string | null>(readInitialInstallRequest);
+  const [countInstalls, setCountInstalls] = useState<boolean>(() => isInstallCountingEnabled());
   const [registry, setRegistry] = useState<PluginRegistry | null>(null);
   const [loadingRegistry, setLoadingRegistry] = useState(false);
   const [browserSearch, setBrowserSearch] = useState('');
@@ -288,6 +342,7 @@ export const PluginsApp: React.FC = () => {
   const [subDescription, setSubDescription] = useState('');
   const [subRepo, setSubRepo] = useState('');
   const [subHomepage, setSubHomepage] = useState('');
+  const [subHosts, setSubHosts] = useState('');
   const [subPermissions, setSubPermissions] = useState<PluginPermission[]>(['lichess-dom']);
   const [subFairPlay, setSubFairPlay] = useState(true);
   const [subPluginPath, setSubPluginPath] = useState('');
@@ -447,6 +502,7 @@ export const PluginsApp: React.FC = () => {
   const updateClientSettings = (patch: Partial<ClientSettings>) => {
     setClientSettings((prev) => {
       const next = { ...prev, ...patch };
+      saveReviewSettings({ mode: next.reviewMode, explanationStyle: next.explanationStyle });
       if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
         chrome.storage.sync.set({
           mode: next.reviewMode,
@@ -471,6 +527,83 @@ export const PluginsApp: React.FC = () => {
       void loadRegistry(true);
     }
   }, [activeSection, activeTab, registry]);
+
+  // Download and like counts for the directory.
+  useEffect(() => {
+    if (activeSection !== 'plugins' || activeTab !== 'directory') return;
+    let cancelled = false;
+    fetchPluginStats()
+      .then((next) => {
+        if (!cancelled) setStats(next);
+      })
+      .catch(() => {
+        // counts are optional
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, activeTab]);
+
+  // Which plugins the signed-in user has liked (desktop only).
+  useEffect(() => {
+    if (!communityBridge || !lccAccount) {
+      setMyLikes(new Set());
+      return;
+    }
+    communityBridge
+      .getMyLikes()
+      .then((res) => {
+        if (res.ok && res.data) setMyLikes(new Set(res.data.liked));
+      })
+      .catch(() => {});
+  }, [communityBridge, lccAccount]);
+
+  const creators = useMemo(() => buildCreatorProfiles(registry?.plugins ?? [], stats), [registry, stats]);
+
+  // Profile pictures and badges for creators with a Lichess username.
+  useEffect(() => {
+    const names = creators.map((c) => c.lichessUsername).filter((n): n is string => Boolean(n));
+    if (names.length === 0) return;
+    fetchCreatorIdentities(names)
+      .then(setCreatorIdentities)
+      .catch(() => {});
+  }, [creators]);
+
+  const handleToggleLike = async (pluginId: string) => {
+    if (!communityBridge || !lccAccount) {
+      setBanner({ kind: 'info', text: tr('dir.signInToLike') });
+      return;
+    }
+    const liked = !myLikes.has(pluginId);
+    const apply = (on: boolean, delta: number) => {
+      setMyLikes((prev) => {
+        const next = new Set(prev);
+        if (on) next.add(pluginId);
+        else next.delete(pluginId);
+        return next;
+      });
+      setStats((prev) => {
+        const cur = prev[pluginId] ?? { downloads: 0, likes: 0 };
+        return { ...prev, [pluginId]: { ...cur, likes: Math.max(0, cur.likes + delta) } };
+      });
+    };
+    apply(liked, liked ? 1 : -1);
+    const res = await communityBridge.setLike(pluginId, liked).catch(() => ({ ok: false, error: 'Network error.' }));
+    if (!res.ok) {
+      apply(!liked, liked ? -1 : 1);
+      setBanner({ kind: 'error', text: res.error ?? 'Could not save your like.' });
+    }
+  };
+
+  const countInstall = (pluginId: string) => {
+    void recordPluginInstall(pluginId).then((counted) => {
+      if (!counted) return;
+      setStats((prev) => {
+        const cur = prev[pluginId] ?? { downloads: 0, likes: 0 };
+        return { ...prev, [pluginId]: { ...cur, downloads: cur.downloads + 1 } };
+      });
+    });
+  };
 
   const installedIds = useMemo(() => new Set(plugins.map((p) => p.manifest.id)), [plugins]);
 
@@ -562,7 +695,7 @@ export const PluginsApp: React.FC = () => {
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
         const parsed = JSON.parse(String(reader.result)) as Record<string, unknown>;
         let installedPlugin: InstalledPlugin;
@@ -577,12 +710,24 @@ export const PluginsApp: React.FC = () => {
             });
             return;
           }
-          if (check.pkg.manifest.id === GAME_REVIEW_PLUGIN_ID) {
+          if (isReservedPluginId(check.pkg.manifest.id)) {
             setBanner({
               kind: 'error',
-              text: `"${GAME_REVIEW_PLUGIN_ID}" is reserved for the built-in Game Review plugin.`,
+              text: "That plugin ID is reserved for a built-in plugin.",
             });
             return;
+          }
+          if (check.pkg.integrity?.files) {
+            const actualHashes = await hashFiles(check.pkg.files);
+            for (const [rel, expectedHash] of Object.entries(check.pkg.integrity.files)) {
+              if (!actualHashes[rel] || actualHashes[rel].toLowerCase() !== expectedHash.toLowerCase()) {
+                setBanner({
+                  kind: 'error',
+                  text: `Integrity verification failed for "${rel}" in .lcc package (file was modified or corrupted).`,
+                });
+                return;
+              }
+            }
           }
           files = check.pkg.files;
           installedPlugin = {
@@ -601,10 +746,10 @@ export const PluginsApp: React.FC = () => {
             });
             return;
           }
-          if (check.manifest.id === GAME_REVIEW_PLUGIN_ID) {
+          if (isReservedPluginId(check.manifest.id)) {
             setBanner({
               kind: 'error',
-              text: `"${GAME_REVIEW_PLUGIN_ID}" is reserved for the built-in Game Review plugin.`,
+              text: "That plugin ID is reserved for a built-in plugin.",
             });
             return;
           }
@@ -694,9 +839,10 @@ export const PluginsApp: React.FC = () => {
   };
 
   const filteredBrowserPlugins = useMemo(() => {
-    const list = registry?.plugins ?? [];
+    const list = sortDirectoryEntries(registry?.plugins ?? [], stats, dirSort);
     const q = browserSearch.trim().toLowerCase();
     return list.filter((entry) => {
+      if (creatorFilter && creatorOf(entry).key !== creatorFilter) return false;
       const m = entry.manifest;
       if (browserCategory !== 'all' && m.category !== browserCategory) return false;
       if (!q) return true;
@@ -707,7 +853,7 @@ export const PluginsApp: React.FC = () => {
         m.id.toLowerCase().includes(q)
       );
     });
-  }, [registry, browserSearch, browserCategory]);
+  }, [registry, browserSearch, browserCategory, stats, dirSort, creatorFilter]);
 
   /** Browser extension / Android install: download, verify every file against its moderation hash, store. */
   const installRegistryEntryWeb = async (entry: PluginRegistryEntry) => {
@@ -720,14 +866,21 @@ export const PluginsApp: React.FC = () => {
     }
     if (!entry.moderation?.caseId) throw new Error('This plugin has no moderation record, so it cannot be installed.');
     const base = entry.rawBaseUrl.endsWith('/') ? entry.rawBaseUrl : `${entry.rawBaseUrl}/`;
-    if (!base.startsWith('https://raw.githubusercontent.com/')) throw new Error('Untrusted download location.');
+    if (!isTrustedRegistryRawUrl(base)) throw new Error('Untrusted download location.');
     const textFile = /\.(json|js|mjs|css|html|htm|md|txt|svg)$/i;
     const downloaded: Record<string, string> = {};
     for (const rel of files) {
+      if (!isSafeRelativePluginPath(rel)) {
+        throw new Error(`Unsafe plugin file path: "${rel}".`);
+      }
       if (!textFile.test(rel)) {
         throw new Error(`"${rel}" is a binary asset; this plugin can only be installed in the desktop app.`);
       }
-      const resp = await fetch(new URL(rel, base).toString(), { cache: 'no-store' });
+      const resolvedUrl = new URL(rel, base).toString();
+      if (!resolvedUrl.startsWith(base) || !isTrustedRegistryRawUrl(resolvedUrl)) {
+        throw new Error(`Untrusted download URL for "${rel}".`);
+      }
+      const resp = await fetch(resolvedUrl, { cache: 'no-store' });
       if (!resp.ok) throw new Error(`Could not download ${rel} (HTTP ${resp.status}).`);
       const text = await resp.text();
       if ((await sha256Hex(text)) !== pinned[rel].toLowerCase()) {
@@ -764,6 +917,7 @@ export const PluginsApp: React.FC = () => {
     if (!bridge) {
       try {
         await installRegistryEntryWeb(entry);
+        countInstall(entry.manifest.id);
         setBanner({ kind: 'success', text: `Installed "${entry.manifest.name}" v${entry.manifest.version}.` });
       } catch (err) {
         setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Install failed.' });
@@ -776,6 +930,7 @@ export const PluginsApp: React.FC = () => {
       const res = await bridge.installFromRegistry(entry);
       setPlugins(res.plugins);
       if (res.ok) {
+        countInstall(entry.manifest.id);
         setBanner({
           kind: 'success',
           text: `Installed "${entry.manifest.name}" v${entry.manifest.version}.`,
@@ -840,9 +995,13 @@ export const PluginsApp: React.FC = () => {
       homepage: subHomepage.trim() || undefined,
       fairPlaySafe: subFairPlay,
       entry: submissionEntry,
+      ...(effectivePermissions.includes('network')
+        ? { hosts: subHosts.split(/[\s,]+/).map((h) => h.trim()).filter(Boolean) }
+        : {}),
       ...(useEasyScript && easyScriptCode.trim() ? { easyScriptCode } : {}),
     }),
     [
+      subHosts,
       subId,
       subName,
       subVersion,
@@ -866,8 +1025,8 @@ export const PluginsApp: React.FC = () => {
       repository: submissionInput.repository || undefined,
     });
     const errors = [...base.errors];
-    if (submissionInput.id === GAME_REVIEW_PLUGIN_ID) {
-      errors.push(`"${GAME_REVIEW_PLUGIN_ID}" is reserved for the built-in Game Review plugin.`);
+    if (isReservedPluginId(submissionInput.id)) {
+      errors.push(`"${submissionInput.id}" is reserved for a built-in plugin.`);
     }
     return { valid: errors.length === 0, errors, manifest: base.manifest };
   }, [submissionInput]);
@@ -990,7 +1149,9 @@ export const PluginsApp: React.FC = () => {
           : `// ${manifest.name} (${manifest.id})\nconsole.log('[Outpost Plugin] Loaded ${manifest.id}');\n`;
     }
     if (manifest.entry?.page) {
-      files[manifest.entry.page] = `<!doctype html>\n<html lang="en"><head><meta charset="UTF-8"><title>${manifest.name}</title></head><body style="background:#161512;color:#ececec;font-family:system-ui,sans-serif;padding:24px;"><h1>${manifest.name}</h1><p>${manifest.description}</p></body></html>\n`;
+      const safeName = escapeHtml(manifest.name);
+      const safeDesc = escapeHtml(manifest.description);
+      files[manifest.entry.page] = `<!doctype html>\n<html lang="en"><head><meta charset="UTF-8"><title>${safeName}</title></head><body style="background:#161512;color:#ececec;font-family:system-ui,sans-serif;padding:24px;"><h1>${safeName}</h1><p>${safeDesc}</p></body></html>\n`;
     }
     return files;
   };
@@ -1149,7 +1310,7 @@ export const PluginsApp: React.FC = () => {
           <span className="pl-brand">
             <IconKnight size={24} />
             <span>
-              lichess<span className="pl-brand-tld">.client</span>
+              outpost
             </span>
           </span>
           {desktop?.backToLichess && (
@@ -1460,6 +1621,11 @@ export const PluginsApp: React.FC = () => {
                             {perm}
                           </span>
                         ))}
+                        {manifest.hosts && manifest.hosts.length > 0 && (
+                          <span className="pl-badge pl-badge-warn" title="Outpost.net can only reach these servers.">
+                            Talks to: {manifest.hosts.join(', ')}
+                          </span>
+                        )}
                       </div>
 
                       <div className="pl-row-actions">
@@ -1483,6 +1649,18 @@ export const PluginsApp: React.FC = () => {
                               Open
                             </button>
                           )}
+                          {manifest.id === SPOTIFY_PLUGIN_ID && (
+                            <button
+                              type="button"
+                              className="pl-btn"
+                              onClick={() => {
+                                setActiveSection('settings');
+                                window.setTimeout(() => document.getElementById('spotify-settings')?.scrollIntoView({ behavior: 'smooth' }), 50);
+                              }}
+                            >
+                              Set up
+                            </button>
+                          )}
                           {!plugin.builtin && isDesktop && (
                             <>
                               <button
@@ -1492,6 +1670,16 @@ export const PluginsApp: React.FC = () => {
                               >
                                 Open Folder
                               </button>
+                              {manifest.entry?.background && plugin.enabled && (
+                                <button
+                                  type="button"
+                                  className="pl-btn"
+                                  title="Open developer tools for this plugin's background script"
+                                  onClick={() => void bridge?.inspectBackground?.(manifest.id)}
+                                >
+                                  Inspect background
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="pl-btn"
@@ -1553,6 +1741,40 @@ export const PluginsApp: React.FC = () => {
                       </option>
                     ))}
                   </select>
+                  <select
+                    className="pl-input"
+                    value={dirSort}
+                    onChange={(e) => setDirSort(e.target.value as DirectorySort)}
+                    aria-label={tr('dir.sort')}
+                  >
+                    <option value="featured">{tr('dir.sortFeatured')}</option>
+                    <option value="popular">{tr('dir.sortPopular')}</option>
+                    <option value="liked">{tr('dir.sortLiked')}</option>
+                    <option value="name">{tr('dir.sortName')}</option>
+                  </select>
+                  <div className="pl-segmented" role="tablist">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={dirView === 'plugins'}
+                      className={`pl-seg ${dirView === 'plugins' ? 'active' : ''}`}
+                      onClick={() => setDirView('plugins')}
+                    >
+                      {tr('dir.plugins')}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={dirView === 'creators'}
+                      className={`pl-seg ${dirView === 'creators' ? 'active' : ''}`}
+                      onClick={() => {
+                        setDirView('creators');
+                        setCreatorFilter(null);
+                      }}
+                    >
+                      {tr('dir.creators')}
+                    </button>
+                  </div>
                   <button type="button" className="pl-btn" onClick={() => void loadRegistry(true)} disabled={loadingRegistry}>
                     <IconRefresh size={13} /> {loadingRegistry ? 'Loading…' : 'Refresh'}
                   </button>
@@ -1579,11 +1801,125 @@ export const PluginsApp: React.FC = () => {
                   </a>
                 </p>
 
+                {installRequest && registry && (() => {
+                  const entry = registry.plugins.find((e) => e.manifest.id === installRequest);
+                  const installed = entry ? plugins.find((p) => p.manifest.id === entry.manifest.id) : undefined;
+                  return (
+                    <div className="pl-install-prompt" role="alertdialog" aria-label={tr('dir.installPromptTitle')}>
+                      <h3>{tr('dir.installPromptTitle')}</h3>
+                      <p>
+                        {entry
+                          ? tr('dir.installPromptBody', { name: entry.manifest.name, author: creatorOf(entry).displayName })
+                          : tr('dir.installPromptMissing', { id: installRequest })}
+                      </p>
+                      {entry && <p className="pl-row-desc">{entry.manifest.description}</p>}
+                      <div className="pl-row-actions">
+                        <button type="button" className="pl-btn" onClick={() => setInstallRequest(null)}>
+                          {tr('dir.cancel')}
+                        </button>
+                        {entry && (
+                          <button
+                            type="button"
+                            className="pl-btn pl-btn-primary"
+                            disabled={busyId === entry.manifest.id || (Boolean(installed) && installed?.manifest.version === entry.manifest.version)}
+                            onClick={() => {
+                              setInstallRequest(null);
+                              void handleInstallRegistry(entry);
+                            }}
+                          >
+                            {tr('dir.install')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {dirView === 'creators' && (
+                  <div className="pl-list">
+                    {creators.map((c) => {
+                      const identity = c.lichessUsername ? creatorIdentities[c.lichessUsername.toLowerCase()] : undefined;
+                      return (
+                        <article key={c.key} className="pl-row pl-creator-row">
+                          <div className="pl-row-head">
+                            <div className="pl-creator-id">
+                              {identity?.avatarUrl ? (
+                                <img className="pl-creator-avatar" src={identity.avatarUrl} alt="" />
+                              ) : (
+                                <span className="pl-creator-avatar pl-creator-initial">{c.displayName.slice(0, 1).toUpperCase()}</span>
+                              )}
+                              <div>
+                                <h3 className="pl-row-title">
+                                  {c.displayName}
+                                  {c.official && <span className="pl-badge pl-badge-safe">{tr('dir.official')}</span>}
+                                  {c.popular && <span className="pl-badge pl-badge-popular">★ {tr('dir.popularCreator')}</span>}
+                                  {identity?.badges.map((b) => (
+                                    <span
+                                      key={b}
+                                      className="pl-badge"
+                                      title={LCC_BADGE_CATALOG[b].description}
+                                      style={{ background: LCC_BADGE_CATALOG[b].bg, color: LCC_BADGE_CATALOG[b].fg, borderColor: LCC_BADGE_CATALOG[b].border }}
+                                    >
+                                      {LCC_BADGE_CATALOG[b].label}
+                                    </span>
+                                  ))}
+                                </h3>
+                                <div className="pl-row-meta">
+                                  {tr('dir.creatorPlugins', { count: c.pluginIds.length })} · {tr('dir.downloads', { count: formatCount(c.totalDownloads) })} ·{' '}
+                                  {tr('dir.likes', { count: formatCount(c.totalLikes) })}
+                                </div>
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              {c.url && (
+                                <a
+                                  className="pl-btn"
+                                  href={c.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  onClick={(e) => {
+                                    if (bridge) {
+                                      e.preventDefault();
+                                      void bridge.openExternal(c.url!);
+                                    }
+                                  }}
+                                >
+                                  {tr('dir.profile')}
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                className="pl-btn pl-btn-primary"
+                                onClick={() => {
+                                  setCreatorFilter(c.key);
+                                  setDirView('plugins');
+                                }}
+                              >
+                                {tr('dir.viewCreator', { name: c.displayName })}
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {dirView === 'plugins' && creatorFilter && (
+                  <p className="pl-dir-note">
+                    <button type="button" className="pl-link-btn" onClick={() => { setCreatorFilter(null); setDirView('creators'); }}>
+                      {tr('dir.allCreators')}
+                    </button>{' '}
+                    · {creators.find((c) => c.key === creatorFilter)?.displayName}
+                  </p>
+                )}
+
                 {!registry && loadingRegistry && <p className="pl-dir-note">Loading the directory…</p>}
                 {registry && filteredBrowserPlugins.length === 0 && (
                   <p className="pl-dir-note">No plugins match your search yet.</p>
                 )}
 
+                {dirView === 'plugins' && (
                 <div className="pl-list">
                   {filteredBrowserPlugins.map((entry) => {
                     const m = entry.manifest;
@@ -1591,6 +1927,10 @@ export const PluginsApp: React.FC = () => {
                     const isBusy = busyId === m.id;
                     const hasUpdate = Boolean(installed && installed.manifest.version !== m.version);
                     const reportUrl = `${PLUGIN_REPORT_URL}&plugin-id=${encodeURIComponent(m.id)}`;
+                    const creator = creatorOf(entry);
+                    const creatorProfile = creators.find((c) => c.key === creator.key);
+                    const s = stats[m.id] ?? { downloads: 0, likes: 0 };
+                    const liked = myLikes.has(m.id);
                     return (
                       <article key={m.id} className="pl-row">
                         <div className="pl-row-head">
@@ -1600,7 +1940,31 @@ export const PluginsApp: React.FC = () => {
                               {m.name}
                             </h3>
                             <div className="pl-row-meta">
-                              v{m.version} · by {entry.submittedBy ? `@${entry.submittedBy}` : m.author} · <code>{m.id}</code>
+                              v{m.version} · {tr('dir.by')}{' '}
+                              <button
+                                type="button"
+                                className="pl-link-btn"
+                                onClick={() => {
+                                  setCreatorFilter(creator.key);
+                                  setDirView('plugins');
+                                }}
+                                title={tr('dir.viewCreator', { name: creator.displayName })}
+                              >
+                                {creator.displayName}
+                              </button>
+                              {creatorProfile?.popular && <span className="pl-badge pl-badge-popular">★ {tr('dir.popularCreator')}</span>} · <code>{m.id}</code>
+                            </div>
+                            <div className="pl-row-stats">
+                              <span title={tr('dir.downloads', { count: s.downloads })}>⬇ {formatCount(s.downloads)}</span>
+                              <button
+                                type="button"
+                                className={`pl-like ${liked ? 'liked' : ''}`}
+                                aria-pressed={liked}
+                                onClick={() => void handleToggleLike(m.id)}
+                                title={communityBridge && lccAccount ? (liked ? tr('dir.liked') : tr('dir.like')) : tr('dir.signInToLike')}
+                              >
+                                {liked ? '♥' : '♡'} {formatCount(s.likes)}
+                              </button>
                             </div>
                           </div>
                           <button
@@ -1657,6 +2021,7 @@ export const PluginsApp: React.FC = () => {
                     );
                   })}
                 </div>
+                )}
               </div>
             </div>
           )}
@@ -1890,6 +2255,22 @@ export const PluginsApp: React.FC = () => {
                     </div>
                   </div>
 
+                  {subPermissions.includes('network') && (
+                    <div className="pl-field full">
+                      <label className="pl-label">Servers your plugin talks to *</label>
+                      <input
+                        className="pl-input"
+                        value={subHosts}
+                        onChange={(e) => setSubHosts(e.target.value)}
+                        placeholder="api.example.com, *.twitch.tv, localhost:4455"
+                        spellCheck={false}
+                      />
+                      <span className="pl-setting-desc">
+                        Host names only (no https://). Outpost.net refuses every other server. Plain http:// only works for localhost and IP addresses.
+                      </span>
+                    </div>
+                  )}
+
                   <div className="pl-field full">
                     <label className="pl-perm-item" style={{ borderColor: 'rgba(54, 146, 231, 0.4)' }}>
                       <input
@@ -1952,7 +2333,7 @@ export const PluginsApp: React.FC = () => {
                                 if (!inferred.includes('review-hook')) {
                                   nextPerms.add('lichess-dom');
                                 }
-                                if (/\bLC\.(save|load)\b/.test(recipe.code)) {
+                                if (/\b(Outpost|LC)\.(save|load)\b/.test(recipe.code)) {
                                   nextPerms.add('storage');
                                 }
                                 setSubPermissions(Array.from(nextPerms));
@@ -2139,6 +2520,49 @@ export const PluginsApp: React.FC = () => {
                   </span>
                 )}
               </div>
+
+              <div className="pl-setting-row">
+                <div className="pl-setting-info">
+                  <div className="pl-setting-title">{tr('settings.language')}</div>
+                  <div className="pl-setting-desc">{tr('settings.languageHelp')}</div>
+                </div>
+                <select
+                  className="pl-select"
+                  style={{ maxWidth: 260 }}
+                  value={language}
+                  onChange={(e) => isLanguageCode(e.target.value) && setLanguage(e.target.value)}
+                >
+                  {LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="pl-setting-row">
+                <div className="pl-setting-info">
+                  <div className="pl-setting-title">{tr('settings.shareCounts')}</div>
+                  <div className="pl-setting-desc">{tr('settings.shareCountsHelp')}</div>
+                </div>
+                <label className="pl-switch">
+                  <input
+                    type="checkbox"
+                    checked={countInstalls}
+                    onChange={(e) => {
+                      setInstallCountingEnabled(e.target.checked);
+                      setCountInstalls(e.target.checked);
+                    }}
+                  />
+                  <span className="pl-switch-track">
+                    <span className="pl-switch-thumb" />
+                  </span>
+                </label>
+              </div>
+
+              <VoiceChatSettings />
+
+              <SpotifySettings />
 
               <div className="pl-setting-row">
                 <div className="pl-setting-info">

@@ -1429,8 +1429,15 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
       explanation: `${san} is a double check: two pieces give check at once, so only a king move can answer.${clockSuffix}`,
     };
   }
-  const wonMaterialByCapture =
-    facts.playedNet >= 2 && facts.playedGain && Boolean(fenBefore && uci && new Chess(fenBefore).get(uci.slice(2, 4) as Square));
+  let hasTargetOnTo = false;
+  if (fenBefore && uci && uci.length >= 4) {
+    try {
+      hasTargetOnTo = Boolean(new Chess(fenBefore).get(uci.slice(2, 4) as Square));
+    } catch {
+      hasTargetOnTo = false;
+    }
+  }
+  const wonMaterialByCapture = facts.playedNet >= 2 && facts.playedGain && hasTargetOnTo;
   if (
     wonMaterialByCapture &&
     !fork &&
@@ -1552,7 +1559,14 @@ export function generateCoachNote(input: CoachInput): CoachOutput {
         : `${san} wins ${facts.playedGain} (${facts.playedLine}).${clockSuffix}`,
     };
   }
-  const isCaptureMove = Boolean(fenBefore && uci && new Chess(fenBefore).get(uci.slice(2, 4) as Square));
+  let isCaptureMove = false;
+  if (fenBefore && uci && uci.length >= 4) {
+    try {
+      isCaptureMove = Boolean(new Chess(fenBefore).get(uci.slice(2, 4) as Square));
+    } catch {
+      isCaptureMove = false;
+    }
+  }
   if (isPositiveMove && !decided) {
     if (deniesCastling) {
       const trade = isQueenTrade(fenBefore, uci) ? 'trades queens and ' : '';

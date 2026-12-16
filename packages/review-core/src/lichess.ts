@@ -152,6 +152,16 @@ export async function fetchLichessGame(gameIdOrUrl: string, token?: string): Pro
   return normalizeLichessGame(data);
 }
 
+const LICHESS_USERNAME_RE = /^[a-zA-Z0-9_-]{2,30}$/;
+
+function assertValidLichessUsername(username: string): string {
+  const clean = (username || '').trim();
+  if (!LICHESS_USERNAME_RE.test(clean)) {
+    throw new Error('Invalid Lichess username.');
+  }
+  return clean;
+}
+
 /**
  * Fetches a user's past finished games (with clock timestamps).
  */
@@ -159,6 +169,7 @@ export async function fetchRecentUserGames(
   username: string,
   options: { max?: number; since?: number; until?: number; token?: string } = {}
 ): Promise<LichessGame[]> {
+  const safeUser = assertValidLichessUsername(username);
   const params = new URLSearchParams({
     max: String(options.max ?? 10),
     opening: 'true',
@@ -171,7 +182,7 @@ export async function fetchRecentUserGames(
   if (options.since) params.set('since', String(options.since));
   if (options.until) params.set('until', String(options.until));
 
-  const url = `${LICHESS_ORIGIN}/api/games/user/${encodeURIComponent(username)}?${params.toString()}`;
+  const url = `${LICHESS_ORIGIN}/api/games/user/${encodeURIComponent(safeUser)}?${params.toString()}`;
   const res = await fetch(url, {
     headers: buildHeaders(options.token, 'application/x-ndjson'),
   });
@@ -207,6 +218,7 @@ export async function fetchAllUserGames(
     signal?: AbortSignal;
   } = {}
 ): Promise<LichessGame[]> {
+  const safeUser = assertValidLichessUsername(username);
   const params = new URLSearchParams({
     opening: 'true',
     moves: 'true',
@@ -217,7 +229,7 @@ export async function fetchAllUserGames(
   if (options.max) params.set('max', String(options.max));
   if (options.since) params.set('since', String(options.since));
 
-  const url = `${LICHESS_ORIGIN}/api/games/user/${encodeURIComponent(username)}?${params.toString()}`;
+  const url = `${LICHESS_ORIGIN}/api/games/user/${encodeURIComponent(safeUser)}?${params.toString()}`;
   const res = await fetch(url, {
     headers: buildHeaders(options.token, 'application/x-ndjson'),
     signal: options.signal,

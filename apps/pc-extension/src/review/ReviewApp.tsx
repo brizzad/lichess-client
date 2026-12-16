@@ -24,6 +24,10 @@ import {
   generatePersonalizedWrapUp,
   generateProfileScoutingReport,
   getCapturedPieces,
+  isImportedGameId,
+  looksLikePgn,
+  parsePgnGame,
+  type MessageKey,
   lineToWhiteWinPct,
   materialBalance,
   normalizeGameModeBucket,
@@ -47,6 +51,12 @@ import { isTtsSupported, speakCoachText, stopCoachSpeech } from './ttsEngine';
 import { AdvancedInsightsPanel } from './AdvancedInsightsPanel';
 import { PlayVsCoachPanel, type PlayCoachInitialPosition } from './PlayVsCoachPanel';
 import { TrainingHubPanel, type TrainingHubTab } from './TrainingHubPanel';
+import { TacticsMissedPanel } from './TacticsMissedPanel';
+import { GifExportDialog } from './GifExportDialog';
+import { PgnImportDialog, type PgnSide } from './PgnImportDialog';
+import { FIRST_RUN_GAME_COUNT, OnboardingFlow } from './OnboardingFlow';
+import { loadReviewSettings } from './reviewSettingsStore';
+import { useI18n } from '../i18n/useI18n';
 import {
   getPlayerProfile,
   getReviewReport,
@@ -170,10 +180,45 @@ function normalizeUsername(raw: string): string {
   return raw.trim().replace(/^@+/, '');
 }
 
+/** Games reviewed from pasted PGN, kept so they can be re-analyzed and shown from the right side. */
+const IMPORTED_GAMES_KEY = 'outpost.importedGames.v1';
+const MAX_IMPORTED_GAMES = 50;
+
+interface ImportedGameRecord {
+  game: LichessGame;
+  side: PgnSide;
+}
+
+function loadImportedGames(): Record<string, ImportedGameRecord> {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(IMPORTED_GAMES_KEY) ?? '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveImportedGame(record: ImportedGameRecord): void {
+  const all = loadImportedGames();
+  delete all[record.game.id];
+  all[record.game.id] = record;
+  const ids = Object.keys(all);
+  for (const id of ids.slice(0, Math.max(0, ids.length - MAX_IMPORTED_GAMES))) delete all[id];
+  try {
+    window.localStorage.setItem(IMPORTED_GAMES_KEY, JSON.stringify(all));
+  } catch {
+    // storage full: the review itself is still saved
+  }
+}
+
 function resolveUserOrientation(
-  report: Pick<GameReviewReport, 'white' | 'black'>,
+  report: Pick<GameReviewReport, 'white' | 'black'> & { gameId?: string },
   username: string
 ): 'white' | 'black' {
+  if (report.gameId && isImportedGameId(report.gameId)) {
+    const side = loadImportedGames()[report.gameId]?.side;
+    if (side === 'white' || side === 'black') return side;
+  }
   const clean = normalizeUsername(username).toLowerCase();
   if (!clean) return 'white';
   if (report.black.name.trim().toLowerCase() === clean) return 'black';
@@ -181,6 +226,11 @@ function resolveUserOrientation(
 }
 
 export const ReviewApp: React.FC = () => {
+  const { t, language, setLanguage } = useI18n();
+  const [pgnDialog, setPgnDialog] = useState<{ text: string; error?: string } | null>(null);
+  const [gifOpen, setGifOpen] = useState(false);
+  /** Stays on until the welcome steps are finished, even after the username is saved in step 1. */
+  const [onboardingActive, setOnboardingActive] = useState(false);
   const [gameIdInput, setGameIdInput] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('gameId') ?? '';
@@ -260,6 +310,8 @@ export const ReviewApp: React.FC = () => {
   const [coachInitialPosition, setCoachInitialPosition] = useState<PlayCoachInitialPosition | null>(null);
   const [trainingHubOpen, setTrainingHubOpen] = useState(false);
   const [trainingHubTab, setTrainingHubTab] = useState<TrainingHubTab>('plan');
+  const [tacticsMissedOpen, setTacticsMissedOpen] = useState(false);
+  const [tacticsRefreshKey, setTacticsRefreshKey] = useState(0);
   const [completedDrillIds, setCompletedDrillIds] = useState<string[]>(() => {
     try {
       const raw = window.localStorage.getItem('lichessclient.completedDrills.v1');
@@ -283,13 +335,21 @@ export const ReviewApp: React.FC = () => {
   };
   const openCoachWithPosition = (pos: PlayCoachInitialPosition | null) => {
     setTrainingHubOpen(false);
+    setTacticsMissedOpen(false);
     setCoachInitialPosition(pos);
     setPlayCoachOpen(true);
   };
   const openTrainingHub = (tab: TrainingHubTab = 'plan') => {
     setPlayCoachOpen(false);
+    setTacticsMissedOpen(false);
     setTrainingHubTab(tab);
     setTrainingHubOpen(true);
+  };
+  const openTacticsMissed = () => {
+    setPlayCoachOpen(false);
+    setTrainingHubOpen(false);
+    setTacticsRefreshKey((k) => k + 1);
+    setTacticsMissedOpen(true);
   };
   const [pluginHookTick, setPluginHookTick] = useState(0);
   const [playBotStartFen, setPlayBotStartFen] = useState<string>('');
@@ -381,6 +441,7 @@ export const ReviewApp: React.FC = () => {
         setUsernameDraft(clean);
       }
       setUsernameLoaded(true);
+      if (!clean) setOnboardingActive(true);
       if (clean && gameIdInput) {
         runReview(gameIdInput, false, clean);
       }
@@ -481,20 +542,12 @@ export const ReviewApp: React.FC = () => {
     return savedUserGames.filter((g) => normalizeGameModeBucket(g.speed) === profileModeFilter);
   }, [savedUserGames, profileModeFilter]);
 
-  const batchAnalyzeRecentGames = async (count = trainBatchCount) => {
-    const u = profileUser.trim();
+  const batchAnalyzeRecentGames = async (count = trainBatchCount, usernameOverride?: string) => {
+    const u = (usernameOverride ?? profileUser).trim();
     if (!u) return;
 
     const token = await getSavedToken();
-    const savedSettings = await new Promise<Partial<ReviewSettings>>((resolve) => {
-      if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
-        chrome.storage.sync.get(['mode', 'manualElo', 'explanationStyle'], (res) =>
-          resolve(res as Partial<ReviewSettings>)
-        );
-      } else {
-        resolve({});
-      }
-    });
+    const { lichessUsername: _ignored, ...savedSettings } = await loadReviewSettings();
 
     let pool = filteredUserGames;
     if (pool.length === 0) {
@@ -545,6 +598,7 @@ export const ReviewApp: React.FC = () => {
         const updatedProfile = await recordReviewedGameInProfile(reviewed, u);
         if (updatedProfile) setProfile(updatedProfile);
         setReviewedIds((prev) => new Set([...prev, g.id]));
+        setTacticsRefreshKey((k) => k + 1);
         doneCount++;
       } catch {
         // skip individual error and continue
@@ -595,7 +649,91 @@ export const ReviewApp: React.FC = () => {
     }
   };
 
+  /** Reviews a game that came from pasted PGN rather than from Lichess. */
+  const runImportedGameReview = async (record: ImportedGameRecord, forceReanalyze = false, usernameOverride?: string) => {
+    const { game, side } = record;
+    setError('');
+    setPgnDialog(null);
+    setProgressPct(5);
+    setLoadingMsg('Checking local cache...');
+    try {
+      const activeUser = normalizeUsername(usernameOverride || savedUsername || profileUser || '');
+      const cached = forceReanalyze ? null : await getReviewReport(game.id);
+      if (cached && cached.moves[0]?.refutationLineSan !== undefined) {
+        setReport(cached);
+        setOrientation(resolveUserOrientation(cached, activeUser));
+        setPlyIdx(0);
+        setActiveTab('overview');
+        setLoadingMsg('');
+        setProgressPct(0);
+        return;
+      }
+      const { lichessUsername: _ignored, ...savedSettings } = await loadReviewSettings();
+      if (!evaluatorRef.current) {
+        evaluatorRef.current = new StandaloneEvaluator();
+      }
+      // With "find me by name", the username decides the side; otherwise the chosen side does.
+      const username =
+        side === 'auto' ? activeUser : side === 'white' ? game.white.name : game.black.name;
+      const reviewed = await analyzeGame(
+        game,
+        evaluatorRef.current,
+        { ...savedSettings, username, perspective: side === 'auto' ? 'auto' : side, depth: 14, useCloudEval: true },
+        (p) => {
+          if (p.stage === 'engine' || p.stage === 'cloud') {
+            setProgressPct(5 + Math.round((p.completed / Math.max(1, p.total)) * 90));
+            setLoadingMsg(t('import.analyzing', { done: p.completed, total: p.total }));
+          } else if (p.stage === 'classifying') {
+            setProgressPct(98);
+            setLoadingMsg('Building Coach Report...');
+          }
+        }
+      );
+      await saveReviewReport(reviewed);
+      setReviewedIds((prev) => new Set([...prev, reviewed.gameId]));
+      setReport(reviewed);
+      setOrientation(resolveUserOrientation(reviewed, activeUser));
+      setPlyIdx(0);
+      setActiveTab('overview');
+      setLoadingMsg('');
+      setProgressPct(0);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setLoadingMsg('');
+      setProgressPct(0);
+    }
+  };
+
+  const runPgnReview = async (pgnText: string, side: PgnSide) => {
+    const parsed = parsePgnGame(pgnText);
+    if (!parsed.ok) {
+      setPgnDialog({ text: pgnText, error: parsed.error });
+      return;
+    }
+    if ('lichessGameId' in parsed) {
+      setPgnDialog(null);
+      setGameIdInput(parsed.lichessGameId);
+      await runReview(parsed.lichessGameId);
+      return;
+    }
+    const record: ImportedGameRecord = { game: parsed.game, side };
+    saveImportedGame(record);
+    setGameIdInput('');
+    await runImportedGameReview(record, true);
+  };
+
   const runReview = async (rawId: string, forceReanalyze = false, usernameOverride?: string) => {
+    if (looksLikePgn(rawId)) {
+      setPgnDialog({ text: rawId });
+      return;
+    }
+    if (isImportedGameId(rawId.trim())) {
+      const record = loadImportedGames()[rawId.trim()];
+      if (record) {
+        await runImportedGameReview(record, forceReanalyze, usernameOverride);
+        return;
+      }
+    }
     const cleaned = extractLichessGameId(rawId);
     if (!cleaned) {
       setError('Could not find a valid Lichess game ID. Paste a link like https://lichess.org/game/uCdR5fh53LK9');
@@ -607,15 +745,7 @@ export const ReviewApp: React.FC = () => {
     setLoadingMsg('Checking local cache...');
     try {
       const cached = forceReanalyze ? null : await getReviewReport(cleaned);
-      const savedSettings = await new Promise<Partial<ReviewSettings> & { lichessUsername?: string }>((resolve) => {
-        if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
-          chrome.storage.sync.get(['mode', 'manualElo', 'lichessUsername', 'explanationStyle'], (res) =>
-            resolve(res as Partial<ReviewSettings> & { lichessUsername?: string })
-          );
-        } else {
-          resolve({});
-        }
-      });
+      const savedSettings: Partial<ReviewSettings> & { lichessUsername?: string } = await loadReviewSettings();
       const activeUser = normalizeUsername(
         usernameOverride || savedUsername || profileUser || savedSettings.lichessUsername || ''
       );
@@ -1440,6 +1570,7 @@ export const ReviewApp: React.FC = () => {
     pluginHookTick,
     playCoachOpen,
     trainingHubOpen,
+    tacticsMissedOpen,
   ]);
 
   const switchMode = (mode: ReviewMode, manualElo?: number) => {
@@ -1689,15 +1820,6 @@ export const ReviewApp: React.FC = () => {
           }
         }
       }
-      for (const listeners of reg.moveListeners.values()) {
-        for (const fn of listeners) {
-          try {
-            fn({ ...hookCtx, headline, explanation });
-          } catch {
-            // ignore plugin listener error
-          }
-        }
-      }
     }
 
     return {
@@ -1707,6 +1829,45 @@ export const ReviewApp: React.FC = () => {
       activeVisualArrows: arrows,
     };
   }, [currentMove, showBestArrow, effectiveShowThreatArrows, pluginHookTick]);
+
+  // Dispatch plugin move listeners in an effect (never inside useMemo) to avoid
+  // StrictMode double-fire and render-phase state updates.
+  useEffect(() => {
+    if (!currentMove) return;
+    const reg = (
+      window as unknown as {
+        __lichessClientReviewHooks?: {
+          moveListeners: Map<string, Array<(ctx: unknown) => void>>;
+        };
+      }
+    ).__lichessClientReviewHooks;
+    if (!reg) return;
+    const hookCtx = {
+      ply: currentMove.ply,
+      moveNumber: currentMove.moveNumber,
+      color: currentMove.color,
+      san: currentMove.san,
+      uci: currentMove.uci,
+      fenBefore: currentMove.fenBefore,
+      fenAfter: currentMove.fenAfter,
+      bestMoveSan: currentMove.bestMoveSan,
+      bestMoveUci: currentMove.bestMoveUci,
+      classification: currentMove.classificationEffective,
+      epLoss: currentMove.epLoss,
+      motifs: currentMove.motifs,
+      headline: effectiveCoachHeadline,
+      explanation: effectiveCoachExplanation,
+    };
+    for (const listeners of reg.moveListeners.values()) {
+      for (const fn of listeners) {
+        try {
+          fn(hookCtx);
+        } catch {
+          // ignore plugin listener error
+        }
+      }
+    }
+  }, [currentMove, effectiveCoachHeadline, effectiveCoachExplanation]);
 
   // Group moves into White/Black pairs for Lichess two-column notation table
   const moveRows = useMemo(() => {
@@ -1820,7 +1981,7 @@ export const ReviewApp: React.FC = () => {
           <span className="li-brand-wordmark">
             <IconKnight size={22} />
             <span>
-              lichess<span className="li-brand-tld">.review</span>
+              outpost<span className="li-brand-tld">.review</span>
             </span>
           </span>
           {engineStatus && <span className="li-engine-pill">{engineStatus.label}</span>}
@@ -1876,6 +2037,21 @@ export const ReviewApp: React.FC = () => {
           >
             {trainingHubOpen ? '← Back to Review' : 'Training Hub'}
           </button>
+          <button
+            type="button"
+            className={`li-btn ${tacticsMissedOpen ? 'blue' : ''}`}
+            onClick={() => {
+              if (tacticsMissedOpen) {
+                setTacticsMissedOpen(false);
+              } else {
+                openTacticsMissed();
+              }
+            }}
+            title="Drill every tactic you missed across reviewed & coach-trained games with spot-rate overview"
+            style={{ padding: '4px 10px', fontSize: 12 }}
+          >
+            {tacticsMissedOpen ? '← Back to Review' : '🎯 Tactics I Missed'}
+          </button>
         </div>
 
         <form
@@ -1888,7 +2064,14 @@ export const ReviewApp: React.FC = () => {
           <input
             value={gameIdInput}
             onChange={(e) => setGameIdInput(e.target.value)}
-            placeholder="Paste Lichess game URL or ID"
+            onPaste={(e) => {
+              const pasted = e.clipboardData.getData('text');
+              if (looksLikePgn(pasted)) {
+                e.preventDefault();
+                setPgnDialog({ text: pasted });
+              }
+            }}
+            placeholder={t('import.placeholder')}
             style={{
               padding: '6px 10px',
               borderRadius: 3,
@@ -1899,7 +2082,10 @@ export const ReviewApp: React.FC = () => {
             }}
           />
           <button type="submit" className="li-btn green" disabled={!savedUsername}>
-            Review
+            {t('import.review')}
+          </button>
+          <button type="button" className="li-btn" disabled={!savedUsername} onClick={() => setPgnDialog({ text: '' })}>
+            {t('import.pgnButton')}
           </button>
           {report && (
             <button
@@ -1908,11 +2094,24 @@ export const ReviewApp: React.FC = () => {
               title="Force fresh Stockfish 19 re-analysis"
               onClick={() => runReview(report.gameId, true)}
             >
-              ↻ Re-Analyze
+              ↻ {t('import.reanalyze')}
             </button>
           )}
         </form>
       </header>
+
+      {pgnDialog && (
+        <PgnImportDialog
+          initialText={pgnDialog.text}
+          error={pgnDialog.error}
+          t={t}
+          onClose={() => setPgnDialog(null)}
+          onSubmit={(text, side) => void runPgnReview(text, side)}
+        />
+      )}
+      {gifOpen && report && (
+        <GifExportDialog report={report} orientation={orientation} classColors={CLASS_META} t={t} onClose={() => setGifOpen(false)} />
+      )}
 
       <main className="li-shell">
         {playCoachOpen ? (
@@ -1926,6 +2125,19 @@ export const ReviewApp: React.FC = () => {
               setCoachInitialPosition(null);
             }}
             onAnalyzeTrainingGame={(g) => void runTrainingGameReview(g)}
+          />
+        ) : tacticsMissedOpen ? (
+          <TacticsMissedPanel
+            username={savedUsername || profileUser || ''}
+            refreshKey={tacticsRefreshKey}
+            isTrainingCoach={isTraining}
+            onTrainCoach={() => void batchAnalyzeRecentGames(trainBatchCount)}
+            onStartCoachSession={(pos) => openCoachWithPosition(pos)}
+            onOpenGameReview={(gid) => {
+              setTacticsMissedOpen(false);
+              void runReview(gid);
+            }}
+            onClose={() => setTacticsMissedOpen(false)}
           />
         ) : trainingHubOpen ? (
           <TrainingHubPanel
@@ -1943,65 +2155,25 @@ export const ReviewApp: React.FC = () => {
           />
         ) : (
           <>
-        {usernameLoaded && !savedUsername ? (
-          <div
-            className="li-panel"
-            style={{ maxWidth: 480, margin: '48px auto', padding: 24 }}
-          >
-            <h2
-              style={{
-                margin: '0 0 8px 0',
-                color: 'var(--li-text-bright)',
-                fontSize: 20,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 8,
-              }}
-            >
-              <IconKnight size={20} /> Enter Your Lichess Username
-            </h2>
-            <p style={{ margin: '0 0 16px 0', lineHeight: 1.5, color: 'var(--li-text)' }}>
-              Your Lichess username is required so LichessReview always places{' '}
-              <strong style={{ color: 'var(--li-text-bright)' }}>you on the bottom of the board</strong>{' '}
-              — matching how you viewed the game when you played it (White or Black) — and tailors Coach
-              feedback to your side.
-            </p>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const saved = persistUsername(usernameDraft);
-                if (saved && gameIdInput) {
-                  runReview(gameIdInput, false, saved);
-                }
-              }}
-              style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
-            >
-              <label style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--li-text-bright)' }}>
-                Lichess Username <span style={{ color: '#ff8a80' }}>*</span>
-              </label>
-              <input
-                value={usernameDraft}
-                onChange={(e) => setUsernameDraft(e.target.value)}
-                placeholder="your_lichess_username"
-                autoFocus
-                required
-                style={{
-                  padding: '10px 12px',
-                  borderRadius: 3,
-                  border: '1px solid var(--li-border)',
-                  background: 'var(--li-inset)',
-                  color: 'var(--li-text-bright)',
-                  fontSize: 14,
-                }}
-              />
-              {usernameError && (
-                <div style={{ fontSize: 12.5, color: '#ff8a80' }}>{usernameError}</div>
-              )}
-              <button type="submit" className="li-btn green full">
-                {gameIdInput ? 'Save Username & Review Game' : 'Save Username & Continue'}
-              </button>
-            </form>
-          </div>
+        {onboardingActive || (usernameLoaded && !savedUsername) ? (
+          <OnboardingFlow
+            t={t}
+            language={language}
+            setLanguage={setLanguage}
+            initialUsername={usernameDraft}
+            pendingGame={Boolean(gameIdInput)}
+            saveUsername={(raw) => persistUsername(raw)}
+            usernameError={usernameError}
+            onFinish={({ username, reviewRecent }) => {
+              setOnboardingActive(false);
+              if (gameIdInput) {
+                void runReview(gameIdInput, false, username);
+              } else if (reviewRecent) {
+                setActiveTab('profile');
+                void batchAnalyzeRecentGames(FIRST_RUN_GAME_COUNT, username);
+              }
+            }}
+          />
         ) : (
         <>
         {loadingMsg && (
@@ -2028,6 +2200,17 @@ export const ReviewApp: React.FC = () => {
             style={{ padding: 14, marginBottom: 16, borderColor: '#ca3431', color: '#ff8a80' }}
           >
             {error}
+          </div>
+        )}
+
+        {!report && syncingMsg && (
+          <div className="li-panel" style={{ padding: 14, marginBottom: 16, display: 'flex', gap: 10, alignItems: 'center' }}>
+            <span style={{ flex: 1, color: '#a4d96c' }}>{syncingMsg}</span>
+            {isTraining && (
+              <button type="button" className="li-btn" onClick={() => (trainCancelRef.current = true)}>
+                Stop
+              </button>
+            )}
           </div>
         )}
 
@@ -2666,13 +2849,21 @@ export const ReviewApp: React.FC = () => {
                           <IconX size={13} /> Stop Training
                         </button>
                       ) : (
-                        <button
-                          className="li-btn blue"
-                          style={{ marginLeft: 'auto' }}
-                          onClick={() => batchAnalyzeRecentGames(trainBatchCount)}
-                        >
-                          <IconBolt size={13} /> Train on {trainBatchCount} {GAMEMODE_LABEL[profileModeFilter]}
-                        </button>
+                        <div style={{ display: 'flex', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
+                          <button
+                            className="li-btn blue"
+                            onClick={() => batchAnalyzeRecentGames(trainBatchCount)}
+                          >
+                            <IconBolt size={13} /> Train on {trainBatchCount} {GAMEMODE_LABEL[profileModeFilter]}
+                          </button>
+                          <button
+                            className="li-btn"
+                            onClick={openTacticsMissed}
+                            title="View your tactical spot-rate overview and drill tactics you missed across all reviewed & trained games"
+                          >
+                            🎯 Tactics I Missed
+                          </button>
+                        </div>
                       )}
                     </div>
 
@@ -3192,8 +3383,10 @@ export const ReviewApp: React.FC = () => {
                                 `Lichess Game Review — ${report.white.name} vs ${report.black.name}`,
                                 `Accuracy: White ${w.accuracy.toFixed(1)}% (Est. ${w.estimatedRating}) | Black ${b.accuracy.toFixed(1)}% (Est. ${b.estimatedRating})`,
                                 `Brilliant: ${w.counts.brilliant ?? 0}/${b.counts.brilliant ?? 0} · Great: ${w.counts.great ?? 0}/${b.counts.great ?? 0} · Best: ${w.counts.best ?? 0}/${b.counts.best ?? 0} · Blunders: ${w.counts.blunder ?? 0}/${b.counts.blunder ?? 0}`,
-                                `https://lichess.org/${report.gameId}`,
-                              ].join('\n');
+                                isImportedGameId(report.gameId) ? report.url : `https://lichess.org/${report.gameId}`,
+                              ]
+                                .filter(Boolean)
+                                .join('\n');
                               navigator.clipboard?.writeText(text).then(() => {
                                 setSummaryCopied(true);
                                 setTimeout(() => setSummaryCopied(false), 2000);
@@ -3202,6 +3395,9 @@ export const ReviewApp: React.FC = () => {
                             title="Copy a shareable Game Review summary"
                           >
                             {summaryCopied ? <><IconCheck size={11} /> Summary Copied</> : <><IconCopy size={11} /> Share Summary</>}
+                          </button>
+                          <button className="niche-btn" onClick={() => setGifOpen(true)} title={t('gif.help')}>
+                            🎞 {t('gif.button')}
                           </button>
                         </div>
                       </div>
@@ -3444,7 +3640,7 @@ export const ReviewApp: React.FC = () => {
                                   >
                                     <ClassSymbolIcon cls={cls} size={11} />
                                   </span>
-                                  <span>{meta.label}</span>
+                                  <span>{t(`class.${cls}` as MessageKey)}</span>
                                 </div>
                               </td>
                               <td className={`tally-count ${bCount === 0 ? 'zero' : ''}`}>{bCount}</td>

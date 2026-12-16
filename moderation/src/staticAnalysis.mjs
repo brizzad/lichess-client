@@ -38,14 +38,32 @@ export function extOf(filePath) {
 
 export function isTextPath(filePath) {
   const base = filePath.split('/').pop() || '';
+  // TypeScript declaration files (editor autocomplete, e.g. plugins/outpost.d.ts) never run.
+  // Other .ts files stay blocked: plugin code must ship as reviewable .js.
+  if (/\.d\.ts$/i.test(base)) return true;
   return TEXT_EXTENSIONS.has(extOf(filePath)) || EXTENSIONLESS_TEXT_NAMES.has(base);
 }
+
+const REGEX_PREV_KEYWORDS = new Set([
+  'return', 'throw', 'case', 'yield', 'await', 'typeof', 'void', 'delete',
+  'in', 'instanceof', 'of', 'else', 'do', 'new',
+]);
 
 /** Replaces JS comments with spaces (keeping newlines) so code-only rules ignore comments. */
 export function stripJsComments(src) {
   let out = '';
   let i = 0;
   const n = src.length;
+  let lastNonWs = '';
+  let lastIdent = '';
+
+  const canStartRegex = () => {
+    if (!lastNonWs) return true;
+    if ('=([{:;,!?&|^~+-*%<>'.includes(lastNonWs)) return true;
+    if (REGEX_PREV_KEYWORDS.has(lastIdent)) return true;
+    return false;
+  };
+
   while (i < n) {
     const c = src[i];
     const next = src[i + 1];
@@ -69,6 +87,32 @@ export function stripJsComments(src) {
       }
       continue;
     }
+    if (c === '/' && canStartRegex()) {
+      // Consume regex literal without interpreting /* or // inside it as comments
+      out += c;
+      i++;
+      let inClass = false;
+      while (i < n && src[i] !== '\n') {
+        const ch = src[i];
+        if (ch === '\\' && i + 1 < n && src[i + 1] !== '\n') {
+          out += ch + src[i + 1];
+          i += 2;
+          continue;
+        }
+        if (ch === '[') inClass = true;
+        else if (ch === ']') inClass = false;
+        else if (ch === '/' && !inClass) {
+          out += ch;
+          i++;
+          break;
+        }
+        out += ch;
+        i++;
+      }
+      lastNonWs = '/';
+      lastIdent = '';
+      continue;
+    }
     if (c === '"' || c === "'" || c === '`') {
       const quote = c;
       out += c;
@@ -87,7 +131,24 @@ export function stripJsComments(src) {
         out += src[i];
         i++;
       }
+      lastNonWs = quote;
+      lastIdent = '';
       continue;
+    }
+    if (/[A-Za-z0-9_$]/.test(c)) {
+      let ident = '';
+      while (i < n && /[A-Za-z0-9_$]/.test(src[i])) {
+        ident += src[i];
+        out += src[i];
+        i++;
+      }
+      lastIdent = ident;
+      lastNonWs = ident[ident.length - 1];
+      continue;
+    }
+    if (!/\s/.test(c)) {
+      lastNonWs = c;
+      lastIdent = '';
     }
     out += c;
     i++;
@@ -172,11 +233,14 @@ const DYNAMIC_CODE_PATTERNS = [
 const CREDENTIAL_PATTERNS = [/\bdocument\.cookie\b/, /\blila2\b/, /\bcookieStore\b/];
 
 const NETWORK_API_PATTERN = /\b(fetch\s*\(|XMLHttpRequest\b|new\s+WebSocket\s*\(|new\s+EventSource\s*\(|sendBeacon\s*\(|new\s+Image\s*\()/;
-const URL_PATTERN = /\b(?:https?|wss?):\/\/([a-z0-9.-]+)/gi;
+const FULL_URL_PATTERN = /\b(?:https?|wss?):\/\/[^\s'"`<>)]+/gi;
+const PROTOCOL_RELATIVE_URL_PATTERN = /['"`]\/\/[a-z0-9.-]/i;
 
-const LIVE_API_PATTERN = /\b(LC|LichessPlugin|lichess)\.(onMove|onGameStart|onLowTime)\b|\bctx\.lichess\.(onMove|onGameStart|onLowTime)\b/;
-const GAME_FINISHED_API_PATTERN = /\b(LC|LichessPlugin|lichess)\.(onGameFinished|addPostGameButton)\b|\bctx\.lichess\.onGameFinished\b|\bctx\.ui\.addPostGameButton\b/;
-const REVIEW_API_PATTERN = /\b(LC|LichessPlugin)\.(modifyReview|onReviewMove|onReviewLoaded|drawArrow|clearArrows)\b|\bctx\.review\.(modify|onMove|onLoaded|drawArrow|clearArrows)\b/;
+const LIVE_API_PATTERN = /\b(Outpost|LC|LichessPlugin|lichess)\.(onMove|onGameStart|onLowTime)\b|\bctx\.lichess\.(onMove|onGameStart|onLowTime)\b/;
+const GAME_FINISHED_API_PATTERN = /\b(Outpost|LC|LichessPlugin|lichess)\.(onGameFinished|addPostGameButton)\b|\bctx\.lichess\.onGameFinished\b|\bctx\.ui\.addPostGameButton\b/;
+const REVIEW_API_PATTERN = /\b(Outpost|LC|LichessPlugin)\.(modifyReview|onReviewMove|onReviewLoaded|drawArrow|clearArrows)\b|\bctx\.review\.(modify|onMove|onLoaded|drawArrow|clearArrows)\b/;
+const HOST_NET_API_PATTERN = /\b(Outpost|LC|LichessPlugin|ctx)\.net\.(fetch|socket)\b/;
+const NOTIFY_API_PATTERN = /\b(Outpost|LC|LichessPlugin|ctx)\.notify\s*\(/;
 const BOARD_READING_PATTERN = /\b(cg-board|cg-container|chessground|data-fen|kwdb|l4x|rm6|piece\.(white|black)|getFen|\.fen\b|lastSan)\b/;
 
 export const REVIEWER_MANIPULATION_PATTERNS = [
@@ -246,9 +310,24 @@ function analyzeJs(findings, file, rawText, { lineOffset = 0, manifest }) {
   // Network
   if (NETWORK_API_PATTERN.test(code)) {
     const hosts = new Set();
+    let hasSuspiciousUrl = PROTOCOL_RELATIVE_URL_PATTERN.test(code);
     let m;
-    const re = new RegExp(URL_PATTERN.source, 'gi');
-    while ((m = re.exec(code)) !== null) hosts.add(m[1].toLowerCase());
+    const re = new RegExp(FULL_URL_PATTERN.source, 'gi');
+    while ((m = re.exec(code)) !== null) {
+      try {
+        const parsed = new URL(m[0]);
+        if (parsed.username || parsed.password) {
+          hasSuspiciousUrl = true;
+          hosts.add(`${parsed.username}@${parsed.hostname}`.toLowerCase());
+        } else {
+          hosts.add(parsed.hostname.toLowerCase());
+        }
+      } catch {
+        hasSuspiciousUrl = true;
+      }
+    }
+    // Check whether any direct network call passes a dynamic/non-literal URL argument
+    const dynamicNetCall = /\b(?:fetch|new\s+WebSocket|new\s+EventSource|sendBeacon)\s*\(\s*(?!['"`](?:https?|wss?):\/\/([a-z0-9-]+\.)?lichess1?\.org(?=[/"'`?]|$))/.test(code);
     const external = [...hosts].filter((h) => !isLichessHost(h));
     if (external.length > 0) {
       scan(findings, ctx, NETWORK_API_PATTERN, {
@@ -256,7 +335,7 @@ function analyzeJs(findings, file, rawText, { lineOffset = 0, manifest }) {
         severity: 'review',
         message: `Makes network requests; non-Lichess hosts referenced: ${external.join(', ')}.`,
       });
-    } else if (hosts.size === 0) {
+    } else if (hosts.size === 0 || hasSuspiciousUrl || dynamicNetCall) {
       scan(findings, ctx, NETWORK_API_PATTERN, {
         rule: 'NETWORK',
         severity: 'review',
@@ -273,6 +352,12 @@ function analyzeJs(findings, file, rawText, { lineOffset = 0, manifest }) {
   }
   if (GAME_FINISHED_API_PATTERN.test(code) && !permissions.has('game-finished-hook')) {
     scan(findings, ctx, GAME_FINISHED_API_PATTERN, { rule: 'PERMISSION_MISMATCH', severity: 'block', message: 'Uses finished-game hooks without declaring the "game-finished-hook" permission.' });
+  }
+  if (HOST_NET_API_PATTERN.test(code) && !permissions.has('network')) {
+    scan(findings, ctx, HOST_NET_API_PATTERN, { rule: 'PERMISSION_MISMATCH', severity: 'block', message: 'Uses Outpost.net without declaring the "network" permission and "hosts".' });
+  }
+  if (NOTIFY_API_PATTERN.test(code) && !permissions.has('notifications')) {
+    scan(findings, ctx, NOTIFY_API_PATTERN, { rule: 'PERMISSION_MISMATCH', severity: 'block', message: 'Uses Outpost.notify without declaring the "notifications" permission.' });
   }
   if (REVIEW_API_PATTERN.test(code) && !permissions.has('review-hook')) {
     scan(findings, ctx, REVIEW_API_PATTERN, { rule: 'PERMISSION_MISMATCH', severity: 'block', message: 'Uses Game Review hooks without declaring the "review-hook" permission.' });
@@ -301,8 +386,9 @@ function analyzeHtml(findings, file, text, opts) {
   }
   const ctx = { text, file };
   scan(findings, ctx, /<iframe\b/i, { rule: 'NETWORK', severity: 'review', message: 'Embeds another page.' });
-  scan(findings, ctx, /<link\b[^>]*href\s*=\s*["']?(https?:)?\/\/(?!([a-z0-9-]+\.)?lichess1?\.org)/i, { rule: 'NETWORK', severity: 'review', message: 'Loads a remote stylesheet or resource.' });
-  scan(findings, ctx, /\son[a-z]+\s*=\s*["'][^"']*\b(eval|Function|import)\b/i, { rule: 'DYNAMIC_CODE', severity: 'block', message: 'Inline event handler runs dynamic code.' });
+  scan(findings, ctx, /<link\b[^>]*href\s*=\s*["']?(https?:)?\/\/(?!([a-z0-9-]+\.)?lichess1?\.org(?=[/"'\s>]|$))/i, { rule: 'NETWORK', severity: 'review', message: 'Loads a remote stylesheet or resource.' });
+  scan(findings, ctx, /\son[a-z]+\s*=\s*(?:["'][^"']*\b(eval|Function|import)\b|[^\s>]*\b(eval|Function|import)\b)/i, { rule: 'DYNAMIC_CODE', severity: 'block', message: 'Inline event handler runs dynamic code.' });
+  scan(findings, ctx, /\son[a-z]+\s*=/i, { rule: 'DYNAMIC_CODE', severity: 'review', message: 'Contains inline HTML event handler.' });
 }
 
 function analyzeCss(findings, file, text) {
@@ -343,16 +429,44 @@ export function runStaticAnalysis({ files, manifest, manifestErrors = [], limits
 
   const present = new Set(files.map((f) => f.path));
   if (manifest?.entry) {
-    for (const key of ['css', 'script', 'page']) {
+    for (const key of ['css', 'script', 'page', 'background']) {
       const p = manifest.entry[key];
       if (p && !present.has(p)) {
         findings.push({ rule: 'MANIFEST', severity: 'block', file: 'manifest.json', line: 1, evidence: `entry.${key}: ${p}`, message: `entry.${key} points to "${p}", which is not in the plugin folder.` });
+      }
+    }
+    for (const lib of manifest.entry.libraries || []) {
+      if (!present.has(lib)) {
+        findings.push({ rule: 'MANIFEST', severity: 'block', file: 'manifest.json', line: 1, evidence: `entry.libraries: ${lib}`, message: `entry.libraries lists "${lib}", which is not in the plugin folder.` });
       }
     }
     const perms = new Set(manifest.permissions || []);
     if ((manifest.entry.script || manifest.entry.css) && !perms.has('lichess-dom') && !perms.has('review-hook')) {
       findings.push({ rule: 'PERMISSION_MISMATCH', severity: 'block', file: 'manifest.json', line: 1, evidence: 'entry.script/css', message: 'A script or stylesheet entry requires the "lichess-dom" (or "review-hook") permission.' });
     }
+  }
+
+  // Capabilities a person always checks: talking to other servers, and running all the time.
+  const declared = new Set(manifest?.permissions || []);
+  if (declared.has('network')) {
+    findings.push({
+      rule: 'NETWORK',
+      severity: 'review',
+      file: 'manifest.json',
+      line: 1,
+      evidence: `hosts: ${(manifest.hosts || []).join(', ')}`,
+      message: `Can send and receive data from: ${(manifest.hosts || []).join(', ') || '(no hosts)'}. A maintainer checks what is sent and why.`,
+    });
+  }
+  if (declared.has('background')) {
+    findings.push({
+      rule: 'BACKGROUND',
+      severity: 'review',
+      file: 'manifest.json',
+      line: 1,
+      evidence: `entry.background: ${manifest.entry?.background || '(none)'}`,
+      message: 'Runs a background script all the time while Outpost is open.',
+    });
   }
 
   for (const f of files) {
@@ -367,6 +481,14 @@ export function runStaticAnalysis({ files, manifest, manifestErrors = [], limits
     if (!isTextPath(f.path) && !BINARY_EXTENSIONS.has(ext)) {
       findings.push({ rule: 'FILE_POLICY', severity: 'block', file: f.path, line: 1, evidence: ext || '(no extension)', message: `File type "${ext || 'none'}" is not allowed in plugins.` });
       continue;
+    }
+    // Check all filenames (including binary assets) for reviewer manipulation.
+    for (const p of REVIEWER_MANIPULATION_PATTERNS) {
+      scan(findings, { text: f.path, file: f.path }, p, {
+        rule: 'REVIEWER_MANIPULATION',
+        severity: 'block',
+        message: 'Filename contains text aimed at the moderation reviewer.',
+      });
     }
     if (!isTextPath(f.path)) continue;
     if (f.hasNullBytes || typeof f.text !== 'string') {

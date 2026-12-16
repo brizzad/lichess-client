@@ -6,7 +6,7 @@
 |---|---|
 | **Outpost** | The app: desktop (Linux and Windows), Android and the browser extension. In chess, an outpost is a strong square you build on. |
 | **Outpost for Lichess** | The full name. Use it wherever someone might not know what Outpost is: store listings, the README title, release pages and social posts. |
-| **Pawnshop** | A planned website that lists every community plugin and theme (mod) for Outpost. It's not built yet. |
+| **Pawnshop** | A planned website that lists every community plugin and theme (mod) for Outpost. It's not built yet. Its Install buttons should use `outpost://install/<plugin-id>` links, which the desktop and Android apps open. |
 
 In the app's own interface, "Outpost" is enough.
 

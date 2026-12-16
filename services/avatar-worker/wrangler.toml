@@ -1,5 +1,5 @@
 name = "lichess-client-avatars"
-main = "src/index.ts"
+main = "src/worker.ts"
 compatibility_date = "2025-01-01"
 
 # Primary storage (works on Cloudflare Free Tier without requiring a credit card):
@@ -14,3 +14,17 @@ id = "054b69da756f49ff8874f3fcd0eded07"
 # [[r2_buckets]]
 # binding = "AVATARS_R2"
 # bucket_name = "lichess-client-avatars"
+
+# Voice chat: one Durable Object room per game (SQLite-backed, works on the free plan).
+[[durable_objects.bindings]]
+name = "VOICE_ROOMS"
+class_name = "VoiceRoom"
+
+[[migrations]]
+tag = "voice-v1"
+new_sqlite_classes = ["VoiceRoom"]
+
+# Voice chat secrets (never commit them):
+#   npx wrangler secret put VOICE_TICKET_SECRET   # any long random string
+#   npx wrangler secret put TURN_KEY_ID           # Cloudflare Realtime TURN key id
+#   npx wrangler secret put TURN_KEY_API_TOKEN    # that key's secret

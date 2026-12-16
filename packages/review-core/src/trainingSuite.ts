@@ -227,7 +227,12 @@ export function pickPersonalityBotMove(
 // 2. Structured Drills (Endgames, Checkmates & Conversions)
 // ============================================================================
 
-export type DrillCategory = 'checkmates' | 'pawn-endgames' | 'rook-endgames' | 'conversions';
+export type DrillCategory =
+  | 'checkmates'
+  | 'pawn-endgames'
+  | 'rook-endgames'
+  | 'conversions'
+  | 'stalemate-saves';
 
 export interface ChessDrill {
   id: string;
@@ -247,6 +252,7 @@ export const DRILL_CATEGORY_LABELS: Record<DrillCategory, string> = {
   'pawn-endgames': 'Pawn Endgames',
   'rook-endgames': 'Rook Endgames',
   conversions: 'Winning Conversions & Defense',
+  'stalemate-saves': 'Forced Stalemate Saves',
 };
 
 export const STRUCTURED_DRILLS: readonly ChessDrill[] = [
@@ -393,6 +399,42 @@ export const STRUCTURED_DRILLS: readonly ChessDrill[] = [
     description: 'Drive the enemy king to the edge and separate the rook from its king with forks and zugzwang.',
     coachTip: 'Advance your king together with your queen. Look for double attacks that check the king and hit the rook.',
     botElo: 1850,
+  },
+  {
+    id: 'stalemate-desperado-queen',
+    title: 'Desperado Queen Sacrifice Stalemate',
+    category: 'stalemate-saves',
+    difficulty: 'Intermediate',
+    goal: 'draw',
+    userColor: 'w',
+    fen: '5r1k/7p/6p1/8/2Q5/7p/3q1p1P/7K w - - 0 1',
+    description: 'You are down a full Rook and three pawns with mate looming — find the rare forced stalemate sacrifice!',
+    coachTip: 'Your King on h1 and h2-pawn have zero legal moves! Sacrifice your Queen with Qg8+ — both Rxg8 and Kxg8 are immediate stalemate.',
+    botElo: 1800,
+  },
+  {
+    id: 'stalemate-crazy-rook',
+    title: 'The Crazy Rook Forced Stalemate',
+    category: 'stalemate-saves',
+    difficulty: 'Intermediate',
+    goal: 'draw',
+    userColor: 'w',
+    fen: '1r4k1/R5p1/8/8/8/7p/3q1p1P/7K w - - 0 1',
+    description: 'Down a Queen and a Rook in a hopeless position, unleash a desperado "Crazy Rook" that Black can never capture.',
+    coachTip: 'Your King is frozen on h1! Check with Rxg7+! If Black takes the rook it is instant stalemate; if they run, keep chasing the King with checks!',
+    botElo: 1800,
+  },
+  {
+    id: 'stalemate-corner-c-pawn',
+    title: 'Queen vs. 7th-Rank Bishop Pawn Stalemate',
+    category: 'stalemate-saves',
+    difficulty: 'Advanced',
+    goal: 'draw',
+    userColor: 'w',
+    fen: '8/1KP1q3/8/5k2/8/8/8/8 w - - 0 1',
+    description: 'You are down a full Queen, but a bishop-file (c or f) pawn on the 7th rank unlocks a famous corner stalemate fortress.',
+    coachTip: 'Tuck your King into the corner with Ka8! Abandon the c7 pawn — if Black captures Qxc7, your King has no legal moves and the game is a draw.',
+    botElo: 1900,
   },
 ];
 

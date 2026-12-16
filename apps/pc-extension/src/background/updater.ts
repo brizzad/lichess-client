@@ -34,11 +34,34 @@ function isSafeHttpsUrl(raw?: string): boolean {
   }
 }
 
+function isSafeTrustedUpdateUrl(raw: string, allowedPrefixes: string[]): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return false;
+    return allowedPrefixes.some((prefix) => parsed.href.startsWith(prefix));
+  } catch {
+    return false;
+  }
+}
+
+const TRUSTED_MANIFEST_PREFIXES = [
+  'https://raw.githubusercontent.com/brizzad/lichess-client/',
+  'https://github.com/brizzad/lichess-client/',
+];
+
+const TRUSTED_DOWNLOAD_PREFIXES = [
+  'https://github.com/brizzad/lichess-client/releases/',
+  'https://raw.githubusercontent.com/brizzad/lichess-client/',
+];
+
 export async function checkForExtensionUpdate(customUrl?: string): Promise<AvailableUpdate | null> {
   try {
     const manifest = chrome.runtime.getManifest();
     const currentVersion = manifest.version;
-    const url = customUrl && isSafeHttpsUrl(customUrl) ? customUrl : DEFAULT_UPDATE_MANIFEST_URL;
+    const url =
+      customUrl && isSafeTrustedUpdateUrl(customUrl, TRUSTED_MANIFEST_PREFIXES)
+        ? customUrl
+        : DEFAULT_UPDATE_MANIFEST_URL;
 
     const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) return null;
@@ -57,7 +80,11 @@ export async function checkForExtensionUpdate(customUrl?: string): Promise<Avail
     if (updates.length === 0) return null;
 
     const latest = updates[updates.length - 1];
-    if (latest && isSafeHttpsUrl(latest.update_link) && compareSemver(latest.version, currentVersion) > 0) {
+    if (
+      latest &&
+      isSafeTrustedUpdateUrl(latest.update_link, TRUSTED_DOWNLOAD_PREFIXES) &&
+      compareSemver(latest.version, currentVersion) > 0
+    ) {
       const info: AvailableUpdate = {
         version: latest.version,
         downloadUrl: latest.update_link,

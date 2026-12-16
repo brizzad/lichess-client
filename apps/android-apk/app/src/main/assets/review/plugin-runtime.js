@@ -3,6 +3,441 @@
   window.__lichessClientEasyApiReady = true;
 
   const HIDE_MAP = {"chat":".mchat, .chat__members, .mchat__say","blog":".lobby__blog, .blog-card","spotlights":".lobby__spotlights, .lobby__streams","lobby-feed":".lobby__feed, .lobby__timeline","ratings":".user-link .rating, rating, .ruser-top rating, .ruser-bottom rating","footer":".site-footer, #footer","top-banner":".site-banner, .announcement","tournaments":".lobby__tournaments-simuls"};
+  
+window.__outpostCreateHostApi = function createPluginHostApi(pluginId, permissions, host, registerCleanup) {
+    const granted = permissions ? new Set(permissions) : null;
+    const caps = host && Array.isArray(host.capabilities) ? host.capabilities : [];
+    function fail(message) {
+        throw new Error('[Outpost] ' + pluginId + ': ' + message);
+    }
+    function need(permission, what) {
+        if (!host)
+            fail(what + ' is not available here (desktop app and Android only).');
+        if (granted && !granted.has(permission)) {
+            fail(what + ' needs the "' + permission + '" permission in manifest.json.');
+        }
+    }
+    function needCap(cap, what) {
+        if (!caps.includes(cap))
+            fail(what + ' is not supported on this platform (' + (host ? host.platform : 'web') + ').');
+    }
+    const listeners = { message: new Set(), data: new Set() };
+    const sockets = new Map();
+    const blobUrls = new Map();
+    let unsubscribe = null;
+    function ensureSubscribed() {
+        if (unsubscribe || !host)
+            return;
+        unsubscribe = host.subscribe((ev) => {
+            if (!ev || ev.pluginId !== pluginId)
+                return;
+            if (ev.type === 'message') {
+                for (const fn of Array.from(listeners.message)) {
+                    try {
+                        fn(ev.data, ev.from);
+                    }
+                    catch (e) {
+                        console.error('[Outpost]', e);
+                    }
+                }
+            }
+            else if (ev.type === 'data') {
+                for (const fn of Array.from(listeners.data)) {
+                    try {
+                        fn(ev.key, ev.value);
+                    }
+                    catch (e) {
+                        console.error('[Outpost]', e);
+                    }
+                }
+            }
+            else if (ev.type === 'socket') {
+                const s = sockets.get(ev.socketId);
+                if (s)
+                    s.__dispatch(ev);
+            }
+        });
+        registerCleanup(() => {
+            if (unsubscribe)
+                unsubscribe();
+            unsubscribe = null;
+            for (const s of Array.from(sockets.values())) {
+                try {
+                    s.close();
+                }
+                catch { }
+            }
+        });
+    }
+    function cleanAssetPath(relPath) {
+        const clean = String(relPath || '').replace(/^\.?\/+/, '');
+        if (!clean || clean.split('/').some((seg) => seg === '..' || seg === ''))
+            fail('asset paths are relative to the plugin folder, e.g. "img/logo.png".');
+        return clean;
+    }
+    async function readAsset(relPath) {
+        needCap('assets', 'Outpost.assets');
+        const res = await host.call(pluginId, 'assets.read', { path: cleanAssetPath(relPath) });
+        return { bytes: res.bytes, type: res.type || 'application/octet-stream' };
+    }
+    async function toBytes(body) {
+        if (body === undefined || body === null)
+            return null;
+        if (typeof body === 'string')
+            return body;
+        if (body instanceof Uint8Array)
+            return body;
+        if (body instanceof ArrayBuffer)
+            return new Uint8Array(body);
+        if (ArrayBuffer.isView(body))
+            return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+        if (typeof Blob !== 'undefined' && body instanceof Blob)
+            return new Uint8Array(await body.arrayBuffer());
+        if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams)
+            return body.toString();
+        return fail('net.fetch body must be a string, ArrayBuffer, typed array, Blob or URLSearchParams.');
+    }
+    function headersToObject(h) {
+        const out = {};
+        if (!h)
+            return out;
+        if (typeof Headers !== 'undefined' && h instanceof Headers) {
+            h.forEach((v, k) => { out[k] = v; });
+        }
+        else if (Array.isArray(h)) {
+            for (const pair of h)
+                if (Array.isArray(pair) && pair.length >= 2)
+                    out[String(pair[0])] = String(pair[1]);
+        }
+        else if (typeof h === 'object') {
+            for (const [k, v] of Object.entries(h))
+                if (v !== undefined)
+                    out[k] = String(v);
+        }
+        return out;
+    }
+    async function netFetch(input, init) {
+        need('network', 'Outpost.net.fetch');
+        const opts = init || {};
+        const url = typeof input === 'string' ? input : input && typeof input.url === 'string' ? input.url : String(input);
+        const headers = headersToObject(opts.headers);
+        let body = await toBytes(opts.body);
+        if (opts.json !== undefined) {
+            body = JSON.stringify(opts.json);
+            if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-type'))
+                headers['content-type'] = 'application/json';
+        }
+        const res = await host.call(pluginId, 'net.fetch', {
+            url,
+            method: typeof opts.method === 'string' ? opts.method.toUpperCase() : 'GET',
+            headers,
+            body,
+            timeoutMs: typeof opts.timeout === 'number' ? opts.timeout : undefined,
+        });
+        const nullBody = [101, 204, 205, 304].includes(res.status);
+        const response = new Response(nullBody ? null : res.body, {
+            status: res.status >= 200 && res.status <= 599 ? res.status : 502,
+            statusText: res.statusText || '',
+            headers: res.headers || [],
+        });
+        try {
+            Object.defineProperty(response, 'url', { value: res.url || url });
+            Object.defineProperty(response, 'redirected', { value: Boolean(res.redirected) });
+        }
+        catch { }
+        return response;
+    }
+    function netSocket(url, protocols) {
+        need('network', 'Outpost.net.socket');
+        needCap('socket', 'Outpost.net.socket');
+        ensureSubscribed();
+        const handlers = { open: new Set(), message: new Set(), close: new Set(), error: new Set() };
+        let socketId = null;
+        const queue = [];
+        const sock = {
+            url: String(url),
+            readyState: 0,
+            protocol: '',
+            binaryType: 'arraybuffer',
+            onopen: null,
+            onmessage: null,
+            onclose: null,
+            onerror: null,
+            CONNECTING: 0,
+            OPEN: 1,
+            CLOSING: 2,
+            CLOSED: 3,
+            addEventListener(type, fn) { if (handlers[type])
+                handlers[type].add(fn); },
+            removeEventListener(type, fn) { if (handlers[type])
+                handlers[type].delete(fn); },
+            send(data) {
+                if (sock.readyState >= 2)
+                    fail('socket is closed.');
+                const payload = typeof data === 'string' ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : String(data);
+                if (sock.readyState === 0 || !socketId)
+                    queue.push(payload);
+                else
+                    void host.call(pluginId, 'socket.send', { socketId, data: payload }).catch(() => { });
+            },
+            close(code, reason) {
+                if (sock.readyState >= 2)
+                    return;
+                sock.readyState = 2;
+                if (socketId)
+                    void host.call(pluginId, 'socket.close', { socketId, code, reason }).catch(() => { });
+            },
+            __dispatch(ev) {
+                let event;
+                if (ev.event === 'open') {
+                    sock.readyState = 1;
+                    sock.protocol = ev.protocol || '';
+                    event = { type: 'open', target: sock };
+                    for (const m of queue.splice(0))
+                        sock.send(m);
+                }
+                else if (ev.event === 'message') {
+                    let data = ev.data;
+                    if (data instanceof Uint8Array && sock.binaryType === 'blob')
+                        data = new Blob([data]);
+                    else if (data instanceof Uint8Array)
+                        data = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+                    event = { type: 'message', data, target: sock };
+                }
+                else if (ev.event === 'close') {
+                    sock.readyState = 3;
+                    if (socketId)
+                        sockets.delete(socketId);
+                    event = { type: 'close', code: ev.code || 1006, reason: ev.reason || '', wasClean: ev.code === 1000, target: sock };
+                }
+                else {
+                    event = { type: 'error', message: ev.reason || 'socket error', target: sock };
+                }
+                const prop = sock['on' + event.type];
+                if (typeof prop === 'function') {
+                    try {
+                        prop.call(sock, event);
+                    }
+                    catch (e) {
+                        console.error('[Outpost]', e);
+                    }
+                }
+                for (const fn of Array.from(handlers[event.type] || [])) {
+                    try {
+                        fn.call(sock, event);
+                    }
+                    catch (e) {
+                        console.error('[Outpost]', e);
+                    }
+                }
+            },
+        };
+        host
+            .call(pluginId, 'socket.open', { url: String(url), protocols: protocols === undefined ? [] : [].concat(protocols) })
+            .then((res) => {
+            socketId = String(res.socketId);
+            sockets.set(socketId, sock);
+            if (sock.readyState === 2)
+                void host.call(pluginId, 'socket.close', { socketId }).catch(() => { });
+            if (res.pending)
+                for (const ev of res.pending)
+                    sock.__dispatch(ev);
+        })
+            .catch((err) => {
+            sock.__dispatch({ event: 'error', reason: err instanceof Error ? err.message : String(err) });
+            sock.__dispatch({ event: 'close', code: 1006, reason: 'connect failed' });
+        });
+        return sock;
+    }
+    function on(set, fn) {
+        if (typeof fn !== 'function')
+            return () => { };
+        ensureSubscribed();
+        set.add(fn);
+        const off = () => { set.delete(fn); };
+        registerCleanup(off);
+        return off;
+    }
+    const call = (method, args) => {
+        if (!host)
+            return Promise.reject(new Error('[Outpost] ' + method + ' is not available here (desktop app and Android only).'));
+        return host.call(pluginId, method, args === undefined ? {} : args);
+    };
+    return {
+        pluginId,
+        host: { platform: host ? host.platform : 'web', capabilities: caps.slice() },
+        net: {
+            fetch: netFetch,
+            socket: netSocket,
+        },
+        data: {
+            get: (key) => call('data.get', { key: String(key) }),
+            set: (key, value) => call('data.set', { key: String(key), value: value === undefined ? null : JSON.parse(JSON.stringify(value)) }),
+            remove: (key) => call('data.remove', { key: String(key) }),
+            all: () => call('data.all'),
+            onChange: (fn) => on(listeners.data, fn),
+        },
+        messages: {
+            send: (data) => {
+                if (!caps.includes('messages'))
+                    return Promise.resolve(false);
+                return call('messages.send', { data: data === undefined ? null : JSON.parse(JSON.stringify(data)) });
+            },
+            on: (fn) => on(listeners.message, fn),
+        },
+        notify: (title, body) => {
+            need('notifications', 'Outpost.notify');
+            return call('notify', { title: String(title ?? ''), body: body === undefined ? '' : String(body) });
+        },
+        openUrl: (url) => call('openUrl', { url: String(url ?? '') }),
+        assets: {
+            /** Direct URL, for the plugin's own pages and background page (not lichess.org: use blobUrl). */
+            url: (relPath) => {
+                const base = host ? host.assetBase(pluginId) : null;
+                if (!base)
+                    return null;
+                let clean;
+                try {
+                    clean = cleanAssetPath(relPath);
+                }
+                catch {
+                    return null;
+                }
+                return base + clean.split('/').map(encodeURIComponent).join('/');
+            },
+            read: async (relPath) => (await readAsset(relPath)).bytes,
+            text: async (relPath) => new TextDecoder().decode((await readAsset(relPath)).bytes),
+            json: async (relPath) => JSON.parse(new TextDecoder().decode((await readAsset(relPath)).bytes)),
+            /** A blob: URL for <img>, <audio>, CSS backgrounds: works on lichess.org too. */
+            blobUrl: (relPath) => {
+                const key = cleanAssetPath(relPath);
+                let p = blobUrls.get(key);
+                if (!p) {
+                    p = readAsset(key).then(({ bytes, type }) => URL.createObjectURL(new Blob([bytes], { type })));
+                    blobUrls.set(key, p);
+                    p.catch(() => blobUrls.delete(key));
+                    registerCleanup(() => { void p.then((u) => URL.revokeObjectURL(u)).catch(() => { }); blobUrls.delete(key); });
+                }
+                return p;
+            },
+        },
+    };
+};
+window.__outpostCreateAndroidHostTransport = function createAndroidPluginHostTransport(bridge) {
+    const w = window;
+    const pending = new Map();
+    const subs = new Set();
+    let seq = 0;
+    const toB64 = (u8) => {
+        let s = '';
+        for (let i = 0; i < u8.length; i += 0x8000)
+            s += String.fromCharCode.apply(null, Array.from(u8.subarray(i, i + 0x8000)));
+        return btoa(s);
+    };
+    const fromB64 = (b64) => {
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++)
+            out[i] = bin.charCodeAt(i);
+        return out;
+    };
+    const encode = (v) => {
+        if (v instanceof Uint8Array)
+            return { __b64: toB64(v) };
+        if (Array.isArray(v))
+            return v.map(encode);
+        if (v && typeof v === 'object') {
+            const o = {};
+            for (const k of Object.keys(v))
+                o[k] = encode(v[k]);
+            return o;
+        }
+        return v;
+    };
+    const decode = (v) => {
+        if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.__b64 === 'string' && Object.keys(v).length === 1)
+            return fromB64(v.__b64);
+        if (Array.isArray(v))
+            return v.map(decode);
+        if (v && typeof v === 'object') {
+            const o = {};
+            for (const k of Object.keys(v))
+                o[k] = decode(v[k]);
+            return o;
+        }
+        return v;
+    };
+    if (!w.__outpostAndroidHost) {
+        w.__outpostAndroidHost = {
+            resolve(reqId, ok, json) {
+                const p = pending.get(reqId);
+                if (!p)
+                    return;
+                pending.delete(reqId);
+                let value = null;
+                try {
+                    value = decode(JSON.parse(json));
+                }
+                catch { }
+                if (ok)
+                    p.resolve(value);
+                else
+                    p.reject(new Error(typeof value === 'string' ? value : 'Request failed'));
+            },
+            emit(json) {
+                let ev;
+                try {
+                    ev = decode(JSON.parse(json));
+                }
+                catch {
+                    return;
+                }
+                for (const fn of Array.from(subs)) {
+                    try {
+                        fn(ev);
+                    }
+                    catch { }
+                }
+            },
+        };
+    }
+    let caps = ['data'];
+    try {
+        caps = JSON.parse(bridge.capabilities ? bridge.capabilities() : '["data"]');
+    }
+    catch { }
+    return {
+        platform: 'android',
+        capabilities: caps,
+        assetBase: () => null,
+        subscribe(fn) {
+            subs.add(fn);
+            return () => { subs.delete(fn); };
+        },
+        call(pluginId, method, args) {
+            return new Promise((resolve, reject) => {
+                const reqId = 'r' + ++seq + '_' + Date.now();
+                pending.set(reqId, { resolve, reject });
+                try {
+                    bridge.call(reqId, pluginId, method, JSON.stringify(encode(args)));
+                }
+                catch (e) {
+                    pending.delete(reqId);
+                    reject(e instanceof Error ? e : new Error(String(e)));
+                }
+            });
+        },
+    };
+};
+window.__outpostGetPluginHost = function() {
+  if (window.__outpostPluginHost) return window.__outpostPluginHost;
+  if (window.OutpostPluginHostAndroid && typeof window.OutpostPluginHostAndroid.call === 'function') {
+    if (!window.__outpostAndroidTransport) window.__outpostAndroidTransport = window.__outpostCreateAndroidHostTransport(window.OutpostPluginHostAndroid);
+    return window.__outpostAndroidTransport;
+  }
+  return null;
+};
+
   const NON_GAME_SEGMENTS = new Set([
     'game','export','analysis','white','black','login','signup','inbox',
     'learn','practice','study','training','tv','watch','tournament','swiss',
@@ -326,12 +761,14 @@
         box.appendChild(bodyWrap);
       }
 
-      const getters = {};
+      const getters = Object.create(null);
       if (fields.length > 0) {
         const form = document.createElement('div');
         form.style.cssText = 'display:flex;flex-direction:column;gap:11px;margin-bottom:16px;';
         fields.forEach((f) => {
           if (!f || !f.key) return;
+          const fieldKey = String(f.key);
+          if (fieldKey === '__proto__' || fieldKey === 'constructor' || fieldKey === 'prototype') return;
           const row = document.createElement('div');
           row.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
           const lbl = document.createElement('label');
@@ -435,8 +872,12 @@
       cancelBtn.onclick = () => done(fields.length > 0 ? null : false);
       okBtn.onclick = () => {
         if (fields.length > 0) {
-          const result = {};
-          Object.keys(getters).forEach((k) => { result[k] = getters[k](); });
+          const result = Object.create(null);
+          Object.keys(getters).forEach((k) => {
+            if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') {
+              result[k] = getters[k]();
+            }
+          });
           done(result);
         } else {
           done(true);
@@ -1274,6 +1715,72 @@
       after,
       playTone,
       speak,
+      setSound: (event, clipOrUrl) => {
+        const VALID_EVENTS = new Set([
+          'move', 'capture', 'check', 'castle', 'promote',
+          'checkmate', 'brilliant', 'blunder', 'notify', 'confirmation',
+        ]);
+        if (!VALID_EVENTS.has(String(event))) return () => {};
+        const isSafeAudioUrl = (u) => {
+          if (typeof u !== 'string') return false;
+          const s = u.trim();
+          if (!s || s.length > 1500000) return false;
+          if (/^data:audio\/(mpeg|mp3|ogg|wav|webm|flac|aac)(;base64)?,/i.test(s)) return true;
+          try {
+            const parsed = new URL(s);
+            return parsed.protocol === 'https:';
+          } catch {
+            return false;
+          }
+        };
+        let normalized = null;
+        if (typeof clipOrUrl === 'string') {
+          if (isSafeAudioUrl(clipOrUrl)) {
+            normalized = { url: clipOrUrl.trim() };
+          } else if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(clipOrUrl.trim())) {
+            normalized = { synth: clipOrUrl.trim() };
+          }
+        } else if (clipOrUrl && typeof clipOrUrl === 'object') {
+          const cleanClip = {};
+          if (typeof clipOrUrl.url === 'string') {
+            if (!isSafeAudioUrl(clipOrUrl.url)) return () => {};
+            cleanClip.url = clipOrUrl.url.trim();
+          }
+          if (typeof clipOrUrl.synth === 'string') {
+            cleanClip.synth = clipOrUrl.synth;
+          }
+          if (typeof clipOrUrl.volume === 'number' && Number.isFinite(clipOrUrl.volume)) {
+            cleanClip.volume = Math.max(0, Math.min(2, clipOrUrl.volume));
+          }
+          if (cleanClip.url || cleanClip.synth) normalized = cleanClip;
+        }
+        if (!normalized) return () => {};
+        if (!window.__lichessClientSoundOverrides) {
+          window.__lichessClientSoundOverrides = new Map();
+        }
+        const entry = window.__lichessClientSoundOverrides.get(pluginId) || {};
+        entry[event] = normalized;
+        window.__lichessClientSoundOverrides.set(pluginId, entry);
+        const undo = () => {
+          const cur = window.__lichessClientSoundOverrides && window.__lichessClientSoundOverrides.get(pluginId);
+          if (cur) {
+            delete cur[event];
+            if (Object.keys(cur).length === 0) {
+              window.__lichessClientSoundOverrides.delete(pluginId);
+            }
+          }
+        };
+        registerCleanup(pluginId, undo);
+        return undo;
+      },
+      setSoundPack: (clipsMap) => {
+        if (!clipsMap || typeof clipsMap !== 'object') return () => {};
+        const undos = [];
+        for (const [ev, val] of Object.entries(clipsMap)) {
+          undos.push(api.setSound(ev, val));
+        }
+        return () => undos.forEach((u) => { try { u(); } catch {} });
+      },
       copyText,
       save,
       load,
@@ -1292,6 +1799,22 @@
       drawArrow,
       clearArrows,
     };
+
+    // Host capabilities (internet, shared data, messaging, notifications, bundled assets).
+    // The app enforces the manifest's permissions and hosts; these checks only explain mistakes.
+    const hostApi = window.__outpostCreateHostApi(
+      pluginId,
+      Array.from(grantedPermissions),
+      window.__outpostGetPluginHost(),
+      (fn) => registerCleanup(pluginId, fn)
+    );
+    api.net = hostApi.net;
+    api.data = hostApi.data;
+    api.messages = hostApi.messages;
+    api.notify = hostApi.notify;
+    api.openUrl = hostApi.openUrl;
+    api.assets = hostApi.assets;
+    api.host = hostApi.host;
 
     // Standard Programming SDK facade, bound to THIS plugin (its id and permissions), never to
     // whatever id the plugin code claims. The injection wrapper exposes it as window.OutpostSDK (and the legacy window.LichessClientSDK)
@@ -1359,10 +1882,19 @@
             audio: {
               playTone: pApi.playTone,
               speak: pApi.speak,
+              setSound: pApi.setSound,
+              setSoundPack: pApi.setSoundPack,
             },
             clipboard: {
               copy: pApi.copyText,
             },
+            net: pApi.net,
+            data: pApi.data,
+            messages: pApi.messages,
+            notify: pApi.notify,
+            openUrl: pApi.openUrl,
+            assets: pApi.assets,
+            host: pApi.host,
           };
           const teardown = typeof setup === 'function' ? setup(ctx) : undefined;
           if (typeof teardown === 'function') registerCleanup(id, teardown);

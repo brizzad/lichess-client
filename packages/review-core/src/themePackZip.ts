@@ -18,12 +18,17 @@
 
 import {
   ALL_PIECE_KEYS,
+  ALL_SOUND_KEYS,
+  isValidSoundSynthId,
   validateLichessTheme,
   type LichessTheme,
   type PieceKey,
   type PieceScope,
+  type SoundClipSource,
+  type SoundEventKey,
   type ThemeBoardStyle,
   type ThemePalette,
+  type ThemeSoundsConfig,
   type ThemeValidationResult,
 } from './themes.js';
 
@@ -108,6 +113,45 @@ function fileToDataUrl(ext: string, bytes: Uint8Array): string {
       : lower === 'gif'
       ? 'image/gif'
       : 'image/png';
+  return `data:${mime};base64,${bytesToBase64(bytes)}`;
+}
+
+function audioDataUrlToFile(dataUrl: string): { ext: string; bytes: Uint8Array } | null {
+  const m = dataUrl.match(/^data:audio\/([a-z0-9+.-]+)(;charset=[^;,]+)?(;base64)?,(.*)$/i);
+  if (!m) return null;
+  const subtype = m[1].toLowerCase();
+  const isBase64 = Boolean(m[3]);
+  const payload = m[4];
+  const ext =
+    subtype === 'mpeg' || subtype === 'mp3'
+      ? 'mp3'
+      : subtype === 'wav' || subtype === 'x-wav'
+      ? 'wav'
+      : subtype === 'ogg' || subtype === 'webm' || subtype === 'flac' || subtype === 'aac'
+      ? subtype
+      : 'mp3';
+  try {
+    const bytes = isBase64 ? base64ToBytes(payload) : textEncoder.encode(decodeURIComponent(payload));
+    return { ext, bytes };
+  } catch {
+    return null;
+  }
+}
+
+function audioFileToDataUrl(ext: string, bytes: Uint8Array): string {
+  const lower = ext.toLowerCase();
+  const mime =
+    lower === 'wav'
+      ? 'audio/wav'
+      : lower === 'ogg'
+      ? 'audio/ogg'
+      : lower === 'webm'
+      ? 'audio/webm'
+      : lower === 'flac'
+      ? 'audio/flac'
+      : lower === 'aac'
+      ? 'audio/aac'
+      : 'audio/mpeg';
   return `data:${mime};base64,${bytesToBase64(bytes)}`;
 }
 
@@ -293,6 +337,13 @@ export async function extractZipArchive(zipBytes: Uint8Array): Promise<Map<strin
     ptr += 46 + nameLen + extraLen + commentLen;
 
     if (rawName.endsWith('/') || rawName.startsWith('__MACOSX/')) continue;
+    if (rawName.includes('\0') || /^[a-zA-Z]:/.test(rawName)) {
+      throw new Error(`Unsafe ZIP entry path: "${rawName.slice(0, 60)}"`);
+    }
+    const normalized = rawName.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!normalized || normalized.split('/').some((seg) => seg === '..' || seg === '.')) {
+      throw new Error(`Unsafe ZIP entry path traversal: "${rawName.slice(0, 60)}"`);
+    }
 
     // Read local header to find exact data start
     if (localHeaderOffset + 30 > zipBytes.length) continue;
@@ -303,14 +354,20 @@ export async function extractZipArchive(zipBytes: Uint8Array): Promise<Map<strin
     if (dataStart > zipBytes.length || dataStart + compSize > zipBytes.length) continue;
     const compSlice = zipBytes.subarray(dataStart, dataStart + compSize);
 
+    const remainingTotal = MAX_TOTAL_UNCOMPRESSED_BYTES - totalUncompressed;
+    if (remainingTotal <= 0) {
+      throw new Error(`ZIP archive exceeds maximum total uncompressed size (${MAX_TOTAL_UNCOMPRESSED_BYTES} bytes).`);
+    }
+    const entryBudget = Math.min(MAX_UNCOMPRESSED_FILE_BYTES, remainingTotal);
+
     let data: Uint8Array;
     if (method === 0) {
-      if (compSlice.byteLength > MAX_UNCOMPRESSED_FILE_BYTES) {
+      if (compSlice.byteLength > entryBudget) {
         throw new Error(`ZIP entry "${rawName}" exceeds size limit.`);
       }
       data = new Uint8Array(compSlice);
     } else if (method === 8) {
-      data = await inflateRawBytes(compSlice, MAX_UNCOMPRESSED_FILE_BYTES);
+      data = await inflateRawBytes(compSlice, entryBudget);
     } else {
       continue;
     }
@@ -320,7 +377,6 @@ export async function extractZipArchive(zipBytes: Uint8Array): Promise<Map<strin
       throw new Error(`ZIP archive exceeds maximum total uncompressed size (${MAX_TOTAL_UNCOMPRESSED_BYTES} bytes).`);
     }
 
-    const normalized = rawName.replace(/\\/g, '/').replace(/^\/+/, '');
     files.set(normalized, data);
   }
 
@@ -368,6 +424,8 @@ export function packThemeToZip(theme: LichessTheme): Uint8Array {
     '  - assets/board.json     -> Chessboard square & highlight colors',
     '  - assets/pieces/*.svg   -> Individual chess pieces (delete any piece to fall back to lower packs/default)',
     '  - assets/pieces/meta.json -> Piece scope ("both", "self", "opponent", or "none")',
+    '  - assets/sounds/*.{mp3,wav,ogg,webm} -> Custom sound effects per move event',
+    '  - assets/sounds/meta.json -> Sound pack volume, synth presets, and https:// audio URLs',
     '  - assets/custom.css     -> Extra custom CSS rules',
     '',
   ].join('\n');
@@ -425,6 +483,46 @@ export function packThemeToZip(theme: LichessTheme): Uint8Array {
           {
             scope: theme.pieces.scope ?? 'both',
             ...(Object.keys(urlRefs).length > 0 ? { urls: urlRefs } : {}),
+          },
+          null,
+          2
+        )
+      ),
+    });
+  }
+
+  if (theme.sounds?.clips && Object.keys(theme.sounds.clips).length > 0) {
+    const urlRefs: Partial<Record<SoundEventKey, string>> = {};
+    const synths: Partial<Record<SoundEventKey, string>> = {};
+    const gains: Partial<Record<SoundEventKey, number>> = {};
+    for (const sk of ALL_SOUND_KEYS) {
+      const clip = theme.sounds.clips[sk];
+      if (!clip) continue;
+      if (clip.url?.startsWith('data:audio/')) {
+        const f = audioDataUrlToFile(clip.url);
+        if (f) {
+          entries.push({ path: `assets/sounds/${sk}.${f.ext}`, bytes: f.bytes });
+        }
+      } else if (clip.url?.startsWith('https://')) {
+        urlRefs[sk] = clip.url;
+      }
+      if (clip.synth) {
+        synths[sk] = clip.synth;
+      }
+      if (typeof clip.gain === 'number') {
+        gains[sk] = clip.gain;
+      }
+    }
+    entries.push({
+      path: 'assets/sounds/meta.json',
+      bytes: textEncoder.encode(
+        JSON.stringify(
+          {
+            ...(theme.sounds.preset ? { preset: theme.sounds.preset } : {}),
+            ...(typeof theme.sounds.volume === 'number' ? { volume: theme.sounds.volume } : {}),
+            ...(Object.keys(synths).length > 0 ? { synths } : {}),
+            ...(Object.keys(urlRefs).length > 0 ? { urls: urlRefs } : {}),
+            ...(Object.keys(gains).length > 0 ? { gains } : {}),
           },
           null,
           2
@@ -498,6 +596,7 @@ export async function unpackThemeFromZip(
   const paletteJson = readJson('assets/palette.json') as Partial<ThemePalette> | null;
   const boardJson = readJson('assets/board.json') as ThemeBoardStyle | null;
   const piecesMeta = readJson('assets/pieces/meta.json');
+  const soundsMeta = readJson('assets/sounds/meta.json');
   const customCssBytes = files.get('assets/custom.css');
 
   // Detect optional board/background image files
@@ -543,6 +642,48 @@ export async function unpackThemeFromZip(
       ? (piecesMeta.scope as PieceScope)
       : 'both';
 
+  // Detect sound clips in assets/sounds/
+  const soundClips: Partial<Record<SoundEventKey, SoundClipSource>> = {};
+  const metaSynths =
+    soundsMeta?.synths && typeof soundsMeta.synths === 'object'
+      ? (soundsMeta.synths as Record<string, unknown>)
+      : {};
+  const metaSoundUrls =
+    soundsMeta?.urls && typeof soundsMeta.urls === 'object'
+      ? (soundsMeta.urls as Record<string, unknown>)
+      : {};
+  const metaSoundGains =
+    soundsMeta?.gains && typeof soundsMeta.gains === 'object'
+      ? (soundsMeta.gains as Record<string, unknown>)
+      : {};
+  for (const sk of ALL_SOUND_KEYS) {
+    const clip: SoundClipSource = {};
+    const sVal = metaSynths[sk];
+    if (isValidSoundSynthId(sVal)) clip.synth = sVal;
+    const uVal = metaSoundUrls[sk];
+    if (typeof uVal === 'string' && uVal.trim()) clip.url = uVal.trim();
+    for (const ext of ['mp3', 'wav', 'ogg', 'webm', 'flac', 'aac']) {
+      const aBytes = files.get(`assets/sounds/${sk}.${ext}`);
+      if (aBytes) {
+        clip.url = audioFileToDataUrl(ext, aBytes);
+        break;
+      }
+    }
+    const gVal = metaSoundGains[sk];
+    if (typeof gVal === 'number' && Number.isFinite(gVal)) clip.gain = gVal;
+    if (clip.url || clip.synth) {
+      soundClips[sk] = clip;
+    }
+  }
+  const soundsObj: ThemeSoundsConfig | undefined =
+    Object.keys(soundClips).length > 0
+      ? {
+          preset: typeof soundsMeta?.preset === 'string' ? soundsMeta.preset : undefined,
+          volume: typeof soundsMeta?.volume === 'number' ? soundsMeta.volume : undefined,
+          clips: soundClips,
+        }
+      : undefined;
+
   const assembled = {
     format: 'lctheme',
     id: typeof packMeta.id === 'string' && packMeta.id.trim() ? packMeta.id : fallbackSlug,
@@ -566,6 +707,7 @@ export async function unpackThemeFromZip(
       typeof packMeta.backgroundOpacity === 'number' ? packMeta.backgroundOpacity : undefined,
     board: boardObj,
     pieces: Object.keys(pieceImages).length > 0 ? { scope: pieceScope, images: pieceImages } : undefined,
+    sounds: soundsObj,
     customCss: customCssBytes ? textDecoder.decode(customCssBytes) : undefined,
   };
 

@@ -25,7 +25,8 @@ A lightweight, free-tier Cloudflare Worker that hosts Outpost user profile pictu
    ```bash
    npm run deploy
    ```
-4. Copy your deployed worker URL (e.g. `https://lichess-client-avatars.<subdomain>.workers.dev`) into `DEFAULT_AVATAR_SERVICE_URL` in `packages/review-core/src/avatars.ts` — or paste it directly into **Outpost → Settings → Profile Picture → Avatar Server URL**.
+4. *(Optional, for voice chat)* Add the voice secrets before deploying. See [VOICE_CHAT.md](../../VOICE_CHAT.md#running-the-server).
+5. Copy your deployed worker URL (e.g. `https://lichess-client-avatars.<subdomain>.workers.dev`) into `DEFAULT_AVATAR_SERVICE_URL` in `packages/review-core/src/avatars.ts` — or paste it directly into **Outpost → Settings → Profile Picture → Avatar Server URL**.
 
 ## Endpoints
 
@@ -45,7 +46,7 @@ A lightweight, free-tier Cloudflare Worker that hosts Outpost user profile pictu
 | `DELETE` | `/v1/admin/bans/:username` | `Bearer <ADMIN_SECRET>` | Lifts an avatar upload ban |
 | `GET` | `/v1/staff/me` | `Bearer <lichess_token>` | Returns verified staff role (`owner`, `moderator`, `helper`, `user`), permissions, and tag visibility |
 | `PUT` | `/v1/staff/tag` | `Bearer <lichess_token>` | Lets Moderators/Helpers/Owner toggle their `MOD` or `HELPER` badge visibility |
-| `POST` | `/v1/reports` | `Bearer <lichess_token>` | Submits an Outpost report (`pfp`, `theme`, `plugin`, `badge`, `other`) to `user` or `helper` queue |
+| `POST` | `/v1/reports` | `Bearer <lichess_token>` | Submits an Outpost report (`pfp`, `theme`, `plugin`, `badge`, `voice`, `other`) to `user` or `helper` queue |
 | `GET` / `PATCH` | `/v1/reports` | `Bearer <lichess_token>` | Lists and resolves/dismisses reports (Owner/Mod see all; Helpers see Helper Reports) |
 | `GET` | `/v1/staff/users/:username` | `Bearer <lichess_token>` | Looks up a user's PFP, badges, role, and ban status (Owner/Mod) |
 | `PUT` / `DELETE` | `/v1/staff/avatars/:username` | `Bearer <lichess_token>` | Changes or removes any user's PFP (Owner/Mod; Mods cannot touch Owner/Mods) |
@@ -53,6 +54,14 @@ A lightweight, free-tier Cloudflare Worker that hosts Outpost user profile pictu
 | `GET` | `/v1/plugins/revoked` | None | Public live revocation feed merged by Outpost with GitHub `revoked.json` |
 | `GET` / `PUT` | `/v1/staff/roles/:username` | `Bearer <lichess_token>` | Lists staff roster and assigns/removes `moderator` or `helper` roles (Owner `brizzad` only) |
 | `GET` | `/v1/staff/audit` | `Bearer <lichess_token>` | Lists recent staff moderation actions (Owner/Mod) |
+| `POST` | `/v1/voice/eligibility`, `/v1/voice/ticket` | `Bearer <lichess_token>` | Voice chat checks and room tickets. See [VOICE_CHAT.md](../../VOICE_CHAT.md#endpoints) |
+| `GET` | `/v1/voice/ws?ticket=…` | Ticket | Voice chat room (WebSocket) |
+| `GET` | `/v1/plugins/stats` | None | Download and like totals for every directory plugin |
+| `POST` | `/v1/plugins/:id/install` | None | Counts an install (`{"installId":"<32 hex>"}`); each device counts once per plugin and only a hash of the id is stored |
+| `GET` | `/v1/plugins/likes/me` | `Bearer <lichess_token>` | The plugins the signed-in account liked |
+| `PUT` / `DELETE` | `/v1/plugins/:id/like` | `Bearer <lichess_token>` | Likes or unlikes a directory plugin (banned accounts are refused) |
+
+Likes and download counts only accept plugins that are in `plugins/registry.json`. Totals are kept in one KV key; KV has no atomic increment, so two updates in the same instant can lose a count. The per-device and per-account keys stay exact. On the Cloudflare free plan KV allows 1,000 writes a day, and each counted install or like uses two, so a busy directory needs the Workers paid plan.
 
 ### Granting Custom Badges
 

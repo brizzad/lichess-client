@@ -11,6 +11,11 @@
 - **Grading that fits your rating.** In *Reasonable for Elo* mode, a 900 player isn't marked down for missing a 5-move combination only a master would find. Expectations rise with your rating.
 - **Explanations, not just numbers:** the coach explains what went wrong and what the better move does, with coach arrows (green = better move, blue = why, red = the refutation). You can retry a move, step through the best line, or turn on the spoken coach voice.
 - **Clock-aware:** spots rushed mistakes, premove blunders, overthinking simple moves and time-trouble collapses, with separate advice for bullet.
+- **Any game, not just Lichess:** paste a PGN (or open a `.pgn` file) from over-the-board play, a tournament or another site. Only finished games are reviewed.
+- **Spotify mini player** (desktop, built-in mod): see what's playing in your own Spotify app on Lichess, with play/pause and skip (controls need Spotify Premium). It shrinks to a small button during your games. Turn it on in Plugins and link Spotify in Client Settings → Spotify.
+- **Voice chat with your opponent** (desktop): when you both have Outpost, ask to talk during the game. Nothing connects until the other player accepts. It's off by default, refused for Lichess kid-mode accounts, and audio goes through a relay so nobody sees your IP. See [Voice chat](VOICE_CHAT.md).
+- **Share it as a GIF:** turn a game into an animated GIF with each move's grade icon. Brilliant moves pulse blue.
+- **In your language:** English, Español, Português, Français, Deutsch and Русский. The main screens are translated so far; the rest is shown in English. Corrections from native speakers are welcome in [`packages/review-core/src/i18n.ts`](packages/review-core/src/i18n.ts).
 
 ### A profile that builds over time
 - Six skills tracked for each time control: opening, piece safety, tactics, middlegame, endgame and time management.
@@ -22,8 +27,9 @@ Offline practice against Stockfish at 800 to 2300, with coaching as you play. It
 
 ### Themes and plugins
 - **Theme packs** that stack like resource packs: board colors and images, custom piece sets (for you, your opponent or both), fonts and colors. They're shareable `.zip` files, and the Theme Studio builds them without code. See the [Theme Packs guide](plugins/THEMES.md).
-- **Plugins:** hide distractions, add post-game buttons, sounds and reminders, custom pages, or change how the coach behaves. They can be written in plain-English one-liners (`LC.hide('chat')`) or in the full TypeScript SDK. See the [Easy Scripting guide](plugins/EASY_SCRIPTING_API.md) and the [SDK docs](plugins/PLUGIN_SDK.md).
-- **Community directory:** every plugin is reviewed before publishing, and each file is pinned to the reviewed version. See [Plugin rules](plugins/RULES.md).
+- **Plugins:** hide distractions, add post-game buttons, sounds and reminders, custom pages, or change how the coach behaves. They can be written in plain-English one-liners (`Outpost.hide('chat')`) or in the full TypeScript SDK. See the [Easy Scripting guide](plugins/EASY_SCRIPTING_API.md) and the [SDK docs](plugins/PLUGIN_SDK.md).
+- **Community directory:** every plugin is reviewed before publishing, and each file is pinned to the reviewed version. Plugins show download and like counts, and each creator has a page with all their plugins. See [Plugin rules](plugins/RULES.md).
+- **One-click installs:** `outpost://install/<plugin-id>` links (for the upcoming Pawnshop website) open the desktop or Android app at that plugin and ask you to confirm. Only reviewed directory plugins can be installed this way.
 
 ## Fair play
 
@@ -50,11 +56,15 @@ Desktop and Android open lichess.org in an app window and keep you logged in. Af
 
 - All analysis runs **on your device**. Games, reviews and your profile are stored locally.
 - The app contacts **lichess.org** (your games, and optional sign-in), **GitHub** (updates, plugin directory, takedown list), and — when Profile Pictures & Badges are enabled — the **Outpost Avatar Service** (`lichess-client-avatars.brizzad.workers.dev`) to batch-fetch avatars/badges for usernames visible on the page or upload your own avatar (verified via Lichess OAuth). You can disable avatars/badges at any time in **Client Settings → Profile Picture**.
+- When you install a directory plugin, the app adds one to that plugin's public download count. It sends only a random ID created on your device (so one device counts once), never your username, and the service stores only a hash of it. Turn it off in **Client Settings → Count my plugin installs**.
+- Liking a plugin needs the Lichess sign-in in the desktop app; the service stores which plugins each account liked.
+- Voice chat (off by default) uses the same service to check that you're a player in the game and to set up the call. Audio goes through Cloudflare's TURN relay and is never recorded. Signing in asks Lichess for two read-only permissions it uses: kid-mode status and the players you follow. See [Voice chat](VOICE_CHAT.md).
+- The Spotify mini player (off by default) talks only to Spotify, using a Spotify app you create yourself. The sign-in is stored encrypted on your computer.
 - No analytics, tracking or accounts of our own.
 
 ## Plugin and theme authors
 
-1. Build a plugin with **Plugins → Create / Submit** (it can scaffold a starter for you) or by hand. See [plugins/README.md](plugins/README.md).
+1. Build a plugin with **Plugins → Create / Submit** (it can scaffold a starter for you), with `npm run outpost -- new-plugin <folder>`, or by hand. In the desktop app, local plugins reload as you save. Check it with `npm run outpost -- check-plugin <folder>`. See [plugins/README.md](plugins/README.md#developer-tools) for the developer tools, editor types and manifest schema.
 2. Put it in a public GitHub repository.
 3. Submit it with **Submit for Review** in the app, or the [submission form](https://github.com/brizzad/lichess-client/issues/new?template=plugin-submission.yml). Submissions are reviewed before being added to the community directory.
 

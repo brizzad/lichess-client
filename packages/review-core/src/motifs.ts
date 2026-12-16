@@ -125,10 +125,14 @@ function detectForkOnSquare(chess: Chess, toSq: Square, mover: Color): { target1
     }
   }
 
-  // Also check if giving check to enemy king
+  // Also check if toSq itself is giving direct check to the enemy king (exclude discovered checks)
   if (chess.inCheck()) {
     const oppKingSq = findKing(chess, opp);
-    if (oppKingSq && !seenTargetSquares.has(oppKingSq)) {
+    if (
+      oppKingSq &&
+      !seenTargetSquares.has(oppKingSq) &&
+      test.moves({ square: toSq, verbose: true }).some((m) => m.to === oppKingSq)
+    ) {
       seenTargetSquares.add(oppKingSq);
       const kLabel = `king on ${oppKingSq}`;
       valuableTargets.unshift(kLabel);
@@ -367,7 +371,12 @@ function countNonKingPieces(chess: Chess, color: Color): number {
 }
 
 export function materialBalance(fen: string, mover: Color): number {
-  const chess = new Chess(fen);
+  let chess: Chess;
+  try {
+    chess = new Chess(fen);
+  } catch {
+    return 0;
+  }
   let score = 0;
   for (const row of chess.board()) {
     for (const sq of row) {
@@ -380,7 +389,12 @@ export function materialBalance(fen: string, mover: Color): number {
 }
 
 export function uciToSanLine(fen: string, uciMoves: string[], maxPlies = 6): string[] {
-  const chess = new Chess(fen);
+  let chess: Chess;
+  try {
+    chess = new Chess(fen);
+  } catch {
+    return [];
+  }
   const sans: string[] = [];
   for (const uci of uciMoves.slice(0, maxPlies)) {
     if (!uci || uci.length < 4) break;
@@ -971,8 +985,8 @@ export function detectMotifs(input: DetectMotifsInput): MotifDetails[] {
     const recapturesQueenTrade =
       capturedBefore?.type === 'q' && movedPiece?.type === 'q' && replyPiece?.type === 'k' && reply.slice(2, 4) === toSq;
     if (replyPiece?.type === 'k' && (allKingMoves || recapturesQueenTrade)) {
-      const sim = new Chess(fenAfter);
       try {
+        const sim = new Chess(fenAfter);
         const rm = sim.move({ from: reply.slice(0, 2), to: reply.slice(2, 4) });
         if (rm && !rm.san.startsWith('O-O') && castlingRightsOf(sim.fen(), opp) === '') {
           motifs.push({ motif: 'denies_castling', square: rm.to, targetPiece: rm.san, isFundamental: false });

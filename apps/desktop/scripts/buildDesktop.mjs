@@ -63,4 +63,14 @@ await esbuild({
   outfile: path.join(distDir, 'preload-lichess.js'),
 });
 
+await esbuild({
+  entryPoints: [path.join(desktopRoot, 'src/preload-voice.ts')],
+  bundle: true,
+  format: 'cjs',
+  platform: 'browser',
+  target: 'es2022',
+  external: ['electron'],
+  outfile: path.join(distDir, 'preload-voice.js'),
+});
+
 console.log('[desktop] Built Electron main + preload + embedded Game Review assets + Lichess mobile logo');

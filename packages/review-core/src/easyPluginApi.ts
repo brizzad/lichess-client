@@ -1,3 +1,5 @@
+import { buildPluginHostApiRuntimeSource } from './pluginHost.js';
+
 export interface EasyScriptRecipe {
   id: string;
   title: string;
@@ -24,11 +26,11 @@ export const EASY_SCRIPT_RECIPES: EasyScriptRecipe[] = [
     category: 'theme',
     description: 'Hides chat, blog cards, and spotlights while darkening the background for deep focus.',
     code: `// Distraction-Free Focus (Easy Scripting API)
-LC.setBackground('#121316');
-LC.hide('chat');
-LC.hide('blog');
-LC.hide('spotlights');
-LC.toast('Focus Mode active — good luck!', { duration: 2500 });
+Outpost.setBackground('#121316');
+Outpost.hide('chat');
+Outpost.hide('blog');
+Outpost.hide('spotlights');
+Outpost.toast('Focus Mode active — good luck!', { duration: 2500 });
 `,
   },
   {
@@ -37,9 +39,9 @@ LC.toast('Focus Mode active — good luck!', { duration: 2500 });
     category: 'training',
     description: 'Plays a gentle chime and reminds you to check your biggest turning point after every game.',
     code: `// Post-Game Review Reminder (Fair-Play Safe: only runs after games finish)
-LC.onGameFinished((game) => {
-  LC.playTone('chime');
-  LC.toast('Game finished! Ask yourself: what was the key turning point?', { duration: 5000 });
+Outpost.onGameFinished((game) => {
+  Outpost.playTone('chime');
+  Outpost.toast('Game finished! Ask yourself: what was the key turning point?', { duration: 5000 });
 });
 `,
   },
@@ -49,13 +51,13 @@ LC.onGameFinished((game) => {
     category: 'training',
     description: 'Pins a dismissible reminder bar at the top of Lichess with a quick keyboard shortcut.',
     code: `// Mental Checklist Banner
-LC.showBanner('Checklist: Checks · Captures · Threats · King Safety', {
+Outpost.showBanner('Checklist: Checks · Captures · Threats · King Safety', {
   position: 'bottom',
   color: '#2c3d22',
 });
 
-LC.onShortcut('Alt+C', () => {
-  LC.toast('Remember: scan all Checks, Captures, and Threats!');
+Outpost.onShortcut('Alt+C', () => {
+  Outpost.toast('Remember: scan all Checks, Captures, and Threats!');
 });
 `,
   },
@@ -65,12 +67,12 @@ LC.onShortcut('Alt+C', () => {
     category: 'utility',
     description: 'Adds a button after finished games to jot down a 1-sentence lesson saved locally.',
     code: `// Quick Post-Game Takeaway Button
-LC.addPostGameButton('Save Takeaway', async (game) => {
-  const prev = LC.load('lastNote', '');
-  const note = await LC.prompt('Game Takeaway', 'What did you learn from game ' + game.id + '?', prev);
+Outpost.addPostGameButton('Save Takeaway', async (game) => {
+  const prev = Outpost.load('lastNote', '');
+  const note = await Outpost.prompt('Game Takeaway', 'What did you learn from game ' + game.id + '?', prev);
   if (note) {
-    LC.save('lastNote', note);
-    LC.toast('Saved takeaway: ' + note, { duration: 4000 });
+    Outpost.save('lastNote', note);
+    Outpost.toast('Saved takeaway: ' + note, { duration: 4000 });
   }
 });
 `,
@@ -81,10 +83,10 @@ LC.addPostGameButton('Save Takeaway', async (game) => {
     category: 'utility',
     description: 'Plays an alert tone and flashes a subtle red board glow when your clock drops under 15 seconds in a live game.',
     code: `// Low-Time QoL Alert (runs live in-game!)
-LC.onLowTime(15, ({ secondsLeft }) => {
-  LC.playTone('alert');
-  LC.setBoardStyle({ border: '3px solid #ca3431', shadow: '0 0 22px rgba(202,52,49,0.55)' });
-  LC.toast('Low time: ' + secondsLeft + 's left!', { color: '#ca3431', duration: 2500 });
+Outpost.onLowTime(15, ({ secondsLeft }) => {
+  Outpost.playTone('alert');
+  Outpost.setBoardStyle({ border: '3px solid #ca3431', shadow: '0 0 22px rgba(202,52,49,0.55)' });
+  Outpost.toast('Low time: ' + secondsLeft + 's left!', { color: '#ca3431', duration: 2500 });
 });
 `,
   },
@@ -94,9 +96,9 @@ LC.onLowTime(15, ({ secondsLeft }) => {
     category: 'theme',
     description: 'Automatically hides chat & ratings when a live game starts, and adds an in-game button to toggle.',
     code: `// Auto-Zen During Live Games
-LC.onGameStart((game) => {
-  LC.zenMode({ hideChat: true, hideRatings: true, dimSidebar: true });
-  LC.toast('Live game started — Zen Mode active!', { duration: 2000 });
+Outpost.onGameStart((game) => {
+  Outpost.zenMode({ hideChat: true, hideRatings: true, dimSidebar: true });
+  Outpost.toast('Live game started — Zen Mode active!', { duration: 2000 });
 });
 `,
   },
@@ -106,7 +108,7 @@ LC.onGameStart((game) => {
     category: 'analysis',
     description: 'Modifies the built-in Game Review Coach notes, adds custom board arrows, and displays a custom checklist card.',
     code: `// Customize Built-in Game Review (works on Linux, Windows & Android!)
-LC.modifyReview({
+Outpost.modifyReview({
   modifyCoachNote: (ctx) => {
     if (ctx.classification === 'blunder') {
       return {
@@ -122,6 +124,21 @@ LC.modifyReview({
     ],
   }),
 });
+`,
+  },
+  {
+    id: 'custom-sound-pack',
+    title: 'Custom Sound Pack Override (Retro / Meme SFX)',
+    category: 'theme',
+    description: 'Replaces chess move, capture, checkmate, and blunder sounds using built-in synth presets or custom audio URLs.',
+    code: `// Custom Sound Pack Plugin (auto-cleaned when disabled)
+Outpost.setSoundPack({
+  move: { synth: 'thud_move' },
+  capture: { synth: 'anime_capture' },
+  brilliant: { synth: 'retro_brilliant' },
+  blunder: { synth: 'anime_blunder' },
+});
+Outpost.toast('Custom Sound Pack plugin active!', { duration: 2200 });
 `,
   },
 ];
@@ -142,6 +159,7 @@ export function buildEasyPluginApiRuntimeScript(): string {
   window.__lichessClientEasyApiReady = true;
 
   const HIDE_MAP = ${hideMapJson};
+  ${buildPluginHostApiRuntimeSource()}
   const NON_GAME_SEGMENTS = new Set([
     'game','export','analysis','white','black','login','signup','inbox',
     'learn','practice','study','training','tv','watch','tournament','swiss',
@@ -465,12 +483,14 @@ export function buildEasyPluginApiRuntimeScript(): string {
         box.appendChild(bodyWrap);
       }
 
-      const getters = {};
+      const getters = Object.create(null);
       if (fields.length > 0) {
         const form = document.createElement('div');
         form.style.cssText = 'display:flex;flex-direction:column;gap:11px;margin-bottom:16px;';
         fields.forEach((f) => {
           if (!f || !f.key) return;
+          const fieldKey = String(f.key);
+          if (fieldKey === '__proto__' || fieldKey === 'constructor' || fieldKey === 'prototype') return;
           const row = document.createElement('div');
           row.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
           const lbl = document.createElement('label');
@@ -574,8 +594,12 @@ export function buildEasyPluginApiRuntimeScript(): string {
       cancelBtn.onclick = () => done(fields.length > 0 ? null : false);
       okBtn.onclick = () => {
         if (fields.length > 0) {
-          const result = {};
-          Object.keys(getters).forEach((k) => { result[k] = getters[k](); });
+          const result = Object.create(null);
+          Object.keys(getters).forEach((k) => {
+            if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') {
+              result[k] = getters[k]();
+            }
+          });
           done(result);
         } else {
           done(true);
@@ -1413,6 +1437,72 @@ export function buildEasyPluginApiRuntimeScript(): string {
       after,
       playTone,
       speak,
+      setSound: (event, clipOrUrl) => {
+        const VALID_EVENTS = new Set([
+          'move', 'capture', 'check', 'castle', 'promote',
+          'checkmate', 'brilliant', 'blunder', 'notify', 'confirmation',
+        ]);
+        if (!VALID_EVENTS.has(String(event))) return () => {};
+        const isSafeAudioUrl = (u) => {
+          if (typeof u !== 'string') return false;
+          const s = u.trim();
+          if (!s || s.length > 1500000) return false;
+          if (/^data:audio\\/(mpeg|mp3|ogg|wav|webm|flac|aac)(;base64)?,/i.test(s)) return true;
+          try {
+            const parsed = new URL(s);
+            return parsed.protocol === 'https:';
+          } catch {
+            return false;
+          }
+        };
+        let normalized = null;
+        if (typeof clipOrUrl === 'string') {
+          if (isSafeAudioUrl(clipOrUrl)) {
+            normalized = { url: clipOrUrl.trim() };
+          } else if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(clipOrUrl.trim())) {
+            normalized = { synth: clipOrUrl.trim() };
+          }
+        } else if (clipOrUrl && typeof clipOrUrl === 'object') {
+          const cleanClip = {};
+          if (typeof clipOrUrl.url === 'string') {
+            if (!isSafeAudioUrl(clipOrUrl.url)) return () => {};
+            cleanClip.url = clipOrUrl.url.trim();
+          }
+          if (typeof clipOrUrl.synth === 'string') {
+            cleanClip.synth = clipOrUrl.synth;
+          }
+          if (typeof clipOrUrl.volume === 'number' && Number.isFinite(clipOrUrl.volume)) {
+            cleanClip.volume = Math.max(0, Math.min(2, clipOrUrl.volume));
+          }
+          if (cleanClip.url || cleanClip.synth) normalized = cleanClip;
+        }
+        if (!normalized) return () => {};
+        if (!window.__lichessClientSoundOverrides) {
+          window.__lichessClientSoundOverrides = new Map();
+        }
+        const entry = window.__lichessClientSoundOverrides.get(pluginId) || {};
+        entry[event] = normalized;
+        window.__lichessClientSoundOverrides.set(pluginId, entry);
+        const undo = () => {
+          const cur = window.__lichessClientSoundOverrides && window.__lichessClientSoundOverrides.get(pluginId);
+          if (cur) {
+            delete cur[event];
+            if (Object.keys(cur).length === 0) {
+              window.__lichessClientSoundOverrides.delete(pluginId);
+            }
+          }
+        };
+        registerCleanup(pluginId, undo);
+        return undo;
+      },
+      setSoundPack: (clipsMap) => {
+        if (!clipsMap || typeof clipsMap !== 'object') return () => {};
+        const undos = [];
+        for (const [ev, val] of Object.entries(clipsMap)) {
+          undos.push(api.setSound(ev, val));
+        }
+        return () => undos.forEach((u) => { try { u(); } catch {} });
+      },
       copyText,
       save,
       load,
@@ -1431,6 +1521,22 @@ export function buildEasyPluginApiRuntimeScript(): string {
       drawArrow,
       clearArrows,
     };
+
+    // Host capabilities (internet, shared data, messaging, notifications, bundled assets).
+    // The app enforces the manifest's permissions and hosts; these checks only explain mistakes.
+    const hostApi = window.__outpostCreateHostApi(
+      pluginId,
+      Array.from(grantedPermissions),
+      window.__outpostGetPluginHost(),
+      (fn) => registerCleanup(pluginId, fn)
+    );
+    api.net = hostApi.net;
+    api.data = hostApi.data;
+    api.messages = hostApi.messages;
+    api.notify = hostApi.notify;
+    api.openUrl = hostApi.openUrl;
+    api.assets = hostApi.assets;
+    api.host = hostApi.host;
 
     // Standard Programming SDK facade, bound to THIS plugin (its id and permissions), never to
     // whatever id the plugin code claims. The injection wrapper exposes it as window.OutpostSDK (and the legacy window.LichessClientSDK)
@@ -1498,10 +1604,19 @@ export function buildEasyPluginApiRuntimeScript(): string {
             audio: {
               playTone: pApi.playTone,
               speak: pApi.speak,
+              setSound: pApi.setSound,
+              setSoundPack: pApi.setSoundPack,
             },
             clipboard: {
               copy: pApi.copyText,
             },
+            net: pApi.net,
+            data: pApi.data,
+            messages: pApi.messages,
+            notify: pApi.notify,
+            openUrl: pApi.openUrl,
+            assets: pApi.assets,
+            host: pApi.host,
           };
           const teardown = typeof setup === 'function' ? setup(ctx) : undefined;
           if (typeof teardown === 'function') registerCleanup(id, teardown);
@@ -1525,7 +1640,18 @@ export interface PluginInjectionInput {
    * files still match the reviewed hashes. Everything else waits until no live game is on screen.
    */
   allowDuringLiveGames: boolean;
+  /**
+   * Set ONLY after the app checked, with a real JavaScript parser, that `script` on its own is a
+   * complete function body for PLUGIN_SCRIPT_PARAMS (see isCompleteFunctionBody callers). Then the
+   * source is embedded as code, which works on pages whose security policy forbids eval (most of
+   * lichess.org). A complete function body can't close the wrapper early, so the gate still holds.
+   * Without it the source is compiled from a string at run time, which those pages refuse.
+   */
+  sourceValidated?: boolean;
 }
+
+/** Parameter names plugin code is compiled with (validation must use the same list). */
+export const PLUGIN_SCRIPT_PARAMS = ['Outpost', 'LC', 'LichessPlugin', 'window', 'document'] as const;
 
 /**
  * Wraps a plugin script for injection into lichess.org (desktop and Android use the same wrapper).
@@ -1541,6 +1667,10 @@ export function buildPluginInjectionScript(input: PluginInjectionInput): string 
   // into the wrapper as code would let a script close the wrapper early ("}); })(); …") and run
   // outside the fair-play gate. If a page ever forbids eval, plugins simply don't run (fail-safe).
   const source = jsStringLiteral(input.script);
+  const params = PLUGIN_SCRIPT_PARAMS.join(', ');
+  const run = input.sourceValidated
+    ? `(function(${params}) {\n${input.script}\n}).call(window, LC, LC, LC, window, document);`
+    : `new Function(${PLUGIN_SCRIPT_PARAMS.map((p) => `'${p}'`).join(', ')}, ${source})(LC, LC, LC, window, document);`;
   return `(() => {
   if (!window.__lichessClientRunWhenSafe) return;
   window.__lichessClientPluginsLoaded = window.__lichessClientPluginsLoaded || {};
@@ -1553,7 +1683,7 @@ export function buildPluginInjectionScript(input: PluginInjectionInput): string 
     window.LichessClientSDK = LC.sdk;
     window.OutpostSDK = LC.sdk;
     try {
-      new Function('LC', 'LichessPlugin', 'window', 'document', ${source})(LC, LC, window, document);
+      ${run}
     } catch (e) {
       console.warn('[Outpost] plugin failed', ${safeId}, e);
     } finally {
@@ -1572,13 +1702,13 @@ function jsStringLiteral(text: string): string {
 /** Permissions a script needs, based on the Easy API / SDK hooks it calls. */
 export function inferPermissionsFromScript(code: string): string[] {
   const out = new Set<string>();
-  if (/\b(LC|LichessPlugin)\.(onMove|onGameStart|onLowTime)\b|\bctx\.lichess\.(onMove|onGameStart|onLowTime)\b/.test(code)) {
+  if (/\b(Outpost|LC|LichessPlugin)\.(onMove|onGameStart|onLowTime)\b|\bctx\.lichess\.(onMove|onGameStart|onLowTime)\b/.test(code)) {
     out.add('live-game-qol');
   }
-  if (/\b(LC|LichessPlugin)\.(onGameFinished|addPostGameButton|fetchGame)\b|\bctx\.lichess\.(onGameFinished|fetchGame)\b|\bctx\.ui\.addPostGameButton\b/.test(code)) {
+  if (/\b(Outpost|LC|LichessPlugin)\.(onGameFinished|addPostGameButton|fetchGame)\b|\bctx\.lichess\.(onGameFinished|fetchGame)\b|\bctx\.ui\.addPostGameButton\b/.test(code)) {
     out.add('game-finished-hook');
   }
-  if (/\b(LC|LichessPlugin)\.(modifyReview|onReviewMove|onReviewLoaded|drawArrow|clearArrows)\b|\bctx\.review\./.test(code)) {
+  if (/\b(Outpost|LC|LichessPlugin)\.(modifyReview|onReviewMove|onReviewLoaded|drawArrow|clearArrows)\b|\bctx\.review\./.test(code)) {
     out.add('review-hook');
   }
   return Array.from(out);

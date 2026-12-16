@@ -1,15 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import {
   AMETHYST_MIST_THEME,
+  ANIME_MEME_SOUND_PACK,
   BUILTIN_THEMES,
+  HEAVY_THUDS_SOUND_PACK,
   LICHESS_DEFAULT_THEME,
   OBSIDIAN_VIOLET_THEME,
+  RETRO_8BIT_SOUND_PACK,
   buildPieceOverrideCss,
   compileThemeCss,
   compileThemeStack,
+  detachSoundPackFromTheme,
+  isSafeThemeAudioUrl,
   isSafeThemeImageUrl,
+  mergeSoundStack,
   mergeThemeStack,
   sanitizeThemeCss,
+  themeHasSoundMod,
+  themeHasVisualMod,
   validateLichessTheme,
   type LichessTheme,
 } from './themes.js';
@@ -186,5 +194,91 @@ describe('Custom Theme Engine', () => {
     const merged = mergeThemeStack([higherColorPack, lowerImagePack]);
     expect(merged?.board?.boardImageUrl).toBeUndefined();
     expect(merged?.board?.lightSquare).toBe('#f0d9b5');
+  });
+
+  it('supports stacked Custom Sound Packs, detaching sounds from themes, and .zip round-trip', async () => {
+    expect(themeHasSoundMod(AMETHYST_MIST_THEME)).toBe(true);
+    expect(themeHasSoundMod(HEAVY_THUDS_SOUND_PACK)).toBe(true);
+    expect(themeHasVisualMod(HEAVY_THUDS_SOUND_PACK)).toBe(false);
+    expect(themeHasSoundMod(RETRO_8BIT_SOUND_PACK)).toBe(true);
+    expect(themeHasSoundMod(ANIME_MEME_SOUND_PACK)).toBe(true);
+
+    // Sound-only pack should produce empty visual CSS
+    const compiledSoundOnly = compileThemeStack([HEAVY_THUDS_SOUND_PACK]);
+    expect(compiledSoundOnly.lichessCss).toBe('');
+    expect(compiledSoundOnly.clientGuiCss).toBe('');
+
+    // Detach sound pack from Amethyst Mist
+    const detached = detachSoundPackFromTheme(AMETHYST_MIST_THEME);
+    expect(detached).not.toBeNull();
+    expect(detached!.id).toBe('amethyst-mist-sounds');
+    expect(themeHasSoundMod(detached!)).toBe(true);
+    expect(themeHasVisualMod(detached!)).toBe(false);
+
+    // Partial top sound pack overrides move/blunder while lower pack supplies capture/checkmate
+    const partialMeme: LichessTheme = {
+      id: 'vine-boom-only',
+      name: 'Vine Boom Only',
+      author: 'User',
+      version: '1.0.0',
+      description: 'Only overrides blunder',
+      palette: {},
+      sounds: {
+        clips: {
+          blunder: { synth: 'anime_blunder' },
+        },
+      },
+    };
+    const mergedSounds = mergeSoundStack([partialMeme, HEAVY_THUDS_SOUND_PACK]);
+    expect(mergedSounds.clips.blunder?.synth).toBe('anime_blunder');
+    expect(mergedSounds.sources.blunder?.packId).toBe('vine-boom-only');
+    expect(mergedSounds.clips.move?.synth).toBe('thud_move');
+    expect(mergedSounds.sources.move?.packId).toBe('sound-heavy-thuds');
+
+    // Audio URL safety
+    expect(isSafeThemeAudioUrl('https://example.com/thud.mp3')).toBe(true);
+    expect(isSafeThemeAudioUrl('data:audio/mpeg;base64,SUQzBAAAAA==')).toBe(true);
+    expect(isSafeThemeAudioUrl('javascript:alert(1)')).toBe(false);
+
+    // .zip round-trip preserves synth + embedded audio clips
+    const customSoundTheme: LichessTheme = {
+      ...RETRO_8BIT_SOUND_PACK,
+      id: 'retro-plus-wav',
+      name: 'Retro Plus Audio',
+      builtin: false,
+      sounds: {
+        preset: 'retro-8bit',
+        volume: 0.85,
+        clips: {
+          move: { synth: 'retro_move' },
+          blunder: { url: 'data:audio/mpeg;base64,SUQzBAAAAA==' },
+        },
+      },
+    };
+    const zipBytes = packThemeToZip(customSoundTheme);
+    const extracted = await extractZipArchive(zipBytes);
+    expect(extracted.has('assets/sounds/meta.json')).toBe(true);
+    expect(extracted.has('assets/sounds/blunder.mp3')).toBe(true);
+
+    const unpacked = await unpackThemeFromZip(zipBytes, 'retro-plus-wav.zip');
+    expect(unpacked.valid).toBe(true);
+    expect(unpacked.theme?.sounds?.clips.move?.synth).toBe('retro_move');
+    expect(unpacked.theme?.sounds?.clips.blunder?.url).toBe('data:audio/mpeg;base64,SUQzBAAAAA==');
+    expect(unpacked.theme?.sounds?.volume).toBe(0.85);
+  });
+
+  it('blocks CSS injection bypasses (mixed quotes, hex escapes, image-set, style breakout)', () => {
+    const hostile = [
+      '@\\69 mport url("http://evil.example/a.css");',
+      'body { background: url("http://evil.example/a\'b"); }',
+      'div { background: image-set("http://evil.example/x.png" 1x); }',
+      'p { background: \\75 rl("http://evil.example/y.png"); }',
+      '</style><script>alert(1)</script>',
+    ].join('\n');
+    const { css, warnings } = sanitizeThemeCss(hostile);
+    expect(css).not.toContain('evil.example');
+    expect(css).not.toContain('</style');
+    expect(css).not.toContain('image-set(');
+    expect(warnings.length).toBeGreaterThan(0);
   });
 });

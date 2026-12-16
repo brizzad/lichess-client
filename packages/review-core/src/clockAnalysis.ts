@@ -23,10 +23,12 @@ export function formatClockSec(sec?: number): string {
 
 export function formatTimeSpent(sec?: number): string {
   if (sec === undefined || !Number.isFinite(sec)) return '';
-  if (sec < 10) return `${sec.toFixed(1)}s`;
-  if (sec < 60) return `${Math.round(sec)}s`;
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
+  const clamped = Math.max(0, sec);
+  if (clamped < 10) return `${clamped.toFixed(1)}s`;
+  const total = Math.round(clamped);
+  if (total < 60) return `${total}s`;
+  const m = Math.floor(total / 60);
+  const s = total % 60;
   return `${m}m ${s}s`;
 }
 
@@ -43,7 +45,7 @@ export function computeMoveClockBase(params: {
   const { ply, speed, clockConfig, clocksCentis } = params;
   const isFast = isBulletSpeed(speed);
 
-  if (!clocksCentis || clocksCentis.length < ply) {
+  if (ply < 1 || !clocksCentis || clocksCentis.length < ply) {
     return { pressure: 'none', isFastTimeControl: isFast };
   }
 

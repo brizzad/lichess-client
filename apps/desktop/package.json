@@ -49,7 +49,10 @@
       "category": "Game",
       "syncDesktopName": true,
       "icon": "app-assets/icon-512.png",
-      "artifactName": "Outpost-${version}-linux-${arch}.${ext}"
+      "artifactName": "Outpost-${version}-linux-${arch}.${ext}",
+      "mimeTypes": [
+        "x-scheme-handler/outpost"
+      ]
     },
     "win": {
       "target": [
@@ -68,7 +71,15 @@
     },
     "portable": {
       "artifactName": "Outpost-${version}-windows-portable.exe"
-    }
+    },
+    "protocols": [
+      {
+        "name": "Outpost plugin install link",
+        "schemes": [
+          "outpost"
+        ]
+      }
+    ]
   },
   "license": "GPL-3.0-or-later"
 }

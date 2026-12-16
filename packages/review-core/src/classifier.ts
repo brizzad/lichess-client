@@ -245,8 +245,15 @@ export function classifyMove(input: ClassifyMoveInput): ClassificationOutput {
 
   let classic: MoveClassification;
 
-  const chessBefore = new Chess(fenBefore);
-  const legalMoves = chessBefore.moves();
+  let chessBefore: Chess | null = null;
+  let legalMoves: string[] = [];
+  try {
+    chessBefore = new Chess(fenBefore);
+    legalMoves = chessBefore.moves();
+  } catch {
+    chessBefore = null;
+    legalMoves = [];
+  }
   const routineCtx = detectRoutineMoveContext({
     fenBefore,
     fenAfter,
@@ -284,8 +291,8 @@ export function classifyMove(input: ClassifyMoveInput): ClassificationOutput {
 
     // An even trade that the opponent simply completes is never a "Great" find.
     const isEvenTradeOffer = (() => {
-      const movedT = chessBefore.get(playedUci.slice(0, 2) as Square)?.type;
-      const capT = chessBefore.get(playedUci.slice(2, 4) as Square)?.type;
+      const movedT = chessBefore?.get(playedUci.slice(0, 2) as Square)?.type;
+      const capT = chessBefore?.get(playedUci.slice(2, 4) as Square)?.type;
       const reply = evalAfter.lines[0]?.pv?.[0];
       if (!movedT || !capT || !reply) return false;
       const val = (t: PieceSymbol) => PIECE_VALUES[t];

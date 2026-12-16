@@ -77,7 +77,12 @@ export interface CapturedPiecesInfo {
  * matching Chess.com's clean captured-material tray next to each player.
  */
 export function getCapturedPieces(fen: string): CapturedPiecesInfo {
-  const chess = new Chess(fen);
+  let chess: Chess;
+  try {
+    chess = new Chess(fen);
+  } catch {
+    return { byWhite: [], byBlack: [] };
+  }
   const onBoardW: Record<Exclude<PieceSymbol, 'k'>, number> = { q: 0, r: 0, b: 0, n: 0, p: 0 };
   const onBoardB: Record<Exclude<PieceSymbol, 'k'>, number> = { q: 0, r: 0, b: 0, n: 0, p: 0 };
 

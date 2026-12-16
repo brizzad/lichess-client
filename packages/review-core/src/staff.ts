@@ -12,7 +12,7 @@ export const OWNER_USERNAME = 'brizzad';
 
 export type StaffRole = 'owner' | 'moderator' | 'helper' | 'user';
 
-export type ReportCategory = 'pfp' | 'theme' | 'plugin' | 'badge' | 'other';
+export type ReportCategory = 'pfp' | 'theme' | 'plugin' | 'badge' | 'voice' | 'other';
 export type ReportQueue = 'user' | 'helper';
 export type ReportStatus = 'open' | 'resolved' | 'dismissed';
 
@@ -47,6 +47,12 @@ export const REPORT_CATEGORIES: ReadonlyArray<{
     description: 'Badge abuse or impersonation issue.',
   },
   {
+    id: 'voice',
+    label: 'Voice Chat',
+    targetPlaceholder: 'Lichess username',
+    description: 'Harassment or abuse in Outpost voice chat. Mention the game link if you have it.',
+  },
+  {
     id: 'other',
     label: 'Other Outpost Issue',
     targetPlaceholder: 'Username, plugin ID, or topic',
@@ -55,7 +61,7 @@ export const REPORT_CATEGORIES: ReadonlyArray<{
 ];
 
 export const REPORT_NO_CHEATING_NOTICE =
-  'Do NOT report players for chess cheating, sandbagging, or Lichess chat abuse here — Lichess handles all fair-play and chess moderation directly at lichess.org/report. Only use this form for Outpost profile pictures (PFPs), themes, plugins, or badges.';
+  'Do NOT report players for chess cheating, sandbagging, or Lichess chat abuse here — Lichess handles all fair-play and chess moderation directly at lichess.org/report. Only use this form for Outpost profile pictures (PFPs), themes, plugins, badges, or voice chat.';
 
 export interface StaffPermissions {
   manageRoles: boolean;

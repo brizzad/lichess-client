@@ -528,3 +528,94 @@ describe('Avatar Cloudflare Worker', () => {
     expect(up7.status).toBe(429);
   });
 });
+
+describe('Plugin downloads and likes', () => {
+  const REGISTRY = { plugins: [{ manifest: { id: 'zen-focus-theme' } }, { manifest: { id: 'postgame-notes' } }] };
+
+  function mockFetch(account: { id: string; username: string } | null = { id: 'fan1', username: 'Fan1' }) {
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes('registry.json')) return new Response(JSON.stringify(REGISTRY), { status: 200 });
+      if (url.includes('/api/account')) {
+        return account ? new Response(JSON.stringify(account), { status: 200 }) : new Response('{}', { status: 401 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+  }
+
+  const install = (env: Env, id: string, installId: string, ip = '1.2.3.4') =>
+    handleRequest(
+      new Request(`https://avatars.example/v1/plugins/${id}/install`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip },
+        body: JSON.stringify({ installId }),
+      }),
+      env
+    );
+
+  const stats = async (env: Env) =>
+    ((await (await handleRequest(new Request('https://avatars.example/v1/plugins/stats'), env)).json()) as {
+      stats: Record<string, { downloads: number; likes: number }>;
+    }).stats;
+
+  it('counts each device once per plugin and only for directory plugins', async () => {
+    const env: Env = { AVATARS_KV: createMockKv() };
+    mockFetch();
+    const a = 'a'.repeat(32);
+    const b = 'b'.repeat(32);
+    expect((await install(env, 'zen-focus-theme', a)).status).toBe(200);
+    expect(((await (await install(env, 'zen-focus-theme', a)).json()) as { counted: boolean }).counted).toBe(false);
+    expect((await install(env, 'zen-focus-theme', b)).status).toBe(200);
+    expect((await install(env, 'made-up-plugin', a)).status).toBe(404);
+    expect((await install(env, 'zen-focus-theme', 'not-hex')).status).toBe(400);
+    expect((await stats(env))['zen-focus-theme']).toEqual({ downloads: 2, likes: 0 });
+  });
+
+  it('stores only a hash of the install id', async () => {
+    const kv = createMockKv();
+    const env: Env = { AVATARS_KV: kv };
+    mockFetch();
+    const installId = 'c'.repeat(32);
+    await install(env, 'postgame-notes', installId);
+    const keys = (await kv.list({ prefix: 'plugin-dl:' })).keys.map((k) => k.name);
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).not.toContain(installId);
+  });
+
+  it('lets signed-in users like and unlike once, and lists their likes', async () => {
+    const env: Env = { AVATARS_KV: createMockKv() };
+    mockFetch();
+    const like = (method: 'PUT' | 'DELETE', id = 'postgame-notes', auth = 'Bearer lip_valid_token_12345') =>
+      handleRequest(
+        new Request(`https://avatars.example/v1/plugins/${id}/like`, { method, headers: auth ? { Authorization: auth } : {} }),
+        env
+      );
+    expect((await like('PUT', 'postgame-notes', '')).status).toBe(401);
+    expect((await like('PUT')).status).toBe(200);
+    expect(((await (await like('PUT')).json()) as { changed: boolean }).changed).toBe(false);
+    expect((await like('PUT', 'made-up-plugin')).status).toBe(404);
+    expect((await stats(env))['postgame-notes'].likes).toBe(1);
+    const mine = await handleRequest(
+      new Request('https://avatars.example/v1/plugins/likes/me', { headers: { Authorization: 'Bearer lip_valid_token_12345' } }),
+      env
+    );
+    expect(((await mine.json()) as { liked: string[] }).liked).toEqual(['postgame-notes']);
+    expect((await like('DELETE')).status).toBe(200);
+    expect((await stats(env))['postgame-notes'].likes).toBe(0);
+  });
+
+  it('refuses likes from banned accounts', async () => {
+    const kv = createMockKv();
+    await kv.put('ban:fan1', JSON.stringify({ reason: 'spam' }));
+    const env: Env = { AVATARS_KV: kv };
+    mockFetch();
+    const res = await handleRequest(
+      new Request('https://avatars.example/v1/plugins/postgame-notes/like', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer lip_valid_token_12345' },
+      }),
+      env
+    );
+    expect(res.status).toBe(403);
+  });
+});

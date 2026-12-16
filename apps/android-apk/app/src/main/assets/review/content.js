@@ -344,8 +344,24 @@
     return null;
   }
 
+  // ../../packages/review-core/dist/pluginHost.js
+  var PLUGIN_NET_LIMITS = {
+    maxRequestBytes: 4 * 1024 * 1024,
+    maxResponseBytes: 16 * 1024 * 1024,
+    timeoutMs: 3e4,
+    maxRedirects: 5,
+    maxSocketsPerPlugin: 8,
+    maxSocketMessageBytes: 1024 * 1024
+  };
+  var PLUGIN_DATA_MAX_BYTES = 5 * 1024 * 1024;
+
   // ../../packages/review-core/dist/plugins.js
-  var MAX_LCC_FILE_CHARS = 512 * 1024;
+  var PLUGIN_FILE_LIMITS = {
+    maxFiles: 64,
+    maxFileBytes: 2 * 1024 * 1024
+  };
+  var MAX_LCC_FILES = PLUGIN_FILE_LIMITS.maxFiles;
+  var MAX_LCC_FILE_CHARS = PLUGIN_FILE_LIMITS.maxFileBytes;
 
   // ../../packages/review-core/dist/themes.js
   function svgDataUri(inner) {
@@ -420,6 +436,20 @@
     pieces: {
       scope: "both",
       images: buildAmethystPieceSet()
+    },
+    sounds: {
+      preset: "crystal",
+      volume: 0.9,
+      clips: {
+        move: { synth: "crystal_move" },
+        capture: { synth: "crystal_capture" },
+        check: { synth: "crystal_check" },
+        castle: { synth: "crystal_castle" },
+        promote: { synth: "crystal_promote" },
+        checkmate: { synth: "crystal_checkmate" },
+        brilliant: { synth: "crystal_brilliant" },
+        blunder: { synth: "crystal_blunder" }
+      }
     },
     customCss: `
 /* Soft violet scrollbar & focus glow */
@@ -1003,7 +1033,11 @@
       gameReviewPluginEnabled = res.gameReviewEnabled !== false;
       injectButtonIfReady();
     });
-    chrome.storage.onChanged?.addListener((changes, areaName) => {
+  } else {
+    injectButtonIfReady();
+  }
+  if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
       if (areaName === "sync" && "gameReviewEnabled" in changes) {
         gameReviewPluginEnabled = changes.gameReviewEnabled.newValue !== false;
         injectButtonIfReady();
@@ -1031,8 +1065,6 @@
         scanLichessAvatars();
       }
     });
-  } else {
-    injectButtonIfReady();
   }
 })();
 /*! Bundled license information:

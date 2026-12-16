@@ -10,6 +10,7 @@
 # Either way the key is stored outside the repository, in ~/.local/share/lichess-client-signing/.
 # BACK THAT FOLDER UP. If the key is lost, no future update can be installed over existing installs.
 set -euo pipefail
+umask 077
 
 mode="${1:-}"
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -43,11 +44,10 @@ EOF
     ;;
   new)
     read -r -s -p "Choose a keystore password (min 6 chars): " pw; echo
-    "$keytool_bin" -genkeypair -v -keystore "$key_dir/release.jks" -alias lichess-client \
-      -keyalg RSA -keysize 4096 -validity 10000 -storepass "$pw" -keypass "$pw" \
+    KEYSTORE_PW="$pw" "$keytool_bin" -genkeypair -v -keystore "$key_dir/release.jks" -alias lichess-client \
+      -keyalg RSA -keysize 4096 -validity 10000 -storepass:env KEYSTORE_PW -keypass:env KEYSTORE_PW \
       -dname "CN=Outpost, O=Outpost"
     chmod 600 "$key_dir/release.jks"
-    umask 077
     cat > "$props" <<EOF
 storeFile=$key_dir/release.jks
 storePassword=$pw

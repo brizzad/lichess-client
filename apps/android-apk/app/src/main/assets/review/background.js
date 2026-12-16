@@ -332,6 +332,62 @@ var ROOKS = {
 
 // ../../packages/review-core/dist/lichess.js
 var LICHESS_ORIGIN = "https://lichess.org";
+var NON_GAME_SEGMENTS = /* @__PURE__ */ new Set([
+  "game",
+  "export",
+  "analysis",
+  "white",
+  "black",
+  "login",
+  "signup",
+  "inbox",
+  "learn",
+  "practice",
+  "study",
+  "training",
+  "tv",
+  "watch",
+  "tournament",
+  "swiss",
+  "simul",
+  "broadcast",
+  "player",
+  "team",
+  "forum",
+  "blog",
+  "editor",
+  "paste",
+  "account",
+  "preferences",
+  "api"
+]);
+function extractLichessGameId(input) {
+  const trimmed = (input || "").trim();
+  if (!trimmed)
+    return null;
+  if (/^[a-zA-Z0-9]{8,12}$/.test(trimmed) && !NON_GAME_SEGMENTS.has(trimmed.toLowerCase())) {
+    return trimmed.slice(0, 8);
+  }
+  let pathname = trimmed;
+  try {
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const u = new URL(withProto);
+    pathname = u.pathname;
+  } catch {
+    pathname = trimmed.replace(/^https?:\/\/[^/]+/i, "");
+  }
+  const segments = pathname.split(/[/?#]/).map((s) => s.trim()).filter(Boolean);
+  for (const seg of segments) {
+    if (seg.startsWith("@"))
+      return null;
+    if (NON_GAME_SEGMENTS.has(seg.toLowerCase()))
+      continue;
+    if (/^[a-zA-Z0-9]{8,12}$/.test(seg)) {
+      return seg.slice(0, 8);
+    }
+  }
+  return null;
+}
 function normalizeLichessGame(raw) {
   const w = raw.players?.white;
   const b = raw.players?.black;
@@ -371,7 +427,16 @@ function buildHeaders(token, accept = "application/json") {
   }
   return h;
 }
+var LICHESS_USERNAME_RE = /^[a-zA-Z0-9_-]{2,30}$/;
+function assertValidLichessUsername(username) {
+  const clean = (username || "").trim();
+  if (!LICHESS_USERNAME_RE.test(clean)) {
+    throw new Error("Invalid Lichess username.");
+  }
+  return clean;
+}
 async function fetchRecentUserGames(username, options = {}) {
+  const safeUser = assertValidLichessUsername(username);
   const params = new URLSearchParams({
     max: String(options.max ?? 10),
     opening: "true",
@@ -385,7 +450,7 @@ async function fetchRecentUserGames(username, options = {}) {
     params.set("since", String(options.since));
   if (options.until)
     params.set("until", String(options.until));
-  const url = `${LICHESS_ORIGIN}/api/games/user/${encodeURIComponent(username)}?${params.toString()}`;
+  const url = `${LICHESS_ORIGIN}/api/games/user/${encodeURIComponent(safeUser)}?${params.toString()}`;
   const res = await fetch(url, {
     headers: buildHeaders(options.token, "application/x-ndjson")
   });
@@ -406,8 +471,24 @@ async function fetchRecentUserGames(username, options = {}) {
   return games;
 }
 
+// ../../packages/review-core/dist/pluginHost.js
+var PLUGIN_NET_LIMITS = {
+  maxRequestBytes: 4 * 1024 * 1024,
+  maxResponseBytes: 16 * 1024 * 1024,
+  timeoutMs: 3e4,
+  maxRedirects: 5,
+  maxSocketsPerPlugin: 8,
+  maxSocketMessageBytes: 1024 * 1024
+};
+var PLUGIN_DATA_MAX_BYTES = 5 * 1024 * 1024;
+
 // ../../packages/review-core/dist/plugins.js
-var MAX_LCC_FILE_CHARS = 512 * 1024;
+var PLUGIN_FILE_LIMITS = {
+  maxFiles: 64,
+  maxFileBytes: 2 * 1024 * 1024
+};
+var MAX_LCC_FILES = PLUGIN_FILE_LIMITS.maxFiles;
+var MAX_LCC_FILE_CHARS = PLUGIN_FILE_LIMITS.maxFileBytes;
 
 // ../../packages/review-core/dist/themes.js
 function svgDataUri(inner) {
@@ -482,6 +563,20 @@ var AMETHYST_MIST_THEME = {
   pieces: {
     scope: "both",
     images: buildAmethystPieceSet()
+  },
+  sounds: {
+    preset: "crystal",
+    volume: 0.9,
+    clips: {
+      move: { synth: "crystal_move" },
+      capture: { synth: "crystal_capture" },
+      check: { synth: "crystal_check" },
+      castle: { synth: "crystal_castle" },
+      promote: { synth: "crystal_promote" },
+      checkmate: { synth: "crystal_checkmate" },
+      brilliant: { synth: "crystal_brilliant" },
+      blunder: { synth: "crystal_blunder" }
+    }
   },
   customCss: `
 /* Soft violet scrollbar & focus glow */
@@ -622,20 +717,28 @@ function compareSemver(a, b) {
   }
   return 0;
 }
-function isSafeHttpsUrl(raw) {
-  if (!raw || typeof raw !== "string") return false;
+function isSafeTrustedUpdateUrl(raw, allowedPrefixes) {
   try {
     const parsed = new URL(raw);
-    return parsed.protocol === "https:";
+    if (parsed.protocol !== "https:") return false;
+    return allowedPrefixes.some((prefix) => parsed.href.startsWith(prefix));
   } catch {
     return false;
   }
 }
+var TRUSTED_MANIFEST_PREFIXES = [
+  "https://raw.githubusercontent.com/brizzad/lichess-client/",
+  "https://github.com/brizzad/lichess-client/"
+];
+var TRUSTED_DOWNLOAD_PREFIXES = [
+  "https://github.com/brizzad/lichess-client/releases/",
+  "https://raw.githubusercontent.com/brizzad/lichess-client/"
+];
 async function checkForExtensionUpdate(customUrl) {
   try {
     const manifest = chrome.runtime.getManifest();
     const currentVersion = manifest.version;
-    const url = customUrl && isSafeHttpsUrl(customUrl) ? customUrl : DEFAULT_UPDATE_MANIFEST_URL;
+    const url = customUrl && isSafeTrustedUpdateUrl(customUrl, TRUSTED_MANIFEST_PREFIXES) ? customUrl : DEFAULT_UPDATE_MANIFEST_URL;
     const res = await fetch(url, { cache: "no-store" });
     if (!res.ok) return null;
     const data = await res.json();
@@ -643,7 +746,7 @@ async function checkForExtensionUpdate(customUrl) {
     const updates = addonEntry?.updates ?? [];
     if (updates.length === 0) return null;
     const latest = updates[updates.length - 1];
-    if (latest && isSafeHttpsUrl(latest.update_link) && compareSemver(latest.version, currentVersion) > 0) {
+    if (latest && isSafeTrustedUpdateUrl(latest.update_link, TRUSTED_DOWNLOAD_PREFIXES) && compareSemver(latest.version, currentVersion) > 0) {
       const info = {
         version: latest.version,
         downloadUrl: latest.update_link,
@@ -761,9 +864,13 @@ chrome.notifications.onClicked.addListener((notifId) => {
     openReviewTab(gameId, false);
   }
 });
-chrome.runtime.onMessage.addListener((msg) => {
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (sender.id && sender.id !== chrome.runtime.id) return;
   if (msg?.type === "OPEN_REVIEW" && typeof msg.gameId === "string") {
-    openReviewTab(msg.gameId, Boolean(msg.auto));
+    const safeGameId = extractLichessGameId(msg.gameId);
+    if (safeGameId) {
+      openReviewTab(safeGameId, Boolean(msg.auto));
+    }
   } else if (msg?.type === "OPEN_CLIENT") {
     const tab = msg.tab === "settings" || msg.tab === "directory" || msg.tab === "submit" ? `?tab=${encodeURIComponent(msg.tab)}` : "";
     const url = chrome.runtime.getURL(`plugins.html${tab}`);

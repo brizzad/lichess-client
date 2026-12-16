@@ -1,4 +1,4 @@
-import { fetchRecentUserGames, isGameFinished } from '@lichessreview/review-core';
+import { extractLichessGameId, fetchRecentUserGames, isGameFinished } from '@lichessreview/review-core';
 import { checkForExtensionUpdate } from './updater';
 
 const POLL_ALARM = 'lichessreview-poll-games';
@@ -128,9 +128,13 @@ chrome.notifications.onClicked.addListener((notifId) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((msg) => {
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (sender.id && sender.id !== chrome.runtime.id) return;
   if (msg?.type === 'OPEN_REVIEW' && typeof msg.gameId === 'string') {
-    openReviewTab(msg.gameId, Boolean(msg.auto));
+    const safeGameId = extractLichessGameId(msg.gameId);
+    if (safeGameId) {
+      openReviewTab(safeGameId, Boolean(msg.auto));
+    }
   } else if (msg?.type === 'OPEN_CLIENT') {
     const tab =
       msg.tab === 'settings' || msg.tab === 'directory' || msg.tab === 'submit'
