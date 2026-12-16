@@ -2,7 +2,7 @@
   "name": "lichessreview",
   "version": "0.2.0",
   "private": true,
-  "description": "Free, zero-server-cost Chess.com-style Game Review for Lichess (PC + Android) with Elo-Reasonable Coach mode",
+  "description": "Outpost for Lichess: a free, open-source chess coach with post-game review, plus community themes and plugins (desktop, Android and browser extension)",
   "workspaces": [
     "packages/*",
     "apps/pc-daemon",

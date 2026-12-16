@@ -62,7 +62,7 @@ From a clone of the Outpost repository (`npm install && npm run build:core` once
 
 | Command | What it does |
 |---|---|
-| `npm run outpost -- new-plugin <folder> [--type easy\|css\|page] [--name "My Plugin"]` | Starts a plugin: `manifest.json`, starter code, a README, and (for `easy`) `outpost.d.ts` for editor autocomplete |
+| `npm run outpost -- new-plugin <folder> [--type easy\|css\|page\|full] [--name "My Plugin"]` | Starts a plugin: `manifest.json`, starter code, a README, and (for `easy` and `full`) `outpost.d.ts` for editor autocomplete. `full` adds a background script, a page and network hosts (see [Full plugins](./PLUGIN_SDK.md#full-plugins)) |
 | `npm run outpost -- check-plugin <folder>` | Validates `manifest.json` the way the app does and runs the directory's fixed safety rules (the same ones the moderation bot uses, without the AI review). Exits non-zero on blocking problems, so it works in CI |
 | `npm run outpost -- new-theme <folder>` | Starts a theme pack folder (see [THEMES.md](./THEMES.md)) |
 | `npm run outpost -- check-theme <folder\|pack.zip>` | Imports a theme pack exactly like Theme Manager and lists problems |

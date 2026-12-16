@@ -98,8 +98,10 @@ The Easy Scripting API is deliberately simple. A full plugin can also reach the 
 |---|---|---|
 | `entry.script` | lichess.org (paused during live games) | the page's DOM, `Outpost.*`, and the host APIs below |
 | `entry.background` | a hidden page, all the time while Outpost is open (desktop) | `window.Outpost` host APIs |
-| `entry.page` | its own tab inside Outpost | `window.Outpost` host APIs, plus WebAssembly, `eval`, workers, web fonts, https images and embeds |
+| `entry.page` | its own tab inside Outpost | `window.Outpost` host APIs, plus web fonts, https images and embeds (and WebAssembly, `eval` and workers for local plugins only, see below) |
 | `entry.libraries` | before `script` and `background`, in the same scope | e.g. a UMD build of a library you bundle |
+
+A plugin page's own tab permits WebAssembly, `eval` and workers, so local and `.lcc` plugins can use them there. The community directory doesn't accept them in any file, pages included ([Rule 2](./RULES.md#rule-2-reviewable-code-only)), and embeds are always checked by a maintainer. Leave them out of plugins you plan to submit.
 
 ### Host APIs
 
