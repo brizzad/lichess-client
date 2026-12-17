@@ -28,7 +28,7 @@
     "outpost": "node scripts/outpost-dev.mjs",
     "bump:version": "node scripts/bumpVersion.mjs",
     "test": "npm run test:core && npm run test:moderation",
-    "test:moderation": "npm run build:core && node --test 'moderation/test/*.test.mjs'"
+    "test:moderation": "npm run build:core && node --test moderation/test/moderation.test.mjs"
   },
   "license": "GPL-3.0-or-later"
 }
