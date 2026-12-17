@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Outpost — Game Review & Tools for Lichess",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Free post-game review for your finished Lichess games, powered by built-in Stockfish 19, with an Elo-aware coach. Unofficial; not affiliated with lichess.org.",
   "icons": {
     "16": "icon-16.png",

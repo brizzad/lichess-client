@@ -1,0 +1,17 @@
+{
+  "addons": {
+    "lichess-client@brizzad.github.io": {
+      "updates": [
+        {
+          "version": "0.2.3",
+          "update_link": "https://github.com/brizzad/lichess-client/releases/latest/download/outpost-0.2.3-firefox.xpi",
+          "applications": {
+            "gecko": {
+              "strict_min_version": "121.0"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

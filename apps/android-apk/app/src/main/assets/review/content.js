@@ -1,5 +1,18 @@
 "use strict";
 (() => {
+  // src/theme/lichessBg.ts
+  var LICHESS_BG_STORAGE_KEY = "outpost.lichessBg";
+  function readLichessBgFromDocument(doc = document) {
+    const data = doc.body?.dataset?.theme ?? "";
+    if (data.includes("light")) return "light";
+    if (data.includes("dark")) return "dark";
+    if (data.includes("system")) return "system";
+    const cls = doc.documentElement.classList;
+    if (cls.contains("light")) return "light";
+    if (cls.contains("dark")) return "dark";
+    return null;
+  }
+
   // ../../node_modules/chess.js/dist/esm/chess.js
   function peg$subclass(child, parent) {
     function C() {
@@ -639,6 +652,70 @@
     }
   }
 
+  // ../../packages/review-core/dist/gameReviewButton.js
+  var GAME_REVIEW_ICON = "\uE018";
+  var GAME_REVIEW_WRAP_CLASS = "outpost-review-bar";
+  var UNDERBOARD_SELECTORS = [".analyse__underboard", ".round__underboard"];
+  function createButton(doc, id, onClick) {
+    const btn = doc.createElement("button");
+    btn.id = id;
+    btn.type = "button";
+    btn.className = "button button-metal text";
+    btn.setAttribute("data-icon", GAME_REVIEW_ICON);
+    btn.title = "Open Outpost Game Review for this game";
+    btn.textContent = "Game Review";
+    btn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      onClick();
+    });
+    return btn;
+  }
+  function mountGameReviewButton(doc, id, onClick) {
+    const existing = doc.getElementById(id);
+    const underboard = UNDERBOARD_SELECTORS.map((s) => doc.querySelector(s)).find(Boolean) ?? null;
+    if (underboard) {
+      const wrap = existing?.parentElement;
+      if (existing && wrap?.classList.contains(GAME_REVIEW_WRAP_CLASS) && wrap.parentElement === underboard) {
+        if (underboard.firstElementChild !== wrap)
+          underboard.prepend(wrap);
+        return existing;
+      }
+      removeGameReviewButton(doc, id);
+      const bar = doc.createElement("div");
+      bar.className = GAME_REVIEW_WRAP_CLASS;
+      bar.style.cssText = "display:flex;margin:0 0 1em;";
+      const btn = createButton(doc, id, onClick);
+      btn.style.cssText = "flex:1 1 auto;";
+      bar.appendChild(btn);
+      underboard.prepend(bar);
+      return btn;
+    }
+    const followUp = doc.querySelector(".follow-up");
+    if (followUp) {
+      if (existing && existing.parentElement === followUp)
+        return existing;
+      removeGameReviewButton(doc, id);
+      const btn = createButton(doc, id, onClick);
+      btn.className = "fbt";
+      btn.removeAttribute("data-icon");
+      followUp.appendChild(btn);
+      return btn;
+    }
+    removeGameReviewButton(doc, id);
+    return null;
+  }
+  function removeGameReviewButton(doc, id) {
+    const el = doc.getElementById(id);
+    if (!el)
+      return;
+    const wrap = el.parentElement;
+    if (wrap?.classList.contains(GAME_REVIEW_WRAP_CLASS))
+      wrap.remove();
+    else
+      el.remove();
+  }
+
   // src/content/lichessInject.ts
   var BUTTON_ID = "lichessreview-open-btn";
   var DASHER_CLIENT_BTN_ID = "lichessclient-dasher-btn";
@@ -683,56 +760,21 @@
   var gameReviewPluginEnabled = true;
   function injectButtonIfReady() {
     if (!gameReviewPluginEnabled) {
-      document.getElementById(BUTTON_ID)?.remove();
+      removeGameReviewButton(document, BUTTON_ID);
       return;
     }
     if (window.location.href !== lastUrl) {
       lastUrl = window.location.href;
-      document.getElementById(BUTTON_ID)?.remove();
+      removeGameReviewButton(document, BUTTON_ID);
     }
     const gameId = extractLichessGameId(window.location.href);
     if (!gameId || !isFinishedOrPastGameInDom()) {
-      document.getElementById(BUTTON_ID)?.remove();
+      removeGameReviewButton(document, BUTTON_ID);
       return;
     }
-    const followUp = document.querySelector(".follow-up");
-    const existing = document.getElementById(BUTTON_ID);
-    if (existing) {
-      if (followUp && existing.parentElement !== followUp) {
-        existing.remove();
-      } else {
-        return;
-      }
-    }
-    const btn = document.createElement("button");
-    btn.id = BUTTON_ID;
-    btn.type = "button";
-    btn.title = "Open Game Review (with Clock & Elo-Reasonable Coach)";
-    btn.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
+    mountGameReviewButton(document, BUTTON_ID, () => {
       chrome.runtime.sendMessage({ type: "OPEN_REVIEW", gameId });
     });
-    if (followUp) {
-      btn.className = "fbt";
-      btn.textContent = "Game Review";
-      followUp.appendChild(btn);
-    } else {
-      btn.className = "button";
-      btn.textContent = "Game Review";
-      btn.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:8px 14px;border:1px solid var(--c-border, #403d39);border-radius:3px;background:var(--c-bg-box, #262421);color:var(--c-font-clear, #d8d4ce);font-weight:600;cursor:pointer;font-size:12.5px;letter-spacing:0.03em;text-transform:uppercase;box-shadow:0 2px 8px rgba(0,0,0,0.35);font-family:"Noto Sans",system-ui,-apple-system,sans-serif;transition:background 120ms,color 120ms;';
-      btn.addEventListener("mouseenter", () => {
-        btn.style.background = "var(--c-primary, #3692e7)";
-        btn.style.color = "#fff";
-        btn.style.borderColor = "var(--c-primary, #3692e7)";
-      });
-      btn.addEventListener("mouseleave", () => {
-        btn.style.background = "var(--c-bg-box, #262421)";
-        btn.style.color = "var(--c-font-clear, #d8d4ce)";
-        btn.style.borderColor = "var(--c-border, #403d39)";
-      });
-      document.body.appendChild(btn);
-    }
     const isJustFinished = Boolean(document.querySelector(".result-wrap, .follow-up"));
     if (isJustFinished && autoOpenedGameId !== gameId) {
       autoOpenedGameId = gameId;
@@ -1065,6 +1107,32 @@
         scanLichessAvatars();
       }
     });
+  }
+  if (typeof chrome !== "undefined" && chrome.storage?.local) {
+    let lastLichessBg = null;
+    const reportLichessBg = () => {
+      const bg = readLichessBgFromDocument();
+      if (!bg || bg === lastLichessBg) return;
+      lastLichessBg = bg;
+      try {
+        chrome.storage.local.set({ [LICHESS_BG_STORAGE_KEY]: bg });
+      } catch {
+      }
+    };
+    const startLichessBgReporter = () => {
+      reportLichessBg();
+      if (document.body) {
+        new MutationObserver(reportLichessBg).observe(document.body, {
+          attributes: true,
+          attributeFilter: ["data-theme"]
+        });
+      }
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", startLichessBgReporter, { once: true });
+    } else {
+      startLichessBgReporter();
+    }
   }
 })();
 /*! Bundled license information:

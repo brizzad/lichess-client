@@ -3,7 +3,10 @@ dist/
 dist-base/
 dist-chrome/
 dist-firefox/
-release/
+release/*
+# The browser extension checks these on main for updates
+!release/updates.json
+!release/updates.xml
 releases/
 apps/desktop/app-assets/
 apps/android-apk/local.properties

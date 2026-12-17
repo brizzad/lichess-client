@@ -1,6 +1,6 @@
 {
   "name": "lichessreview",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "description": "Outpost for Lichess: a free, open-source chess coach with post-game review, plus community themes and plugins (desktop, Android and browser extension)",
   "workspaces": [
@@ -28,7 +28,7 @@
     "outpost": "node scripts/outpost-dev.mjs",
     "bump:version": "node scripts/bumpVersion.mjs",
     "test": "npm run test:core && npm run test:moderation",
-    "test:moderation": "npm run build:core && node --test moderation/test/"
+    "test:moderation": "npm run build:core && node --test 'moderation/test/*.test.mjs'"
   },
   "license": "GPL-3.0-or-later"
 }

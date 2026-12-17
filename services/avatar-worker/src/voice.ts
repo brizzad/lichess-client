@@ -12,7 +12,7 @@
  *  - Audio never passes through or is stored by this worker; it only relays the connection setup.
  */
 
-import type { Env } from './index.js';
+import type { Env } from './types.js';
 import {
   applyAction,
   applyLeave,

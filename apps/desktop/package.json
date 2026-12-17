@@ -1,6 +1,6 @@
 {
   "name": "@lichessreview/desktop",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "author": "Outpost",
   "desktopName": "outpost.desktop",
   "description": "Outpost for Lichess on Linux & Windows with built-in Game Review, Stockfish 19, and automatic updates",
