@@ -19,8 +19,12 @@ import {
 import { StandaloneEvaluator } from '../../engine/hybridEvaluator';
 import type { TFunction } from '../../i18n/useI18n';
 import {
+  allowStatsHistory,
+  backfillGameStats,
   getReviewReport,
   listUserGames,
+  recordActivity,
+  recordGameStats,
   recordReviewedGameInProfile,
   saveReviewReport,
   saveUserGames,
@@ -155,7 +159,10 @@ export function createReviewRunners(ctx: ReviewRunnersContext) {
         token,
         onProgress: (n) => setSyncingMsg(`Downloading games for ${u}: ${n} grabbed...`),
       });
+      // Asking for the full history also undoes an earlier "Delete log" for this player.
+      allowStatsHistory(u);
       await saveUserGames(u, games);
+      await backfillGameStats(u);
       const stored = await listUserGames(u);
       setSavedUserGames(stored);
       setSyncingMsg(`Saved ${stored.length} games for ${u} in local database.`);
@@ -313,6 +320,8 @@ export function createReviewRunners(ctx: ReviewRunnersContext) {
         }
       );
       await saveReviewReport(reviewed);
+      recordActivity('pgn-import', { gameId: reviewed.gameId, plies: reviewed.moves.length }, activeUser);
+      if (activeUser) recordGameStats(reviewed, activeUser).catch(() => {});
       setReviewedIds((prev) => new Set([...prev, reviewed.gameId]));
       setReport(reviewed);
       setOrientation(resolveUserOrientation(reviewed, activeUser));

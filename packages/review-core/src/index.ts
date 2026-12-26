@@ -32,3 +32,5 @@ export * from './gameGif.js';
 export * from './spotify.js';
 export * from './pluginHost.js';
 export * from './gameReviewButton.js';
+export * from './playerStats.js';
+export * from './playedGamesSync.js';

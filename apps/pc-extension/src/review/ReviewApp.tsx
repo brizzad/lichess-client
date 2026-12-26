@@ -31,7 +31,12 @@ import { GifExportDialog } from './GifExportDialog';
 import { PgnImportDialog } from './PgnImportDialog';
 import { FIRST_RUN_GAME_COUNT, OnboardingFlow } from './OnboardingFlow';
 import { useI18n } from '../i18n/useI18n';
-import { getPlayerProfile, listReviewedGameIds, listUserGames, saveReviewReport } from '../storage/reviewDb';
+import {
+  getPlayerProfile,
+  listReviewedGameIds,
+  listUserGames,
+  saveReviewReport,
+} from '../storage/reviewDb';
 import { CLASS_META } from './app/reviewMeta';
 import { formatEvalBarText, normalizeUsername, squareToPercent } from './app/reviewFormat';
 import { resolveUserOrientation } from './app/importedGames';
@@ -42,7 +47,8 @@ import {
   dispatchReviewLoaded,
 } from './app/reviewPluginHooks';
 import { syncReviewBoard } from './app/reviewBoardSync';
-import { createReviewRunners } from './app/reviewRunners';
+import { createReviewRunners, getSavedToken } from './app/reviewRunners';
+import { syncStatsForUser } from './app/statsSync';
 import { createBoardModeActions } from './app/reviewBoardModes';
 import { ReviewHeader } from './app/ReviewHeader';
 import { MobileCoachStrip } from './app/MobileCoachStrip';
@@ -277,6 +283,12 @@ export const ReviewApp: React.FC = () => {
     getPlayerProfile(u).then(setProfile).catch(() => {});
     listUserGames(u).then(setSavedUserGames).catch(() => {});
   }, [profileUser]);
+
+  // Keep the local stats log (games played, won and lost; reviewed-game stats) current.
+  useEffect(() => {
+    if (!savedUsername.trim()) return;
+    void syncStatsForUser(savedUsername, getSavedToken);
+  }, [savedUsername]);
 
   const filteredUserGames = useMemo(() => {
     if (profileModeFilter === 'overall_non_bullet') {

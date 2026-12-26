@@ -20,6 +20,7 @@ export interface PlayerInfo {
   rating?: number;
   ratingDiff?: number;
   title?: string;
+  berserk?: boolean;
 }
 
 export interface GameClockConfig {
@@ -36,6 +37,11 @@ export interface LichessGame {
   lastMoveAt?: number;
   speed?: string; // ultraBullet, bullet, blitz, rapid, classical, correspondence
   perf?: string;
+  /** Lichess's own fields, when the game came from the Lichess API. */
+  rated?: boolean;
+  variant?: string; // standard, chess960, crazyhouse, …
+  source?: string; // pool, lobby, friend, ai, arena, swiss, simul, …
+  tournament?: string; // arena or swiss id
   winner?: 'white' | 'black';
   white: PlayerInfo;
   black: PlayerInfo;

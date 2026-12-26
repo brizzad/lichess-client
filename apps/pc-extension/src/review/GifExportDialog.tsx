@@ -10,6 +10,7 @@ import {
 } from '@lichessreview/review-core';
 import type { TFunction } from '../i18n/useI18n';
 import { IconDownload, IconFilm } from '../components/Icons';
+import { recordActivity } from '../storage/reviewDb';
 import { canShareFiles, deliverFile, isAndroidApp, renderGameGif } from './gameGifRenderer';
 
 interface Props {
@@ -72,6 +73,7 @@ export const GifExportDialog: React.FC<Props> = ({ report, orientation, classCol
         onProgress: (f) => setProgress(f),
       });
       setResult({ blob, url: URL.createObjectURL(blob) });
+      recordActivity('gif-export', { gameId: report.gameId, scope, frames: frames.length });
     } catch (err) {
       setError(t('gif.failed', { error: err instanceof Error ? err.message : String(err) }));
     } finally {

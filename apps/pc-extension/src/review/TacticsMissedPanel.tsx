@@ -12,7 +12,7 @@ import {
   type MissedTacticsAnalysis,
   type TacticGroup,
 } from '@lichessreview/review-core';
-import { listRecentReports } from '../storage/reviewDb';
+import { listRecentReports, recordActivity } from '../storage/reviewDb';
 import { playMoveSound } from './soundEngine';
 import {
   IconBarChart,
@@ -203,6 +203,12 @@ export const TacticsMissedPanel: React.FC<Props> = ({
               playMoveSound(mv.san, 'brilliant');
               setBoardFen(attempt.fen());
               setStatus('solved');
+              recordActivity('tactic', {
+                puzzleId: currentItem.id,
+                solved: true,
+                tactic: currentItem.primaryTactic,
+                hint: hintLevel,
+              });
               setSolvedIds((prev) => new Set([...prev, currentItem.id]));
               const lineStr =
                 currentItem.bestLineSan.length > 1
@@ -212,6 +218,12 @@ export const TacticsMissedPanel: React.FC<Props> = ({
             } else {
               playMoveSound(mv.san, 'blunder');
               setStatus('wrong');
+              recordActivity('tactic', {
+                puzzleId: currentItem.id,
+                solved: false,
+                tactic: currentItem.primaryTactic,
+                played: mv.san,
+              });
               setMessage(
                 `${mv.san} isn't the winning tactic (in your game you played ${currentItem.playedSan}). Try again or click Hint!`
               );

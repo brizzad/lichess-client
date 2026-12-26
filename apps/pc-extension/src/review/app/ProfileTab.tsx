@@ -31,6 +31,7 @@ import type { PlayCoachInitialPosition } from '../PlayVsCoachPanel';
 import { CoachAvatar } from './CoachAvatar';
 import { onPage } from './reviewMeta';
 import type { SetState } from './reviewTypes';
+import { StatsLogCard } from './StatsLogCard';
 
 export interface ProfileTabProps {
   profile: PlayerProfile | null;
@@ -559,6 +560,8 @@ export const ProfileTab: React.FC<ProfileTabProps> = (p) => {
           })
         )}
       </div>
+
+      <StatsLogCard username={profileUser} />
     </div>
   );
 };

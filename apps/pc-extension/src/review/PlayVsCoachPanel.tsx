@@ -21,6 +21,7 @@ import {
   type ReviewMode,
 } from '@lichessreview/review-core';
 import { StandaloneEvaluator } from '../engine/hybridEvaluator';
+import { recordActivity } from '../storage/reviewDb';
 import { playMoveSound } from './soundEngine';
 import { isTtsSupported, speakCoachText, stopCoachSpeech } from './ttsEngine';
 import {
@@ -238,6 +239,16 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
   };
 
   const maybeCompleteDrill = (ch: Chess, overText: string) => {
+    recordActivity('coach-game', {
+      botId: activeBot.id,
+      botElo: activeBot.elo,
+      mode: playMode,
+      color: userColor === 'w' ? 'white' : 'black',
+      result: ch.isCheckmate() ? (ch.turn() !== userColor ? 'win' : 'loss') : 'draw',
+      ending: overText,
+      drillId: activeDrill?.id ?? null,
+      fromPosition: Boolean(customBannerTitle),
+    });
     if (!activeDrill || !onDrillCompleted) return;
     const userWon = ch.isCheckmate() && ch.turn() !== userColor;
     const isDraw = ch.isDraw() || overText.toLowerCase().includes('draw');

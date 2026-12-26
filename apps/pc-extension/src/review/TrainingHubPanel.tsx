@@ -18,7 +18,7 @@ import {
   type PlayerProfile,
   type ProfileFilterMode,
 } from '@lichessreview/review-core';
-import { listRecentReports } from '../storage/reviewDb';
+import { listRecentReports, recordActivity } from '../storage/reviewDb';
 import { playMoveSound } from './soundEngine';
 import {
   IconBarChart,
@@ -254,6 +254,12 @@ export const TrainingHubPanel: React.FC<Props> = ({
               setPinnedSolvedPuzzle(currentPuzzle);
               setPuzzleFen(attempt.fen());
               setPuzzleStatus('solved');
+              recordActivity('puzzle', {
+                puzzleId: currentPuzzle.id,
+                solved: true,
+                classification: currentPuzzle.classification,
+                hint: puzzleHint,
+              });
               setPuzzleMessage(`Correct! ${currentPuzzle.bestMoveSan} was the best move. ${currentPuzzle.coachHint}`);
               setProgress((prev) => {
                 const next = applySpacedRepetitionReview(prev, currentPuzzle.id, true);
@@ -263,6 +269,12 @@ export const TrainingHubPanel: React.FC<Props> = ({
             } else {
               playMoveSound(mv.san, 'blunder');
               setPuzzleStatus('wrong');
+              recordActivity('puzzle', {
+                puzzleId: currentPuzzle.id,
+                solved: false,
+                classification: currentPuzzle.classification,
+                played: mv.san,
+              });
               setPuzzleMessage(
                 `${mv.san} isn't the strongest move (in the game you played ${currentPuzzle.playedSan}). Try again or click Hint!`
               );

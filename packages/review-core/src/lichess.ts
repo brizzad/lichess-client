@@ -74,6 +74,14 @@ export function extractLichessGameId(input: string): string | null {
   return null;
 }
 
+interface RawLichessPlayer {
+  user?: { name?: string; title?: string };
+  rating?: number;
+  ratingDiff?: number;
+  aiLevel?: number;
+  berserk?: boolean;
+}
+
 interface RawLichessGame {
   id: string;
   status: GameStatus;
@@ -81,10 +89,15 @@ interface RawLichessGame {
   lastMoveAt?: number;
   speed?: string;
   perf?: string;
+  rated?: boolean;
+  variant?: string;
+  source?: string;
+  tournament?: string;
+  swiss?: string;
   winner?: 'white' | 'black';
   players?: {
-    white?: { user?: { name?: string; title?: string }; rating?: number; ratingDiff?: number; aiLevel?: number };
-    black?: { user?: { name?: string; title?: string }; rating?: number; ratingDiff?: number; aiLevel?: number };
+    white?: RawLichessPlayer;
+    black?: RawLichessPlayer;
   };
   opening?: { eco?: string; name?: string; ply?: number };
   moves?: string;
@@ -105,18 +118,24 @@ export function normalizeLichessGame(raw: RawLichessGame): LichessGame {
     lastMoveAt: raw.lastMoveAt,
     speed: raw.speed,
     perf: raw.perf,
+    rated: raw.rated,
+    variant: raw.variant,
+    source: raw.source,
+    tournament: raw.tournament ?? raw.swiss,
     winner: raw.winner,
     white: {
       name: w?.user?.name ?? (w?.aiLevel ? `Stockfish Level ${w.aiLevel}` : 'Anonymous'),
       rating: w?.rating,
       ratingDiff: w?.ratingDiff,
       title: w?.user?.title,
+      berserk: w?.berserk || undefined,
     },
     black: {
       name: b?.user?.name ?? (b?.aiLevel ? `Stockfish Level ${b.aiLevel}` : 'Anonymous'),
       rating: b?.rating,
       ratingDiff: b?.ratingDiff,
       title: b?.user?.title,
+      berserk: b?.berserk || undefined,
     },
     opening: raw.opening,
     moves: raw.moves ?? '',
@@ -213,6 +232,8 @@ export async function fetchAllUserGames(
   options: {
     max?: number;
     since?: number;
+    until?: number;
+    perfType?: string;
     token?: string;
     onProgress?: (loaded: number) => void;
     signal?: AbortSignal;
@@ -228,6 +249,8 @@ export async function fetchAllUserGames(
   });
   if (options.max) params.set('max', String(options.max));
   if (options.since) params.set('since', String(options.since));
+  if (options.until) params.set('until', String(options.until));
+  if (options.perfType) params.set('perfType', options.perfType);
 
   const url = `${LICHESS_ORIGIN}/api/games/user/${encodeURIComponent(safeUser)}?${params.toString()}`;
   const res = await fetch(url, {
