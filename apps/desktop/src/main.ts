@@ -23,6 +23,7 @@ import { LccAuthManager } from './lccAuth';
 import { PluginManager } from './pluginManager';
 import { checkForUpdatesManual, initAutoUpdater } from './updater';
 import { VoiceController } from './voiceController';
+import { restrictSessionPermissions } from './sessionPermissions';
 import { SpotifyController } from './spotifyController';
 import { initLichessBg, lichessBgWindowColor, normalizeLichessBg, setLichessBg } from './lichessBg';
 import { PLUGIN_SDK_PATH, PluginHostService, buildBackgroundPageHtml, injectPluginSdkTag } from './pluginHostService';
@@ -1565,6 +1566,7 @@ app.whenReady().then(() => {
   }
   initLichessBg();
   registerReviewProtocol();
+  restrictSessionPermissions(session.fromPartition(MAIN_PARTITION), () => mainWindow);
   getPluginManager();
   voiceController = new VoiceController({
     getMainWindow: () => mainWindow,
