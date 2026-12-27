@@ -14,6 +14,7 @@ import { recordActivity } from '../storage/reviewDb';
 import { canShareFiles, deliverFile, isAndroidApp, renderGameGif } from './gameGifRenderer';
 
 interface Props {
+  username?: string;
   report: GameReviewReport;
   orientation: 'white' | 'black';
   classColors: Record<MoveClassification, { color: string; textColor?: string }>;
@@ -27,7 +28,7 @@ function formatBytes(n: number): string {
   return n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export const GifExportDialog: React.FC<Props> = ({ report, orientation, classColors, t, onClose }) => {
+export const GifExportDialog: React.FC<Props> = ({ username, report, orientation, classColors, t, onClose }) => {
   const [scope, setScope] = useState<GifScope>('all');
   const [iconsFor, setIconsFor] = useState<GifIconSide>('mine');
   const [speed, setSpeed] = useState<GifSpeed>('normal');
@@ -73,7 +74,7 @@ export const GifExportDialog: React.FC<Props> = ({ report, orientation, classCol
         onProgress: (f) => setProgress(f),
       });
       setResult({ blob, url: URL.createObjectURL(blob) });
-      recordActivity('gif-export', { gameId: report.gameId, scope, frames: frames.length });
+      recordActivity('gif-export', { gameId: report.gameId, scope, frames: frames.length }, username);
     } catch (err) {
       setError(t('gif.failed', { error: err instanceof Error ? err.message : String(err) }));
     } finally {

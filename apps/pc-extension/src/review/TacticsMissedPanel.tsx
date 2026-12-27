@@ -208,7 +208,7 @@ export const TacticsMissedPanel: React.FC<Props> = ({
                 solved: true,
                 tactic: currentItem.primaryTactic,
                 hint: hintLevel,
-              });
+              }, username);
               setSolvedIds((prev) => new Set([...prev, currentItem.id]));
               const lineStr =
                 currentItem.bestLineSan.length > 1
@@ -223,7 +223,7 @@ export const TacticsMissedPanel: React.FC<Props> = ({
                 solved: false,
                 tactic: currentItem.primaryTactic,
                 played: mv.san,
-              });
+              }, username);
               setMessage(
                 `${mv.san} isn't the winning tactic (in your game you played ${currentItem.playedSan}). Try again or click Hint!`
               );
@@ -243,7 +243,7 @@ export const TacticsMissedPanel: React.FC<Props> = ({
     } else {
       cgRef.current.set(config);
     }
-  }, [currentItem, boardFen, status, hintLevel, resetTick]);
+  }, [currentItem, boardFen, status, hintLevel, resetTick, username]);
 
   useEffect(() => {
     return () => {

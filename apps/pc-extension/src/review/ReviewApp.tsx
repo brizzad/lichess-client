@@ -924,7 +924,7 @@ export const ReviewApp: React.FC = () => {
         />
       )}
       {gifOpen && report && (
-        <GifExportDialog report={report} orientation={orientation} classColors={CLASS_META} t={t} onClose={() => setGifOpen(false)} />
+        <GifExportDialog username={savedUsername || profileUser} report={report} orientation={orientation} classColors={CLASS_META} t={t} onClose={() => setGifOpen(false)} />
       )}
 
       <main className="li-shell">

@@ -35,6 +35,18 @@ export interface StoredUserGame {
 
 let cachedDbPromise: Promise<IDBDatabase> | null = null;
 
+const statsListeners = new Set<() => void>();
+
+/** Calls `listener` after games are added to or deleted from the stats log. Returns an unsubscribe. */
+export function onStatsLogChanged(listener: () => void): () => void {
+  statsListeners.add(listener);
+  return () => void statsListeners.delete(listener);
+}
+
+function notifyStatsLogChanged(): void {
+  for (const listener of [...statsListeners]) listener();
+}
+
 function openDb(): Promise<IDBDatabase> {
   if (cachedDbPromise) return cachedDbPromise;
   const p = new Promise<IDBDatabase>((resolve, reject) => {
@@ -163,7 +175,10 @@ export async function saveUserGames(username: string, games: LichessGame[]): Pro
       };
       store.put(record);
     }
-    tx.oncomplete = () => resolve();
+    tx.oncomplete = () => {
+      notifyStatsLogChanged();
+      resolve();
+    };
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
   });
@@ -319,6 +334,7 @@ export async function recordGameStats(
   tx.objectStore(GAME_STATS_STORE).put(record);
   putPlayedFromReviewIfMissing(tx.objectStore(PLAYED_STORE), report, username, cutoff);
   await txDone(tx);
+  notifyStatsLogChanged();
   return record;
 }
 
@@ -388,6 +404,7 @@ export async function backfillGameStats(username: string): Promise<number> {
     };
   };
   await txDone(tx);
+  notifyStatsLogChanged();
   return added;
 }
 
@@ -494,4 +511,5 @@ export async function clearPlayerStats(): Promise<void> {
   tx.objectStore(PLAYED_STORE).clear();
   tx.objectStore(ACTIVITY_STORE).clear();
   await txDone(tx);
+  notifyStatsLogChanged();
 }

@@ -259,7 +259,7 @@ export const TrainingHubPanel: React.FC<Props> = ({
                 solved: true,
                 classification: currentPuzzle.classification,
                 hint: puzzleHint,
-              });
+              }, username);
               setPuzzleMessage(`Correct! ${currentPuzzle.bestMoveSan} was the best move. ${currentPuzzle.coachHint}`);
               setProgress((prev) => {
                 const next = applySpacedRepetitionReview(prev, currentPuzzle.id, true);
@@ -274,7 +274,7 @@ export const TrainingHubPanel: React.FC<Props> = ({
                 solved: false,
                 classification: currentPuzzle.classification,
                 played: mv.san,
-              });
+              }, username);
               setPuzzleMessage(
                 `${mv.san} isn't the strongest move (in the game you played ${currentPuzzle.playedSan}). Try again or click Hint!`
               );
@@ -300,7 +300,7 @@ export const TrainingHubPanel: React.FC<Props> = ({
     } else {
       mistakeCgRef.current.set(config);
     }
-  }, [tab, currentPuzzle, puzzleFen, puzzleStatus, puzzleHint, puzzleResetTick]);
+  }, [tab, currentPuzzle, puzzleFen, puzzleStatus, puzzleHint, puzzleResetTick, username]);
 
   const visionScoreRef = useRef(visionScore);
   const visionBestRef = useRef(visionBest);

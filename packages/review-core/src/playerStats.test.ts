@@ -218,6 +218,27 @@ describe('summarizePlayerStats', () => {
     expect(s.activity).toMatchObject({ puzzlesSolved: 1, puzzlesFailed: 1, coachGames: 1, coachWins: 1, gifExports: 0 });
   });
 
+  it('counts a puzzle once per day, however many tries it took', () => {
+    const at = PLAYED_AT;
+    const tryAt = (offset: number, puzzleId: string, solved: boolean, type = 'puzzle', username = 'me') => ({
+      at: at + offset, type, username, data: { puzzleId, solved },
+    });
+    const s = summarizePlayerStats([], {
+      events: [
+        tryAt(0, 'a', false),
+        tryAt(1, 'a', false),
+        tryAt(2, 'a', true),
+        tryAt(3, 'b', false),
+        tryAt(4, 'b', false),
+        tryAt(day, 'a', false),
+        tryAt(5, 'a', false, 'puzzle', 'other'),
+        tryAt(6, 'a', false, 'tactic'),
+        tryAt(7, 'a', true, 'tactic'),
+      ],
+    });
+    expect(s.activity).toMatchObject({ puzzlesSolved: 1, puzzlesFailed: 3, tacticsSolved: 1, tacticsFailed: 0 });
+  });
+
   it('handles an empty log', () => {
     const s = summarizePlayerStats([]);
     expect(s.games).toBe(0);

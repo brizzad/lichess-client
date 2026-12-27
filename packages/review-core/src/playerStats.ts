@@ -843,6 +843,7 @@ export interface PlayerStatsSummary {
     biggestComeback?: StatsGameRef;
   };
   activity: {
+    /** A puzzle counts once per day however many tries it took; failed = never solved that day. */
     puzzlesSolved: number;
     puzzlesFailed: number;
     tacticsSolved: number;
@@ -913,6 +914,19 @@ function namedStats(records: GameStatsRecord[], nameOf: (r: GameStatsRecord) => 
 function localDateKey(ts: number): string {
   const d = new Date(ts);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Every try is logged, so retries of one puzzle on the same day are merged into one outcome. */
+function puzzleOutcomes(events: ActivityEvent[], type: string): { solved: number; failed: number } {
+  const outcomes = new Map<string, boolean>();
+  events.forEach((e, i) => {
+    if (e.type !== type) return;
+    const id = e.data.puzzleId ?? `#${i}`;
+    const key = JSON.stringify([e.username ?? '', localDateKey(e.at), id]);
+    outcomes.set(key, outcomes.get(key) === true || e.data.solved === true);
+  });
+  const solved = [...outcomes.values()].filter(Boolean).length;
+  return { solved, failed: outcomes.size - solved };
 }
 
 /**
@@ -1034,6 +1048,9 @@ export function summarizePlayerStats(
   const ev = (type: string, pred: (e: ActivityEvent) => boolean = () => true) =>
     events.filter((e) => e.type === type && pred(e)).length;
 
+  const puzzles = puzzleOutcomes(events, 'puzzle');
+  const tactics = puzzleOutcomes(events, 'tactic');
+
   return {
     from: options.from,
     to: options.to,
@@ -1109,10 +1126,10 @@ export function summarizePlayerStats(
       biggestComeback: comeback && ref(comeback, comeback.minWinPct),
     },
     activity: {
-      puzzlesSolved: ev('puzzle', (e) => e.data.solved === true),
-      puzzlesFailed: ev('puzzle', (e) => e.data.solved === false),
-      tacticsSolved: ev('tactic', (e) => e.data.solved === true),
-      tacticsFailed: ev('tactic', (e) => e.data.solved === false),
+      puzzlesSolved: puzzles.solved,
+      puzzlesFailed: puzzles.failed,
+      tacticsSolved: tactics.solved,
+      tacticsFailed: tactics.failed,
       coachGames: ev('coach-game'),
       coachWins: ev('coach-game', (e) => e.data.result === 'win'),
       coachDraws: ev('coach-game', (e) => e.data.result === 'draw'),

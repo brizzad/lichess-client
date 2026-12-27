@@ -248,7 +248,7 @@ export const PlayVsCoachPanel: React.FC<Props> = ({
       ending: overText,
       drillId: activeDrill?.id ?? null,
       fromPosition: Boolean(customBannerTitle),
-    });
+    }, username);
     if (!activeDrill || !onDrillCompleted) return;
     const userWon = ch.isCheckmate() && ch.turn() !== userColor;
     const isDraw = ch.isDraw() || overText.toLowerCase().includes('draw');

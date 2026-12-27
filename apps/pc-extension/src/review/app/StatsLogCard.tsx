@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { summarizePlayedGames } from '@lichessreview/review-core';
-import { clearPlayerStats, exportPlayerStats, listGameStats, listPlayedGames } from '../../storage/reviewDb';
+import {
+  clearPlayerStats,
+  exportPlayerStats,
+  listGameStats,
+  listPlayedGames,
+  onStatsLogChanged,
+} from '../../storage/reviewDb';
 import { deliverFile } from '../gameGifRenderer';
 
 /**
@@ -16,23 +22,32 @@ export const StatsLogCard: React.FC<{ username: string }> = ({ username }) => {
   const [message, setMessage] = useState('');
 
   useEffect(() => {
-    let cancelled = false;
+    // Only the newest read may update the card: a sync can trigger several in a row.
+    let latest = 0;
+    const load = () => {
+      const id = ++latest;
+      Promise.all([listGameStats(user), listPlayedGames(user)])
+        .then(([rows, playedRows]) => {
+          if (id !== latest) return;
+          setCount(rows.length);
+          const s = summarizePlayedGames(playedRows);
+          setPlayed({ games: s.games, wins: s.wins, draws: s.draws, losses: s.losses });
+          setSince(playedRows[0]?.playedAt ?? rows[0]?.playedAt ?? null);
+        })
+        .catch(() => {
+          if (id === latest) setCount((c) => c ?? 0);
+        });
+    };
     setCount(null);
+    setPlayed(null);
+    setSince(null);
     setMessage('');
     if (!user) return;
-    Promise.all([listGameStats(user), listPlayedGames(user)])
-      .then(([rows, playedRows]) => {
-        if (cancelled) return;
-        setCount(rows.length);
-        const s = summarizePlayedGames(playedRows);
-        setPlayed({ games: s.games, wins: s.wins, draws: s.draws, losses: s.losses });
-        setSince(playedRows[0]?.playedAt ?? rows[0]?.playedAt ?? null);
-      })
-      .catch(() => {
-        if (!cancelled) setCount(0);
-      });
+    load();
+    const unsubscribe = onStatsLogChanged(load);
     return () => {
-      cancelled = true;
+      latest = -1;
+      unsubscribe();
     };
   }, [user]);
 
